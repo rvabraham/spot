@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -45,6 +46,11 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 			if err != nil {
 				return withExitStatus(1, err)
 			}
+		} else if runtime.GOOS == "darwin" {
+			stateDir, _, err = macOSServerPaths(local, stateDir)
+			if err != nil {
+				return err
+			}
 		}
 		stateDir, err = t.serverStateDir(stateDir)
 		if err != nil {
@@ -62,13 +68,31 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, local, stateDir, err == nil))
 	}
 	if err == nil {
+		if runtime.GOOS == "darwin" {
+			if err := waitMacOSServerStopped(ctx, local); err != nil {
+				cmd.PrintErrln("Error:", err)
+				return withExitStatus(1, err)
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "Spot server stopped.")
+			return err
+		}
 		return withExitStatus(1, waitServerStopped(ctx, local))
+	}
+	if runtime.GOOS == "darwin" && missingServerSocket(err) {
+		err = fmt.Errorf("spot server is not running\n%w", err)
 	}
 	if err := serverStopError(err); err != nil {
 		cmd.PrintErrln("Error:", err)
 		return err
 	}
 	return nil
+}
+
+func waitMacOSServerStopped(ctx context.Context, endpoint localendpoint.Endpoint) error {
+	if err := waitServerStopped(ctx, endpoint); err != nil {
+		return err
+	}
+	return removeStoppedLaunchdServer(ctx, endpoint.String())
 }
 
 func waitServerStopped(ctx context.Context, endpoint localendpoint.Endpoint) error {
@@ -120,7 +144,11 @@ func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, 
 	// ? The fixture uses the persistence lock and removes its JSON record,
 	// not the native snapshot directory guarded by the launcher.
 	if stopped {
-		if err := waitServerStopped(ctx, endpoint); err != nil {
+		wait := waitServerStopped
+		if runtime.GOOS == "darwin" {
+			wait = waitMacOSServerStopped
+		}
+		if err := wait(ctx, endpoint); err != nil {
 			return err
 		}
 	}

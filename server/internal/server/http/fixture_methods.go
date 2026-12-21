@@ -206,7 +206,19 @@ type fixtureClients struct {
 }
 
 func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
-	methods["server.status"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) { return s.fixtureStatus(), nil })
+	methods["server.status"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) {
+		status := s.fixtureStatus()
+		if runtime.GOOS == "darwin" {
+			if listeners, _ := status["listeners"].([]fixtureListener); len(listeners) != 0 {
+				status["endpoint"] = listeners[0].Endpoint
+			}
+			if path := os.Getenv("SPOT_SERVER_LOG_PATH"); path != "" {
+				status["log_path"] = path
+			}
+			status["you"] = principalFor(ctx)
+		}
+		return status, nil
+	})
 	methods["server.tailscale.disable"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
 		// ? This fixture never starts a Tailscale node; disable is idempotent.
 		return map[string]any{"tailscale": disabledTailscale()}, nil

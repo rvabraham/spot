@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/rvabraham/spot/server/internal/localendpoint"
@@ -50,10 +51,16 @@ func (t *endpoint) serverLogs(ctx context.Context, out io.Writer, stateDir strin
 			return err
 		}
 	}
-	if !filepath.IsAbs(stateDir) {
+	if !filepath.IsAbs(stateDir) && (runtime.GOOS != "darwin" || stateDir != "") {
 		return errors.New("server logs requires an explicit absolute --state-dir")
 	}
 	logPath := endpointLogPath(stateDir, local)
+	if runtime.GOOS == "darwin" {
+		_, logPath, err = macOSServerPaths(local, stateDir)
+		if err != nil {
+			return err
+		}
+	}
 	f, err := openServerLog(logPath)
 	if err != nil {
 		return err

@@ -23,6 +23,19 @@ func isLocalEndpoint(value string) bool {
 	return strings.HasPrefix(value, "unix://") || strings.HasPrefix(value, "npipe:") || value == "" && runtime.GOOS == "windows"
 }
 
+func macOSServerPaths(endpoint localendpoint.Endpoint, stateDir string) (state, log string, err error) {
+	if stateDir != "" {
+		return stateDir, endpointLogPath(stateDir, endpoint), nil
+	}
+	root, err := serverStateRoot("")
+	if err != nil {
+		return "", "", err
+	}
+	hash := sha256.Sum256([]byte(endpoint.String()))
+	base := filepath.Join(root, "servers", fmt.Sprintf("%x", hash))
+	return base, base + ".log", nil
+}
+
 func windowsServerState(endpoint localendpoint.Endpoint, dir string) (string, error) {
 	if dir != "" {
 		if !filepath.IsAbs(dir) {

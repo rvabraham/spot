@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -16,6 +18,11 @@ type Endpoint struct {
 
 func Parse(value string) (Endpoint, error) {
 	if path, ok := strings.CutPrefix(value, "unix://"); ok {
+		if runtime.GOOS == "darwin" {
+			if decoded, err := url.PathUnescape(path); err == nil {
+				path = decoded
+			}
+		}
 		if !filepath.IsAbs(path) {
 			return Endpoint{}, errors.New("an absolute Unix socket path is required")
 		}
@@ -30,6 +37,9 @@ func Parse(value string) (Endpoint, error) {
 func (e Endpoint) String() string {
 	if e.Network == "npipe" {
 		return "npipe:////./pipe/" + strings.TrimPrefix(e.Address, `\\.\pipe\`)
+	}
+	if runtime.GOOS == "darwin" {
+		return (&url.URL{Scheme: "unix", Path: e.Address}).String()
 	}
 	return "unix://" + e.Address
 }

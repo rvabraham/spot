@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -20,14 +18,14 @@ func (t *endpoint) newInternalDialStdioCommand() *cobra.Command {
 
 // ? Native server discovery and authentication adapters are not available.
 func (t *endpoint) dialStdio(ctx context.Context, in io.Reader, out io.Writer) error {
-	socket, ok := strings.CutPrefix(t.server, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	endpoint, err := resolveLocalEndpoint(t.server)
+	if err != nil || endpoint.Network != "unix" {
 		return errors.New("dial-stdio requires an explicit local unix:// socket")
 	}
 	start, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(start, "unix", socket)
+	conn, err := dialer.DialContext(start, "unix", endpoint.Address)
 	if err != nil {
 		return dialStdioError(err)
 	}

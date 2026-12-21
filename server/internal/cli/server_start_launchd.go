@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,10 +12,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 )
 
-func launchdServerPlist(label string, argv, env []string, logPath string) (string, error) {
+func launchdServerPlist(label string, argv, env []string, logPath, workDir string) (string, error) {
 	var plist strings.Builder
 	plist.WriteString(xml.Header + `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -59,23 +63,84 @@ func launchdServerPlist(label string, argv, env []string, logPath string) (strin
 		}
 	}
 	plist.WriteString("</dict>\n")
-	for _, key := range []string{"StandardOutPath", "StandardErrorPath"} {
-		if err := pair(key, logPath); err != nil {
+	for _, field := range [][2]string{{"StandardOutPath", logPath}, {"StandardErrorPath", logPath}, {"WorkingDirectory", workDir}, {"ProcessType", "Interactive"}} {
+		if err := pair(field[0], field[1]); err != nil {
 			return "", err
 		}
 	}
-	plist.WriteString("<key>RunAtLoad</key><true/>\n</dict></plist>\n")
+	plist.WriteString("<key>AbandonProcessGroup</key><true/>\n</dict></plist>\n")
 	return plist.String(), nil
 }
 
-func startLaunchdServer(ctx context.Context, endpoint string, argv, env []string, logPath string) (func() int, <-chan error, func(), error) {
-	hash := sha256.Sum256([]byte(endpoint))
-	label := fmt.Sprintf("com.rvabraham.spot.server.%x", hash[:8])
-	domain := "gui/" + strconv.Itoa(os.Getuid())
-	target := domain + "/" + label
-	launchctl := func(ctx context.Context, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput()
+func launchdServerLabel(endpoint string) string {
+	return fmt.Sprintf("com.rvabraham.spot.server.%x", sha256.Sum256([]byte(endpoint)))
+}
+
+func launchdServerTarget(endpoint string) string {
+	return "gui/" + strconv.Itoa(os.Getuid()) + "/" + launchdServerLabel(endpoint)
+}
+
+func launchctl(ctx context.Context, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput()
+}
+
+func removeStoppedLaunchdServer(ctx context.Context, endpoint string) error {
+	target := launchdServerTarget(endpoint)
+	for {
+		out, err := launchctl(ctx, "print", target)
+		if err != nil {
+			return ctx.Err()
+		}
+		if !strings.Contains(string(out), "\n\tstate = running\n") {
+			if out, err = launchctl(ctx, "bootout", target); err != nil {
+				return fmt.Errorf("unloading the server from launchd: %w: %s", err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
+}
+
+func removeStaleServerSocket(ctx context.Context, endpoint localendpoint.Endpoint) error {
+	info, err := os.Lstat(endpoint.Address)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("server socket path is not a socket: %s", endpoint.Address)
+	}
+	conn, err := endpoint.Dial(ctx)
+	if err == nil {
+		_ = conn.Close()
+		return fmt.Errorf("another server is already listening at %s", endpoint)
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return err
+	}
+	current, err := os.Lstat(endpoint.Address)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, current) {
+		return fmt.Errorf("server socket changed during startup: %s", endpoint.Address)
+	}
+	return os.Remove(endpoint.Address)
+}
+
+func startLaunchdServer(ctx context.Context, endpoint localendpoint.Endpoint, argv, env []string, logPath, stateDir string) (func() int, <-chan error, func(), error) {
+	label := launchdServerLabel(endpoint.String())
+	domain := "gui/" + strconv.Itoa(os.Getuid())
+	target := launchdServerTarget(endpoint.String())
 	stop := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -94,23 +159,39 @@ func startLaunchdServer(ctx context.Context, endpoint string, argv, env []string
 		return 0
 	}
 	// launchctl supplies the session environment. Copy only PATH and explicit overrides.
-	plist, err := launchdServerPlist(label, argv, env, logPath)
+	workDir, err := os.Getwd()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	stage, err := os.MkdirTemp("", "spot-launchd-*")
+	plist, err := launchdServerPlist(label, argv, env, logPath, workDir)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	defer os.RemoveAll(stage)
-	path := filepath.Join(stage, label+".plist")
-	if err := os.WriteFile(path, []byte(plist), 0600); err != nil {
+	path := filepath.Join(stateDir, label+".plist")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer os.Remove(path)
+	_, err = f.WriteString(plist)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	if _, err := launchctl(ctx, "print", target); err == nil && pid() == 0 {
 		stop()
 	}
 	if out, err := launchctl(ctx, "bootstrap", domain, path); err != nil {
+		return nil, nil, nil, fmt.Errorf("starting the server with launchd: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if err := removeStaleServerSocket(ctx, endpoint); err != nil {
+		stop()
+		return nil, nil, nil, err
+	}
+	if out, err := launchctl(ctx, "kickstart", target); err != nil {
+		stop()
 		return nil, nil, nil, fmt.Errorf("starting the server with launchd: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return pid, nil, stop, nil

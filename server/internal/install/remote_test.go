@@ -35,7 +35,7 @@ func TestRemoteResultDecoding(t *testing.T) {
 	if _, err := (RemoteRemoveResult{Uninstall: json.RawMessage("{")}).Result(); err == nil {
 		t.Fatal("malformed removal accepted")
 	}
-	if msg := (&UnsupportedError{OS: "darwin"}).Error(); msg != "server installation is not supported on macOS" {
+	if msg := (&UnsupportedError{OS: "darwin"}).Error(); msg != `Error: Run "spot server start" for a server that runs until the machine restarts. spot server install, which starts one at boot, is not supported on macOS yet` {
 		t.Fatal(msg)
 	}
 }

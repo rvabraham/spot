@@ -81,10 +81,11 @@ func (opts serverRunOptions) lifecycleConfig() (socket, stateDir string, err err
 		stateDir, err := windowsServerState(endpoint, opts.stateDir)
 		return endpoint.String(), stateDir, err
 	}
-	socket, ok := strings.CutPrefix(opts.listen, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	endpoint, err := localendpoint.Parse(opts.listen)
+	if err != nil || endpoint.Network != "unix" {
 		return "", "", errors.New("server run requires an explicit --listen unix:// socket")
 	}
+	socket = endpoint.Address
 	if !opts.restore {
 		return socket, "", nil
 	}

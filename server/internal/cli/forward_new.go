@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/internal/streamrelay"
+	"github.com/spf13/cobra"
 )
 
 type forwardSpec struct {
@@ -88,8 +88,8 @@ func parseFixtureForward(value string) (forwardSpec, error) {
 // ? Same-machine fixture only. A Unix endpoint establishes that both ends are
 // local; it does not provide tunnel blocks, remote relays, or reconnect.
 func (t *endpoint) forwardRun(cmd *cobra.Command, session string, specs []forwardSpec, ready func(net.Addr) error) error {
-	socket, ok := strings.CutPrefix(t.server, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	endpoint, err := resolveLocalEndpoint(t.server)
+	if err != nil || endpoint.Network != "unix" {
 		return errors.New("fixture forwarding requires an explicit same-machine unix:// endpoint")
 	}
 	if _, err := t.readServerStatus(cmd); err != nil {
