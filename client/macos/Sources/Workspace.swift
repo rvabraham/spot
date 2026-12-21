@@ -205,6 +205,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var sshChallenge: SSHChallenge?
     @Published private(set) var sshChallengeNotice = false
     @Published private(set) var currentRemoteHost: UUID?
+    @Published private(set) var portForwards: [SSHPortForward] = []
     @Published private(set) var connectingHost: UUID?
     @Published private(set) var reconnectingHost: SSHRemoteHost?
     @Published private(set) var reconnectFailures = 0
@@ -225,6 +226,7 @@ final class Workspace: ObservableObject {
         let title: String
         let body: String
         let open: () -> Void
+        var actionTitle: String? = nil
     }
     weak var window: NSWindow?
     private var starting = false
@@ -452,6 +454,7 @@ final class Workspace: ObservableObject {
                     DispatchQueue.main.async {
                         guard let self, self.remoteConnection == connectionID,
                               self.currentRemoteHost == host.id else { return }
+                        self.portForwards = []
                         self.reconnectFailures = 0
                         self.reconnectError = nil
                         self.reconnectingHost = host
@@ -474,6 +477,7 @@ final class Workspace: ObservableObject {
                     self.reconnectFailures = 0
                     self.reconnectError = nil
                     self.currentRemoteHost = host.id
+                    self.portForwards = []
                     self.show(opened)
                 case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
                 case .failure(SSHRemoteError.wrongPassword): self.remoteSignIn = .password(host, wrong: true)
@@ -551,6 +555,7 @@ final class Workspace: ObservableObject {
         modifying = true
         update(taking: { try $0.openLocal() }, finish: { [weak self] opened in
             self?.currentRemoteHost = nil
+            self?.portForwards = []
             self?.remoteConnection = nil
             self?.reconnectingHost = nil
             self?.remoteRetry = nil
@@ -559,6 +564,44 @@ final class Workspace: ObservableObject {
             self?.reconnectError = nil
             self?.show(opened)
         })
+    }
+
+    var canForwardPort: Bool { currentRemoteHost != nil && reconnectingHost == nil && !modifying }
+
+    var forwardHostTitle: String {
+        remoteHosts.hosts.first { $0.id == currentRemoteHost }?.title ?? "the remote host"
+    }
+
+    func forwardPort(_ target: SSHForwardTarget) {
+        guard canForwardPort else { return }
+        if let existing = portForwards.first(where: { $0.target == target }) {
+            showPortForward(existing)
+            return
+        }
+        modifying = true
+        update(taking: { try $0.forwardPort(target) }, finish: { [weak self] forward in
+            self?.portForwards.append(forward)
+            self?.showPortForward(forward)
+        })
+    }
+
+    func closePortForward(_ forward: SSHPortForward) {
+        guard canForwardPort, portForwards.contains(where: { $0.id == forward.id }) else { return }
+        modifying = true
+        update(taking: { try $0.closePortForward(forward) }, finish: { [weak self] _ in
+            self?.portForwards.removeAll { $0.id == forward.id }
+            self?.terminalNotice = nil
+        })
+    }
+
+    private func showPortForward(_ forward: SSHPortForward) {
+        terminalNotice = TerminalNotice(title: "Forwarding localhost:\(forward.localPort)",
+                                        body: "\(forwardHostTitle):\(forward.target.port) opens on this Mac.",
+                                        open: {
+                                            let pasteboard = NSPasteboard.general
+                                            pasteboard.clearContents()
+                                            pasteboard.setString(forward.localURL.absoluteString, forType: .string)
+                                        }, actionTitle: "Copy Link")
     }
 
     func refreshSessions() {
@@ -1153,6 +1196,16 @@ final class Workspace: ObservableObject {
                 session = previousSession
                 throw error
             }
+        }
+
+        func forwardPort(_ target: SSHForwardTarget) throws -> SSHPortForward {
+            guard let remote else { throw SpotError.message("No SSH connection.") }
+            return try remote.forward(target)
+        }
+
+        func closePortForward(_ forward: SSHPortForward) throws {
+            guard let remote else { throw SpotError.message("No SSH connection.") }
+            try remote.closeForward(forward)
         }
 
         func listSessions() throws -> [WorkspaceSession] {

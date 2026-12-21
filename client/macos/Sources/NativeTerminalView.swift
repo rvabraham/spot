@@ -35,12 +35,14 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalBold) private var bold = true
     @AppStorage(WorkspacePreference.terminalItalic) private var italic = true
     @AppStorage(WorkspacePreference.terminalSmoothing) private var fontSmoothing = false
+    @AppStorage("Workspace.terminalFontName") private var fontName = ""
     @AppStorage(WorkspacePreference.terminalBoldFace) private var boldFace = ""
     @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
     @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
+    @AppStorage(TerminalOptionKey.preferenceKey) private var optionKey = TerminalOptionKey.automatic
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
@@ -56,10 +58,11 @@ struct NativeTerminalView: NSViewRepresentable {
         view.darkGlassTint = glassTint
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
-                                 boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
+                                 fontName: fontName, boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
                                  fallbackFonts: UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? [],
                                  baseItalic: baseItalic, weight: fontWeight)
         view.lineHeight = lineHeight
+        view.optionKey = optionKey
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.fillPaddingWithProgramColor = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
@@ -76,7 +79,28 @@ struct NativeTerminalView: NSViewRepresentable {
     }
 }
 
+enum TerminalOptionKey: String, CaseIterable {
+    static let preferenceKey = "Workspace.terminalOptionKeyBehavior"
+    case automatic
+    case sendsAlt = "sends-alt"
+
+    func text(for event: NSEvent) -> String? {
+        let option = event.modifierFlags.contains(.option)
+        return text(characters: event.characters, option: option,
+                    withoutOption: option ? event.characters(byApplyingModifiers: event.modifierFlags.subtracting(.option)) : nil)
+    }
+
+    func text(characters: String?, option: Bool, withoutOption: String?) -> String? {
+        guard self == .sendsAlt, option, let withoutOption, !withoutOption.isEmpty else { return characters }
+        return "\u{1b}" + withoutOption
+    }
+}
+
 final class PlatformRenderView: NSView {
+    static func cursorBlinkDelay(blinking: Bool, visible: Bool) -> TimeInterval? {
+        guard blinking else { return nil }
+        return visible ? 0.570 : 0.563
+    }
     var surface: TerminalSurface?
     var fontSize: CGFloat = 12
     var darkTheme = "merino-dark"
@@ -86,6 +110,7 @@ final class PlatformRenderView: NSView {
     var characterSpacing: CGFloat = 0
     var fontOptions = TerminalFontOptions()
     var lineHeight = 100.0
+    var optionKey = TerminalOptionKey.automatic
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var resize: (([String: Int]) -> Void)?
@@ -155,10 +180,13 @@ final class PlatformRenderView: NSView {
     @objc private func windowFocusChanged(_ notification: Notification) { needsDisplay = true }
 
     private func updateCursorTimer(blinking: Bool) {
-        if blinking && cursorTimer == nil {
-            let timer = Timer(timeInterval: 0.575, repeats: true) { [weak self] _ in
-                self?.cursorBlinkVisible.toggle()
-                self?.needsDisplay = true
+        if cursorTimer == nil, let delay = Self.cursorBlinkDelay(blinking: blinking, visible: cursorBlinkVisible) {
+            let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+                guard let self else { return }
+                self.cursorTimer = nil
+                self.cursorBlinkVisible.toggle()
+                self.needsDisplay = true
+                self.updateCursorTimer(blinking: self.cursorShouldBlink)
             }
             cursorTimer = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -167,6 +195,16 @@ final class PlatformRenderView: NSView {
             cursorTimer = nil
             cursorBlinkVisible = true
         }
+    }
+
+    private var cursorShouldBlink: Bool {
+        wantsFocus && window?.isKeyWindow == true && surface?.cursor?.blinking == true
+    }
+
+    func resetCursorBlink() {
+        updateCursorTimer(blinking: false)
+        updateCursorTimer(blinking: cursorShouldBlink)
+        needsDisplay = true
     }
 
     override func viewDidChangeBackingProperties() {
@@ -231,7 +269,7 @@ final class PlatformRenderView: NSView {
                                                 foreground: fg, background: bg,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions)
-            updateCursorTimer(blinking: wantsFocus && window.isKeyWindow && surface?.cursor?.blinking == true)
+            updateCursorTimer(blinking: cursorShouldBlink)
             if animating && !resizeUpdatePending {
                 resizeUpdatePending = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
@@ -285,6 +323,7 @@ final class PlatformRenderView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        resetCursorBlink()
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
         let escape = "\u{1b}"
         let special: [UInt16: String] = [36: "\r", 76: "\r", 48: "\t", 51: "\u{7f}", 53: escape,
@@ -292,7 +331,7 @@ final class PlatformRenderView: NSView {
                                          126: escape + "[A", 115: escape + "[H", 119: escape + "[F",
                                          116: escape + "[5~", 121: escape + "[6~", 117: escape + "[3~"]
         if let key = special[event.keyCode] { input?(key) }
-        else if let characters = event.characters, !characters.isEmpty { input?(characters) }
+        else if let characters = optionKey.text(for: event), !characters.isEmpty { input?(characters) }
         else { super.keyDown(with: event) }
     }
 

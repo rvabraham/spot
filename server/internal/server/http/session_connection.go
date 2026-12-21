@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/rvabraham/spot/server/internal/script/lualib"
 	"github.com/rvabraham/spot/server/internal/server"
@@ -24,6 +25,7 @@ type connectionScope struct {
 	events        <-chan server.Event
 	stopEvents    func()
 	subscribe     func() (<-chan server.Event, func())
+	publish       func(string, any) (uint64, error)
 	eventScope    string
 	apiRevision   int
 	presentation  []sessionapi.BlockPresentation
@@ -99,6 +101,13 @@ func (scope *connectionScope) attach(sess *session.Session) (attachmentResult, e
 				scope.detach(id)
 				return attachmentResult{}, errors.New("session_not_found")
 			}
+		}
+		if scope.apiRevision == PreviewRevision && scope.publish != nil && hasPluginBlock(sess) {
+			_, _ = scope.publish("session_event", map[string]any{"session_id": id, "event": map[string]any{
+				"type": "client_connected", "payload": map[string]any{
+					"client_id": scope.id, "principal": principalFor(scope.ctx), "connected_at": time.Now(),
+				},
+			}})
 		}
 	}
 	return attachmentResult{scope.id, sessionapi.View(sess.Record(), scope.presentation...)}, nil

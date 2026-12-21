@@ -18,25 +18,26 @@ var ErrInvalidBlockFlavor = errors.New("invalid block flavor")
 
 // ? Remaining fields and block lifecycle are not reconstructed yet.
 type Block struct {
-	session     *Session
-	id          apitypes.BlockID
-	label       apitypes.Label
-	placement   blockPlacementState
-	creatorName string
-	flavor      string
-	hostID      string
-	host        string
-	owner       string
-	claims      []blockClaim
-	state       blockState
-	attached    bool
-	gate        blockCallGate
-	options     json.RawMessage
-	impl        BlockImplementation
-	ctx         context.Context
-	cancel      context.CancelFunc
-	events      chan apitypes.SessionEventPayload
-	loopDone    chan struct{}
+	session      *Session
+	id           apitypes.BlockID
+	label        apitypes.Label
+	placement    blockPlacementState
+	creatorName  string
+	flavor       string
+	hostID       string
+	host         string
+	owner        string
+	claims       []blockClaim
+	state        blockState
+	attached     bool
+	gate         blockCallGate
+	options      json.RawMessage
+	impl         BlockImplementation
+	availability *apitypes.BlockAvailability
+	ctx          context.Context
+	cancel       context.CancelFunc
+	events       chan apitypes.SessionEventPayload
+	loopDone     chan struct{}
 }
 
 type blockState uint8
@@ -60,6 +61,26 @@ func (b *Block) Label() apitypes.Label {
 func (b *Block) CreatorName() string { return b.creatorName }
 func (b *Block) Flavor() string      { return b.flavor }
 func (b *Block) HostID() string      { return b.hostID }
+
+func (s *Session) SetBlockAvailability(id apitypes.BlockID, availability *apitypes.BlockAvailability) {
+	s.mu.Lock()
+	b := s.blocks[id]
+	if b == nil || b.state != 0 || s.state != 0 {
+		s.mu.Unlock()
+		return
+	}
+	b.availability = availability
+	s.viewRevision++
+	revision := s.viewRevision
+	s.mu.Unlock()
+	s.emitEvent(apitypes.BlockAvailabilityChanged{BlockID: id, Availability: availability})
+	view := apitypes.SessionViewChanged{Revision: revision}
+	if availability == nil {
+		s.emitEvent(view)
+	} else {
+		s.emitToListeners(view)
+	}
+}
 
 func (b *Block) DescribeAPI() CreatorAPIDescriptor {
 	b.session.mu.RLock()

@@ -69,13 +69,14 @@ type SplitRecord struct {
 }
 
 type BlockRecord struct {
-	BlockID     apitypes.BlockID `json:"block_id"`
-	CreatorName string           `json:"creator_name"`
-	Flavor      string           `json:"flavor,omitempty"`
-	Label       apitypes.Label   `json:"label,omitzero"`
-	HostID      string           `json:"host_id,omitempty"`
-	Host        string           `json:"host,omitempty"`
-	Owner       string           `json:"-"`
+	BlockID      apitypes.BlockID            `json:"block_id"`
+	CreatorName  string                      `json:"creator_name"`
+	Flavor       string                      `json:"flavor,omitempty"`
+	Label        apitypes.Label              `json:"label,omitzero"`
+	HostID       string                      `json:"host_id,omitempty"`
+	Host         string                      `json:"host,omitempty"`
+	Owner        string                      `json:"-"`
+	Availability *apitypes.BlockAvailability `json:"-"`
 	// ? Use the standard library's raw JSON representation in this module.
 	Options  json.RawMessage `json:"options,omitempty"`
 	Snapshot []byte          `json:"snapshot,omitempty"`
@@ -148,7 +149,7 @@ func checkRecordVersion(version int) error {
 }
 
 func (b *Block) recordLocked() BlockRecord {
-	return BlockRecord{BlockID: b.id, CreatorName: b.creatorName, Flavor: b.flavor, Label: b.label, HostID: b.hostID, Host: b.host, Owner: b.owner, Options: slices.Clone(b.options)}
+	return BlockRecord{BlockID: b.id, CreatorName: b.creatorName, Flavor: b.flavor, Label: b.label, HostID: b.hostID, Host: b.host, Owner: b.owner, Availability: b.availability, Options: slices.Clone(b.options)}
 }
 
 func (s *Session) Record() Record {

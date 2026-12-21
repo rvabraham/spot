@@ -51,13 +51,14 @@ func (scope *connectionScope) issueBlockData(sess *session.Session, block apityp
 	if err := sess.HasBlockData(block); err != nil {
 		return fileTicketResult{}, err
 	}
-	longLived := false
+	longLived, pluginStream := false, false
 	err := sess.WithBlockImplementation(block, func(impl session.BlockImplementation) error {
 		if plugin, ok := impl.(*pluginBlock); ok {
 			if !plugin.supportsData() {
 				return session.ErrBlockNotFound
 			}
 			longLived = true
+			pluginStream = true
 		} else if protocol == pluginBytesProtocol {
 			return session.ErrBlockNotFound
 		}
@@ -73,7 +74,7 @@ func (scope *connectionScope) issueBlockData(sess *session.Session, block apityp
 		return fileTicketResult{}, err
 	}
 	ticket, err := scope.data.issue(dataTicket{
-		owner: scope.id, ttl: blockDataTicketTTL, longLived: longLived, protocol: protocol,
+		owner: scope.id, ttl: blockDataTicketTTL, longLived: longLived, protocol: protocol, pluginStream: pluginStream,
 		transfer: func(ctx context.Context, stream *dataStream) error {
 			ctx = context.WithValue(ctx, tunnelClientKey{}, scope.id)
 			ctx = context.WithValue(ctx, pluginStreamKey{}, pluginStreamRequest{client: scope.id, protocol: protocol, nonce: stream.nonce})

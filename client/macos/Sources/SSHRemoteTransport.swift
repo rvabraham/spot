@@ -82,10 +82,54 @@ enum SSHAgentChoice: String, CaseIterable {
     }
 }
 
+struct SSHForwardTarget: Equatable {
+    let host: String
+    let port: UInt16
+    private let url: URLComponents
+
+    init?(_ raw: String) {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address: String
+        if UInt16(value) != nil { address = "http://127.0.0.1:\(value)" }
+        else { address = value.contains("://") ? value : "http://\(value)" }
+        guard let url = URLComponents(string: address), let host = url.host, !host.isEmpty,
+              host.utf8.allSatisfy({ $0.isASCIIHostCharacter }), url.user == nil, url.password == nil else { return nil }
+        let defaults: [String: Int] = ["http": 80, "https": 443, "ssh": 22, "postgres": 5432, "postgresql": 5432,
+                                       "mysql": 3306, "redis": 6379, "vnc": 5900]
+        guard let number = url.port ?? (value.contains("://") ? defaults[url.scheme?.lowercased() ?? ""] : nil),
+              let port = UInt16(exactly: number), port > 0 else { return nil }
+        self.host = host == "localhost" ? "127.0.0.1" : host
+        self.port = port
+        self.url = url
+    }
+
+    func localURL(port: UInt16) -> URL? {
+        var url = url
+        url.host = "localhost"
+        url.port = Int(port)
+        return url.url
+    }
+}
+
+private extension UInt8 {
+    var isASCIIHostCharacter: Bool {
+        (48...57).contains(self) || (65...90).contains(self) || (97...122).contains(self) || [45, 46, 58, 91, 93, 95].contains(self)
+    }
+}
+
+struct SSHPortForward: Identifiable {
+    var id: UInt16 { localPort }
+    let localPort: UInt16
+    let localURL: URL
+    let target: SSHForwardTarget
+}
+
 final class SSHRemoteTransport {
     private let directory: URL
     private let process = Process()
     private let path: String
+    private let controlPath: String
+    private let endpoint: SSHEndpoint
 
     init(endpoint: SSHEndpoint, knownHosts: URL?, password: String?, agentSocket: String?,
          answer: ((SSHChallenge, @escaping (String?) -> Void) -> Void)? = nil) throws {
@@ -93,6 +137,8 @@ final class SSHRemoteTransport {
         guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private SSH directory") }
         directory = URL(fileURLWithPath: String(cString: template))
         path = directory.appendingPathComponent("socket").path
+        controlPath = directory.appendingPathComponent("control").path
+        self.endpoint = endpoint
         let diagnostics = directory.appendingPathComponent("stderr")
         var keepDirectory = false
         defer {
@@ -151,6 +197,7 @@ final class SSHRemoteTransport {
             "-o", "KbdInteractiveAuthentication=\(challenges == nil ? "no" : "yes")",
             "-o", "ConnectTimeout=5", "-o", "ExitOnForwardFailure=yes",
             "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+            "-o", "ControlMaster=yes", "-o", "ControlPersist=no", "-S", controlPath,
             "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no"
         ]
         if password == nil { arguments += ["-o", "PasswordAuthentication=no"] }
@@ -222,6 +269,62 @@ final class SSHRemoteTransport {
     func connect(onDisconnect: @escaping () -> Void,
                  onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
         try ControlConnection(path: path, onDisconnect: onDisconnect, onEvent: onEvent)
+    }
+
+    func forward(_ target: SSHForwardTarget) throws -> SSHPortForward {
+        var port = target.port
+        do {
+            try configureForward("forward", target: target, localPort: port)
+        } catch {
+            port = try Self.availableLoopbackPort()
+            try configureForward("forward", target: target, localPort: port)
+        }
+        guard let url = target.localURL(port: port) else {
+            try? configureForward("cancel", target: target, localPort: port)
+            throw SpotError.message("Could not create the forwarded link.")
+        }
+        return SSHPortForward(localPort: port, localURL: url, target: target)
+    }
+
+    func closeForward(_ forward: SSHPortForward) throws {
+        try configureForward("cancel", target: forward.target, localPort: forward.localPort)
+    }
+
+    private func configureForward(_ operation: String, target: SSHForwardTarget, localPort: UInt16) throws {
+        guard process.isRunning else { throw SpotError.message("The SSH connection is closed.") }
+        let child = Process()
+        child.executableURL = process.executableURL
+        let destination = target.host.contains(":") && !target.host.hasPrefix("[") ? "[\(target.host)]" : target.host
+        child.arguments = ["-F", "/dev/null", "-S", controlPath, "-O", operation,
+                           "-L", "127.0.0.1:\(localPort):\(destination):\(target.port)", "--", endpoint.host]
+        child.standardInput = FileHandle.nullDevice
+        child.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        child.standardError = errors
+        try child.run()
+        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        child.waitUntilExit()
+        guard child.terminationStatus == 0 else {
+            throw SpotError.message(message.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    private static func availableLoopbackPort() throws -> UInt16 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(addr.sin_len)
+        let result = withUnsafeMutablePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+            }
+        }
+        guard result else { throw POSIXError(.EADDRNOTAVAIL) }
+        return UInt16(bigEndian: addr.sin_port)
     }
 
     deinit {

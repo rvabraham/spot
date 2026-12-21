@@ -145,7 +145,7 @@ func (p *blockPlugin) start(ctx context.Context) error {
 	if len(p.decl.Settings) != 0 {
 		hello["settings"] = p.decl.Settings
 	}
-	proc, welcome, err := startPlugin(ctx, p.decl, hello, os.Stderr)
+	proc, welcome, err := startPlugin(ctx, p.decl, hello, os.Stderr, data.receive)
 	if err != nil {
 		data.close()
 		_ = os.RemoveAll(scratch)
@@ -282,7 +282,9 @@ func (s *SessionControl) restartPreviewPlugin(_ context.Context, in struct {
 				}
 				p.mu.Unlock()
 				if err == nil {
-					_, _ = r.events.Publish("block_creators_changed", map[string]uint64{"generation": r.generation.Add(1)})
+					payload := map[string]uint64{"generation": r.generation.Add(1)}
+					_, _ = r.events.Publish("plugins_changed", payload)
+					_, _ = r.events.Publish("block_creators_changed", payload)
 				}
 				r.mu.Lock()
 				p.restarting = false
@@ -308,6 +310,9 @@ func (p *blockPlugin) restart() error {
 	}
 	for b := range p.blocks {
 		b.online = false
+		b.session.SetBlockAvailability(b.record.BlockID, &apitypes.BlockAvailability{
+			State: "unavailable", Reason: "plugin_restarting", Message: "the plugin is restarting",
+		})
 	}
 	p.stop(false)
 	p.restarts++
@@ -316,8 +321,13 @@ func (p *blockPlugin) restart() error {
 	}
 	var errs []error
 	for b := range p.blocks {
+		b.session.SetBlockAvailability(b.record.BlockID, &apitypes.BlockAvailability{
+			State: "unavailable", Reason: "restoring", Message: "the block is being restored",
+		})
 		if err := b.open(ctx, nil, true); err != nil {
 			errs = append(errs, err)
+		} else {
+			b.session.SetBlockAvailability(b.record.BlockID, nil)
 		}
 	}
 	return errors.Join(errs...)
@@ -325,17 +335,34 @@ func (p *blockPlugin) restart() error {
 
 type pluginBlock struct {
 	plugin       *blockPlugin
-	session      apitypes.SessionID
+	session      *session.Session
 	record       session.BlockRecord
 	snapshotData []byte
 	online       bool
+	eventSeq     uint64
+	attached     bool
+	focused      bool
+}
+
+func hasPluginBlock(sess *session.Session) bool {
+	for block := range sess.Blocks() {
+		var plugin bool
+		_ = sess.WithBlockImplementation(block.ID(), func(impl session.BlockImplementation) error {
+			_, plugin = impl.(*pluginBlock)
+			return nil
+		})
+		if plugin {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *blockPlugin) create(ctx context.Context, record session.BlockRecord) (session.BlockImplementation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	id, request := session.BlockFactoryContext(ctx)
-	block := &pluginBlock{plugin: p, session: id, record: record, snapshotData: record.Snapshot}
+	sess, request := session.BlockFactoryContext(ctx)
+	block := &pluginBlock{plugin: p, session: sess, record: record, snapshotData: record.Snapshot}
 	block.record.Snapshot = nil
 	if err := block.open(ctx, request, len(record.Snapshot) != 0); err != nil {
 		return nil, err
@@ -349,7 +376,7 @@ func (b *pluginBlock) open(ctx, caller context.Context, restore bool) error {
 	if p.process == nil {
 		return errors.New("plugin is not running")
 	}
-	msg := pluginMessage{"type": "block.create", "session_id": b.session, "block_id": b.record.BlockID,
+	msg := pluginMessage{"type": "block.create", "session_id": b.session.ID(), "block_id": b.record.BlockID,
 		"creator": b.record.CreatorName, "flavor": strings.TrimPrefix(b.record.Flavor, b.record.CreatorName+".")}
 	if len(b.record.Options) != 0 {
 		msg["options"] = b.record.Options
@@ -372,7 +399,52 @@ func (b *pluginBlock) open(ctx, caller context.Context, restore bool) error {
 		return err
 	}
 	b.online, b.snapshotData = true, nil
+	b.eventSeq, b.attached = 0, false
 	return nil
+}
+
+func (b *pluginBlock) sendEvent(ctx context.Context, kind string, payload any) error {
+	b.eventSeq++
+	return b.plugin.process.send(ctx, pluginMessage{
+		"type": "block.event", "block_id": b.record.BlockID, "seq": b.eventSeq,
+		"event": pluginMessage{"type": kind, "payload": payload},
+	})
+}
+
+func (b *pluginBlock) BlockInput(ctx context.Context, kind string, payload json.RawMessage) error {
+	b.plugin.mu.Lock()
+	defer b.plugin.mu.Unlock()
+	if !b.online {
+		return session.ErrBlockNotFound
+	}
+	return b.sendEvent(ctx, kind, payload)
+}
+
+func (b *pluginBlock) SessionEvent(ctx context.Context, event apitypes.SessionEventPayload) {
+	b.plugin.mu.Lock()
+	defer b.plugin.mu.Unlock()
+	if !b.online {
+		return
+	}
+	switch e := event.(type) {
+	case apitypes.SessionViewChanged:
+		if !b.attached {
+			b.attached = true
+			_ = b.sendEvent(ctx, "session_attached", map[string]any{"session_id": b.session.ID(), "block_id": b.record.BlockID})
+		}
+		focused := b.session.FocusedPlace().BlockID == b.record.BlockID
+		if b.focused != focused {
+			b.focused = focused
+			action := "out"
+			if focused {
+				action = "in"
+			}
+			_ = b.sendEvent(ctx, "focus", map[string]string{"action": action})
+		}
+		_ = b.sendEvent(ctx, "session_view_changed", struct{}{})
+	case apitypes.BlockClientConnected:
+		_ = b.sendEvent(ctx, "client_connected", map[string]string{"client_id": e.ClientID})
+	}
 }
 
 func pluginCaller(ctx context.Context) any {

@@ -19,6 +19,21 @@ type SessionViewChanged struct {
 	Revision uint64
 }
 
+type BlockAvailability struct {
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+type BlockAvailabilityChanged struct {
+	BlockID      BlockID
+	Availability *BlockAvailability
+}
+
+type BlockClientConnected struct {
+	ClientID string
+}
+
 type WindowClosed struct {
 	WindowID WindowID
 }
@@ -49,12 +64,14 @@ type WindowLabelChanged struct {
 	Label    Label
 }
 
-func (ActiveWindowChanged) sessionEvent() {}
-func (SessionLabelChanged) sessionEvent() {}
-func (SessionViewChanged) sessionEvent()  {}
-func (WindowClosed) sessionEvent()        {}
-func (BlockClosed) sessionEvent()         {}
-func (BlockEvent) sessionEvent()          {}
-func (BlockOwnerChanged) sessionEvent()   {}
-func (WindowCreated) sessionEvent()       {}
-func (WindowLabelChanged) sessionEvent()  {}
+func (ActiveWindowChanged) sessionEvent()      {}
+func (SessionLabelChanged) sessionEvent()      {}
+func (SessionViewChanged) sessionEvent()       {}
+func (BlockAvailabilityChanged) sessionEvent() {}
+func (BlockClientConnected) sessionEvent()     {}
+func (WindowClosed) sessionEvent()             {}
+func (BlockClosed) sessionEvent()              {}
+func (BlockEvent) sessionEvent()               {}
+func (BlockOwnerChanged) sessionEvent()        {}
+func (WindowCreated) sessionEvent()            {}
+func (WindowLabelChanged) sessionEvent()       {}

@@ -29,9 +29,30 @@ type terminalReports struct {
 	owner                func() *terminal.ProcessRef
 	forgetForeground     func(int)
 	resume               terminal.ResumeReports
+	lastBell, lastTitle  time.Time
 }
 
 func (r *terminalReports) consume(p []byte, emit func(string, any)) {
+	r.consumeAt(p, emit, time.Now())
+}
+
+func (r *terminalReports) consumeAt(p []byte, publish func(string, any), now time.Time) {
+	emit := func(kind string, payload any) {
+		var last *time.Time
+		switch kind {
+		case "bell":
+			last = &r.lastBell
+		case "title_changed":
+			last = &r.lastTitle
+		}
+		if last != nil {
+			if now.Sub(*last) < 100*time.Millisecond {
+				return
+			}
+			*last = now
+		}
+		publish(kind, payload)
+	}
 	for _, b := range p {
 		switch r.state {
 		case 0:

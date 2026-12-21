@@ -132,14 +132,24 @@ struct WorkspaceView: View {
         .overlay(alignment: noticePosition.alignment) {
             if let notice = workspace.terminalNotice {
                 HStack(alignment: .top) {
-                    Button(action: notice.open) {
-                        VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if notice.actionTitle == nil {
+                            Button(action: notice.open) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(notice.title).font(.headline)
+                                    Text(notice.body).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
                             Text(notice.title).font(.headline)
                             Text(notice.body).font(.caption).foregroundStyle(.secondary)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
+                    if let actionTitle = notice.actionTitle {
+                        Button(actionTitle, action: notice.open)
+                    }
                     Button("Dismiss", systemImage: "xmark") { workspace.terminalNotice = nil }
                         .labelStyle(.iconOnly).buttonStyle(.plain)
                 }
@@ -204,6 +214,7 @@ struct WorkspaceView: View {
             if keyboardMonitor == nil {
                 keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                     guard let window = workspace.window, event.window === window else { return event }
+                    (window.firstResponder as? PlatformRenderView)?.resetCursorBlink()
                     if workspace.sessionPicker, event.keyCode == 53 {
                         workspace.sessionPicker = false
                         return nil
@@ -780,11 +791,27 @@ private struct ActionPalette: View {
             if let challenge = workspace.sshChallenge {
                 SSHChallengeField(host: workspace.remoteHosts.hosts.first { $0.id == workspace.connectingHost },
                                   challenge: challenge, answer: workspace.answerSSHChallenge).id(challenge.id)
+            } else if inputAction?.id == "client.host.close_port_forward" {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Close Port Forward…").font(.headline)
+                    ForEach(workspace.portForwards) { forward in
+                        Button("localhost:\(forward.localPort) → \(forward.target.host):\(forward.target.port)") {
+                            workspace.perform("client.host.close_port_forward", value: String(forward.localPort))
+                        }
+                    }
+                }
+                .padding(12)
             } else if let inputAction, let input = PaletteInput.actions[inputAction.id] {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(inputAction.title).font(.headline)
-                    Text(input.prompt).font(.caption).foregroundStyle(.secondary)
-                    TextField("Value", text: $inputValue)
+                    if inputAction.id == "client.host.forward_port" {
+                        Text("Type a port on \(workspace.forwardHostTitle), such as 8080")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(input.prompt).font(.caption).foregroundStyle(.secondary)
+                    }
+                    TextField(inputAction.id == "client.host.forward_port"
+                              ? "Port, host:port, or URL on \(workspace.forwardHostTitle)" : "Value", text: $inputValue)
                         .focused($searchFocused)
                         .onSubmit { submit(inputAction) }
                     HStack {

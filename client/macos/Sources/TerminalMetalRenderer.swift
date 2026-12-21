@@ -101,7 +101,7 @@ final class TerminalMetalRenderer {
     func renderOffscreen(surface: TerminalSurface, width: Int, height: Int, cellSize: CGSize, fontSize: CGFloat,
                          origin: CGPoint = .zero, foreground: NSColor, background: NSColor,
                          focused: Bool = true, blinkVisible: Bool = true,
-                         cursorComet: [CursorComet.Segment] = []) throws -> MTLTexture {
+                         cursorComet: [CursorComet.Segment] = [], fontOptions: TerminalFontOptions = .init()) throws -> MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
                                                                     width: width, height: height, mipmapped: false)
         descriptor.storageMode = .shared
@@ -111,7 +111,7 @@ final class TerminalMetalRenderer {
         }
         let command = try encode(surface: surface, target: target, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
-                                 focused: focused, blinkVisible: blinkVisible, cursorComet: cursorComet)
+                                 focused: focused, blinkVisible: blinkVisible, cursorComet: cursorComet, fontOptions: fontOptions)
         command.commit()
         command.waitUntilCompleted()
         if let error = command.error { throw error }
@@ -236,30 +236,24 @@ final class TerminalMetalRenderer {
             default: append(SIMD4(rect.x, rect.y, 2, rect.w))
             }
         }
-        func blockCovers(column: Int, row: Int) -> Bool {
-            cursorStyle == GHOSTTY_CURSOR_STYLE_BLOCK &&
-                Int(cursor?.viewport_x ?? .max) == column && Int(cursor?.viewport_y ?? .max) == row
-        }
         var glyphIndex = 0
         while glyphIndex < glyphCells.count {
             var glyph = glyphCells[glyphIndex]
             glyphIndex += 1
-            let underBlock = blockCovers(column: glyph.column, row: glyph.row)
-            if glyph.columns == 1, glyph.string.utf8.count == 1, !underBlock {
+            if glyph.columns == 1, glyph.string.utf8.count == 1 {
                 let maxColumns = max(1, min(12, Int(1022 / cellSize.width)))
                 while glyphIndex < glyphCells.count, glyph.columns < maxColumns {
                     let next = glyphCells[glyphIndex]
                     guard next.row == glyph.row, next.column == glyph.column + glyph.columns,
                           next.flags == glyph.flags, next.tint == glyph.tint,
-                          next.columns == 1, next.string.utf8.count == 1,
-                          !blockCovers(column: next.column, row: next.row) else { break }
+                          next.columns == 1, next.string.utf8.count == 1 else { break }
                     glyph.string += next.string
                     glyph.columns += 1
                     glyphIndex += 1
                 }
             }
             guard let entry = glyphAtlas.glyph(glyph.string, flags: glyph.flags, columns: glyph.columns) else { continue }
-            var color = Self.components(underBlock ? background : glyph.tint)
+            var color = Self.components(glyph.tint)
             if glyph.flags & 4 != 0 { color.w *= 0.6 }
             let bytes = SIMD4<UInt8>(clamping: SIMD4<Int32>((color * 255).rounded(.toNearestOrAwayFromZero)))
             let batch = entry.page * 2 + (entry.color ? 1 : 0)
@@ -316,8 +310,14 @@ final class TerminalMetalRenderer {
             var uniforms = TextUniforms(screen: SIMD2(Float(target.width), Float(target.height)),
                                         cell: SIMD2(Float(cellSize.width), Float(cellSize.height)),
                                         origin: SIMD2(Float(origin.x), Float(origin.y)))
+            if let cursor, cursorStyle == GHOSTTY_CURSOR_STYLE_BLOCK {
+                uniforms.cursorPosition = SIMD2(cursor.viewport_x, cursor.viewport_y)
+                uniforms.cursorTextColor = SIMD4<UInt8>(clamping: SIMD4<Int32>((Self.components(background) * 255).rounded(.toNearestOrAwayFromZero)))
+                uniforms.flags = 1
+            }
             encoder.setRenderPipelineState(textPipeline)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<TextUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<TextUniforms>.stride, index: 1)
             for (batch, instances) in text.sorted(by: { $0.key < $1.key }) {
                 guard let buffer = instances.withUnsafeBytes({ bytes in
                     bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count) }
@@ -431,12 +431,16 @@ final class TerminalMetalRenderer {
         }
 
         fragment float4 text_fragment(TextVertex in [[stage_in]], texture2d<float, access::read> atlas [[texture(0)]],
-                                      texture2d<float, access::read> colorAtlas [[texture(1)]]) {
+                                      texture2d<float, access::read> colorAtlas [[texture(1)]],
+                                      constant TextUniforms &u [[buffer(1)]]) {
             if (in.mode == 1) {
                 float4 sample = colorAtlas.read(uint2(in.atlas));
                 return float4(sample.a > 0 ? sample.rgb / sample.a : float3(0), in.color.a * sample.a);
             }
-            return float4(in.color.rgb, in.color.a * atlas.read(uint2(in.atlas)).r);
+            float2 offset = in.position.xy - (u.origin + float2(u.cursorPosition) * u.cell);
+            bool cursor = (u.flags & 1) && all(offset >= 0.0) && all(offset < u.cell);
+            float4 color = cursor ? float4(u.cursorTextColor) / 255.0 : in.color;
+            return float4(color.rgb, color.a * atlas.read(uint2(in.atlas)).r);
         }
         """
 }

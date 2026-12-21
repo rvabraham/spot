@@ -108,6 +108,7 @@ final class LocalSpotServer {
     private let path: String
     private let directory: URL
     private let process: Process
+    private let exited: DispatchGroup
     private let ephemeral: Bool
     var pid: Int { Int(process.processIdentifier) }
 
@@ -153,6 +154,10 @@ final class LocalSpotServer {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.standardError
         self.process = process
+        let exited = DispatchGroup()
+        exited.enter()
+        process.terminationHandler = { _ in exited.leave() }
+        self.exited = exited
         do {
             if !ephemeral {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -181,9 +186,8 @@ final class LocalSpotServer {
     }
 
     func stop() {
-        guard process.isRunning else { return }
-        process.terminate()
-        process.waitUntilExit()
+        if process.isRunning { process.terminate() }
+        exited.wait()
     }
 
     deinit {

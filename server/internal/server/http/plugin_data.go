@@ -12,7 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/rvabraham/spot/server/internal/session"
+	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
 
 const pluginBytesProtocol = "rex.bytes.v1"
@@ -22,6 +24,7 @@ type pluginDataEndpoint struct {
 	listener *net.UnixListener
 	mu       sync.Mutex
 	pending  map[[16]byte]chan *net.UnixConn
+	streams  map[uint64]*pluginDataStream
 	done     chan struct{}
 	next     atomic.Uint64
 }
@@ -31,7 +34,7 @@ func listenPluginData(path string) (*pluginDataEndpoint, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &pluginDataEndpoint{listener: ln, pending: make(map[[16]byte]chan *net.UnixConn), done: make(chan struct{})}
+	d := &pluginDataEndpoint{listener: ln, pending: make(map[[16]byte]chan *net.UnixConn), streams: make(map[uint64]*pluginDataStream), done: make(chan struct{})}
 	go d.accept()
 	return d, nil
 }
@@ -78,6 +81,25 @@ func (d *pluginDataEndpoint) close() {
 	<-d.done
 }
 
+type pluginDataStream struct {
+	block     apitypes.BlockID
+	outputEnd chan uint64
+}
+
+func (d *pluginDataEndpoint) receive(msg pluginReply) {
+	if msg.Type != "data.output_end" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if stream := d.streams[msg.StreamID]; stream != nil && stream.block == msg.BlockID {
+		select {
+		case stream.outputEnd <- msg.Count:
+		default:
+		}
+	}
+}
+
 type pluginStreamKey struct{}
 
 type pluginStreamRequest struct {
@@ -116,12 +138,16 @@ func (b *pluginBlock) ServeBlockData(ctx context.Context, ref string, stream io.
 		return err
 	}
 	incoming := make(chan *net.UnixConn, 1)
+	id := data.next.Add(1)
+	state := &pluginDataStream{block: b.record.BlockID, outputEnd: make(chan uint64, 1)}
 	data.mu.Lock()
 	data.pending[token] = incoming
+	data.streams[id] = state
 	data.mu.Unlock()
 	defer func() {
 		data.mu.Lock()
 		delete(data.pending, token)
+		delete(data.streams, id)
 		select {
 		case c := <-incoming:
 			_ = c.Close()
@@ -129,7 +155,6 @@ func (b *pluginBlock) ServeBlockData(ctx context.Context, ref string, stream io.
 		}
 		data.mu.Unlock()
 	}()
-	id := data.next.Add(1)
 	msg := pluginMessage{"type": "data.open", "block_id": b.record.BlockID, "stream_id": id, "ref": ref,
 		"client_id": req.client, "nonce": req.nonce, "subprotocol": req.protocol, "token": base64.RawURLEncoding.EncodeToString(token[:])}
 	if _, err := proc.request(ctx, pluginDataTimeout, msg); err != nil {
@@ -159,13 +184,97 @@ func (b *pluginBlock) ServeBlockData(ctx context.Context, ref string, stream io.
 		case <-done:
 		}
 	}()
+	wire, _ := stream.(interface {
+		finishPluginOutput() error
+		pluginPeerDone() <-chan struct{}
+	})
+	var peerDone <-chan struct{}
+	if wire != nil {
+		peerDone = wire.pluginPeerDone()
+	}
+	input := make(chan bool, 1)
 	go func() {
 		count, err := io.Copy(conn, stream)
+		lost := err != nil
+		msg := pluginMessage{"type": "data.input_end", "block_id": state.block, "stream_id": id, "count": count}
+		if lost {
+			msg["lost"] = true
+		}
+		if !lost || websocket.CloseStatus(err) == -1 {
+			_ = proc.send(ctx, msg)
+		}
 		_ = conn.CloseWrite()
-		if err == nil {
-			_ = proc.send(ctx, pluginMessage{"type": "data.input_end", "stream_id": id, "count": count})
+		input <- lost
+	}()
+	type chunk struct {
+		data []byte
+		err  error
+	}
+	output := make(chan chunk)
+	go func() {
+		for {
+			buf := make([]byte, maxDataFrame)
+			n, err := conn.Read(buf)
+			select {
+			case output <- chunk{buf[:n], err}:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
 		}
 	}()
-	_, err := io.Copy(stream, conn)
-	return err
+	cancelPeer := func() error {
+		_ = proc.send(ctx, pluginMessage{"type": "data.cancel", "block_id": state.block, "stream_id": id, "cause": "client_closed"})
+		return context.Canceled
+	}
+	var delivered uint64
+	var target *uint64
+	var outputDone bool
+	for {
+		if target != nil && delivered >= *target && !outputDone {
+			outputDone = true
+			if wire == nil {
+				return nil
+			}
+			if err := wire.finishPluginOutput(); err != nil {
+				return err
+			}
+			output = nil
+		}
+		select {
+		case lost := <-input:
+			input = nil
+			if lost {
+				return cancelPeer()
+			}
+		case <-peerDone:
+			peerDone = nil
+			if input == nil {
+				return cancelPeer()
+			}
+		case count := <-state.outputEnd:
+			target = &count
+		case c := <-output:
+			n, err := stream.Write(c.data)
+			if err != nil {
+				return err
+			}
+			delivered += uint64(n)
+			if c.err != nil {
+				if errors.Is(c.err, io.EOF) {
+					return nil
+				}
+				return c.err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-data.done:
+			return errors.New("plugin stopped")
+		}
+		if peerDone == nil && wire != nil && input == nil {
+			return cancelPeer()
+		}
+	}
 }

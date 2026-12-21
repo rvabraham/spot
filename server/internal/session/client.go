@@ -200,6 +200,9 @@ func (s *Session) RegisterClient(id string) (<-chan TicketResult, error) {
 	}
 	c.queued = nil
 	s.clientReconnectedLocked(id)
+	for _, b := range s.blocksSnapshotLocked() {
+		b.queueEvent(apitypes.BlockClientConnected{ClientID: id})
+	}
 	return c.results, nil
 }
 

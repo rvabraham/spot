@@ -59,15 +59,35 @@ enum ActionCatalog {
     }
 
     static func chord(_ event: NSEvent) -> String? {
-        let flags = event.modifierFlags
-        let printable: [UInt16: String] = [
-            24: "=", 27: "-", 30: "]", 33: "[", 43: ",", 44: "/", 47: ".",
+        chord(keyCode: event.keyCode, flags: event.modifierFlags,
+              characters: event.characters(byApplyingModifiers: []),
+              shiftedCharacters: event.characters(byApplyingModifiers: [.shift]))
+    }
+
+    static func chord(keyCode: UInt16, flags inputFlags: NSEvent.ModifierFlags,
+                      characters: String?, shiftedCharacters: String?) -> String? {
+        var flags = inputFlags
+        let named: [UInt16: String] = [
             36: "enter", 48: "tab", 51: "backspace", 76: "enter",
             115: "home", 116: "pageup", 119: "end", 121: "pagedown",
             123: "left", 124: "right", 125: "down", 126: "up",
-            18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0"
+            18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0",
+            82: "0", 83: "1", 84: "2", 85: "3", 86: "4", 87: "5", 88: "6", 89: "7", 91: "8", 92: "9"
         ]
-        guard let key = printable[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return nil }
+        let physical: [UInt16: String] = [0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x",
+                                          8: "c", 9: "v", 11: "b", 12: "q", 13: "w", 14: "e", 15: "r",
+                                          16: "y", 17: "t", 31: "o", 32: "u", 34: "i", 35: "p", 37: "l",
+                                          38: "j", 40: "k", 45: "n", 46: "m"]
+        var key = named[keyCode] ?? characters?.lowercased()
+        if flags.contains(.command) {
+            if characters == "+" || (shiftedCharacters == "+" && flags.contains(.shift) && characters != "=") {
+                key = "="
+                flags.remove(.shift)
+            } else if key?.unicodeScalars.contains(where: { !$0.isASCII && CharacterSet.letters.contains($0) }) == true {
+                key = key == "ö" ? "[" : (physical[keyCode] ?? key)
+            }
+        }
+        guard let key, !key.isEmpty else { return nil }
         let order: [(NSEvent.ModifierFlags, String)] = [(.option, "alt"), (.command, "cmd"), (.control, "ctrl"), (.shift, "shift")]
         return (order.compactMap { flags.contains($0.0) ? $0.1 : nil } + [key]).joined(separator: "+")
     }
@@ -440,6 +460,16 @@ struct PaletteInput {
         }, parse: { text, workspace in
             host(named: text, in: workspace.remoteHosts.hosts.filter { $0.id != workspace.currentRemoteHost })
         }, run: { $0.connectHost($1) }),
+        "client.host.forward_port": Self(prompt: "Port, host:port, or URL", available: { $0.canForwardPort }) { text, workspace in
+            guard let target = SSHForwardTarget(text) else { return nil }
+            return { _ in workspace.forwardPort(target) }
+        },
+        "client.host.close_port_forward": command(prompt: "Choose a port forward to close",
+                                                  available: { $0.canForwardPort && !$0.portForwards.isEmpty },
+                                                  parse: { text, workspace in
+            guard let port = UInt16(text) else { return nil }
+            return workspace.portForwards.first { $0.localPort == port }
+        }, run: { $0.closePortForward($1) }),
         "client.host.disconnect": command(prompt: "Enter the connected host name or ID",
                                          available: { $0.currentRemoteHost != nil }, parse: { text, workspace in
             host(named: text, in: workspace.remoteHosts.hosts.filter { $0.id == workspace.currentRemoteHost })
@@ -525,6 +555,7 @@ private struct PalettePreference {
             defaults.set(next.1, forKey: WorkspacePreference.terminalItalic)
         },
         "client.setting.terminal.cursor.style": cycle(TerminalCursorShape.preferenceKey, TerminalCursorShape.allCases.map(\.rawValue)),
+        "client.setting.terminal.keyboard.option": cycle(TerminalOptionKey.preferenceKey, TerminalOptionKey.allCases.map(\.rawValue)),
         "client.setting.terminal.cursor.force": toggle(TerminalCursorShape.forcePreferenceKey, initial: false),
         "client.setting.terminal.cursor.shaders": Self { defaults in
             let enabled = !defaults.bool(forKey: WorkspacePreference.cursorShadersEnabled)

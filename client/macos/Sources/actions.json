@@ -44,6 +44,7 @@
   {"id": "client.host.disconnect", "title": "Disconnect Host…", "group": "Host"},
   {"id": "client.host.connect", "title": "Connect Host…", "group": "Host"},
   {"id": "client.host.forward_port", "title": "Forward Port…", "group": "Host"},
+  {"id": "client.host.close_port_forward", "title": "Close Port Forward…", "group": "Host"},
   {"id": "client.tab.new", "title": "New Tab", "group": "Tab"},
   {"id": "client.tab.close", "title": "Close Tab", "group": "Tab"},
   {"id": "client.tab.close_others", "title": "Close Other Tabs", "group": "Tab"},

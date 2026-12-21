@@ -27,17 +27,18 @@ const fileTicketTTL = 30 * time.Second
 const maxDataFrame = 64 << 10
 
 type dataTicket struct {
-	owner, ref string
-	ttl        time.Duration
-	expires    time.Time
-	timer      *time.Timer
-	cancel     func()
-	transfer   func(context.Context, *dataStream) error
-	download   func(context.Context, io.Writer) error
-	ownerCtx   context.Context
-	longLived  bool
-	terminal   func(context.Context, *websocket.Conn)
-	protocol   string
+	owner, ref   string
+	ttl          time.Duration
+	expires      time.Time
+	timer        *time.Timer
+	cancel       func()
+	transfer     func(context.Context, *dataStream) error
+	download     func(context.Context, io.Writer) error
+	ownerCtx     context.Context
+	longLived    bool
+	pluginStream bool
+	terminal     func(context.Context, *websocket.Conn)
+	protocol     string
 }
 
 type dataTickets struct {
@@ -61,6 +62,7 @@ func (s *SessionControl) connectionScope(ctx context.Context) (context.Context, 
 	scope.config = &s.config
 	scope.presentation = s.blockPresentation()
 	scope.subscribe = s.events.SubscribeLive
+	scope.publish = s.events.Publish
 	scope.startEvents()
 	scope.sessionExists = func(id apitypes.SessionID) bool { _, err := s.lookup(id); return err == nil }
 	scope.fixture.addClient(ctx, scope)
@@ -465,6 +467,10 @@ func (s *dataStream) Write(p []byte) (int, error) {
 	}
 	return (&dataWebSocketWriter{ctx: s.ctx, conn: s.conn}).Write(p)
 }
+
+func (s *dataStream) finishPluginOutput() error { return s.writer.CloseWrite() }
+
+func (s *dataStream) pluginPeerDone() <-chan struct{} { return s.reader.done }
 
 func (s *dataWebSocketWriter) Write(p []byte) (int, error) {
 	written := 0

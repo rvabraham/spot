@@ -49,7 +49,7 @@ func TestPluginProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	decl := lualib.PluginDeclaration{Command: []string{exe, "-test.run=^TestPluginProcess$"}, Env: []string{"SPOT_TEST_PLUGIN_PROCESS=1"}}
-	p, welcome, err := startPlugin(context.Background(), decl, pluginMessage{"type": "hello"}, io.Discard)
+	p, welcome, err := startPlugin(context.Background(), decl, pluginMessage{"type": "hello"}, io.Discard, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
