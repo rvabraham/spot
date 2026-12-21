@@ -1012,6 +1012,7 @@ final class Workspace: ObservableObject {
     func closePane() {
         guard let tab, activePane != nil, !modifying, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         dismissFind()
+        zoom = false
         guard tab.panes.count > 1 else {
             closeTab()
             return

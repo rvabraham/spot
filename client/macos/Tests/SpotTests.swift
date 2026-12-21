@@ -1432,6 +1432,42 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tab?.floating.first?.tree.panes.map(\.id), [paneID])
     }
 
+    func testClosingZoomedSplitRestoresOriginalPaneAndAllowsAnotherSplit() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let original = try XCTUnwrap(workspace.activePane)
+        workspace.terminal("write", pane: original.id, args: ["data": "printf '%s\\n' ORIGINAL-PANE\r"])
+        func hasOriginalOutput() -> Bool {
+            var output = ""
+            original.surface?.forEachCell { _, _, cell, _, _, _, _ in output += cell }
+            return output.contains("ORIGINAL-PANE")
+        }
+        waitFor(hasOriginalOutput)
+        XCTAssertTrue(workspace.perform("pane.split.right"))
+        waitFor { workspace.tab?.panes.count == 2 }
+        let right = try XCTUnwrap(workspace.activePane)
+        XCTAssertNotEqual(right.id, original.id)
+        XCTAssertTrue(workspace.perform("pane.zoom"))
+        XCTAssertTrue(workspace.zoom)
+        XCTAssertTrue(workspace.perform("pane.close"))
+        XCTAssertFalse(workspace.zoom)
+        XCTAssertTrue(workspace.activePane === original)
+        XCTAssertTrue(hasOriginalOutput())
+        XCTAssertTrue(workspace.perform("pane.split.right"))
+        waitFor { workspace.tab?.panes.count == 2 }
+        XCTAssertFalse(workspace.zoom)
+        XCTAssertNotEqual(workspace.activePane?.id, right.id)
+    }
+
     func testPaletteTabOrderPaneFocusAndZoom() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {
