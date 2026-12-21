@@ -800,7 +800,7 @@ struct WorkspaceView: View {
                 if workspace.zoom, let pane = workspace.activePane {
                     paneView(pane, focused: true)
                 } else {
-                    tree(tab.tree, focus: tab.focus)
+                    tree(tab.tree, focus: tab.focus, extendsUnderTitlebar: toolbarPlacement.vertical && !fullScreen && !isQuickTerminal)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay {
                             if !tab.floating.isEmpty {
@@ -890,15 +890,27 @@ struct WorkspaceView: View {
         }
     }
 
-    private func tree(_ node: PaneTree, focus: String) -> AnyView {
+    private func tree(_ node: PaneTree, focus: String, extendsUnderTitlebar: Bool = false) -> AnyView {
         switch node {
         case .empty: return AnyView(Color.clear)
         case let .terminal(pane): return AnyView(paneView(pane, focused: focus == pane.id))
         case let .split(horizontal, a, b):
-            if horizontal {
-                return AnyView(HSplitView { tree(a, focus: focus); tree(b, focus: focus) })
+            func branch(_ node: PaneTree, reachesTop: Bool) -> some View {
+                let extends = extendsUnderTitlebar && reachesTop
+                return tree(node, focus: focus)
+                    .padding(.top, extends ? Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen) : 0)
+                    .ignoresSafeArea(.container, edges: extends ? .top : [])
             }
-            return AnyView(VSplitView { tree(a, focus: focus); tree(b, focus: focus) })
+            if horizontal {
+                return AnyView(HSplitView {
+                    branch(a, reachesTop: true)
+                    branch(b, reachesTop: true)
+                })
+            }
+            return AnyView(VSplitView {
+                branch(a, reachesTop: true)
+                branch(b, reachesTop: false)
+            })
         }
     }
 
