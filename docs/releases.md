@@ -100,8 +100,11 @@ for the Preview server lifecycle.
   report a snapshot field in `server status --json`. The macOS Spot CLI
   also omits it, without changing the snapshot implementation. The
   unmanaged device-policy report matches Rex; Spot reads its system policy
-  file at `/Library/Application Support/spot/device-policy.jsonc`. Rex also
-  reports a configuration-profile store, which Spot does not yet support.
+  file at `/Library/Application Support/spot/device-policy.jsonc` and a
+  forced configuration-profile value, `SpotDevicePolicy` in
+  `com.rvabraham.spot`. Set it to one string containing the entire JSONC
+  policy, preferably using a profile scoped to the whole Mac. Either
+  store can deny a feature; neither can override a denial by allowing it.
 - On both Rex helpers, local `server install --user --json` and
   `server uninstall --json` exit 1 without JSON or changes, and direct
   users to `server start`. Spot does the same. It does not install a job
