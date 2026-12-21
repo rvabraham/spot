@@ -66,8 +66,11 @@ The 2429 Settings AX captures report a 740 × 520 point window and content
 split group. The 1248 × 856 Settings goldens are 1× composite captures that
 include the workspace behind Settings, not the Settings content bounds.
 Compare like-for-like surfaces; do not scale the Settings pane to the full
-workspace capture. See `settings-gaps.tsv` for mapped controls whose keys
-or factory values need additional evidence.
+workspace capture. Use the capture directory's `manifest.json` for frame
+placement and appearance mode. `settings-gaps.tsv` records the original
+unresolved 2338 inventory; prefer the live 2429 bindings and observed defaults
+in `rex-map/research/settings-2429-defaults.tsv` where available. An absent
+persisted value in those probes is not a runtime default.
 
 Use the same surface, theme, state, crop, and physical pixel dimensions for
 both inputs. The tool does not crop, scale, or align; it compares decoded

@@ -45,6 +45,23 @@ enum WorkspacePreference {
     static let focusFollowsMouse = "Workspace.focusFollowsMouse"
     static let showsIdleActivity = "Workspace.showsIdleProgramsInActivity"
     static let showsTabActivity = "Workspace.showsProgramStatusInTabs"
+    static let showsIdleActivityDefault = true
+    static let showsTabActivityDefault = true
+}
+
+enum TerminalCursorShape: String, CaseIterable {
+    case block, bar, underline
+
+    static let preferenceKey = "Workspace.terminalCursorStyle"
+    static let forcePreferenceKey = "Workspace.terminalCursorStyleForced"
+
+    var visualStyle: GhosttyCursorStyle {
+        switch self {
+        case .block: GHOSTTY_CURSOR_STYLE_BLOCK
+        case .bar: GHOSTTY_CURSOR_STYLE_BAR
+        case .underline: GHOSTTY_CURSOR_STYLE_UNDERLINE
+        }
+    }
 }
 
 struct SpotSettingsView: View {
@@ -55,8 +72,10 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
-    @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = false
-    @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = false
+    @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
+    @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
+    @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -92,7 +111,7 @@ struct SpotSettingsView: View {
                     case .appearance:
                         Picker("Color scheme", selection: $appearance) {
                             ForEach(SpotAppearance.allCases, id: \.self) { option in
-                                Text(option.rawValue.capitalized).tag(option)
+                                Text(option == .system ? "Auto" : option.rawValue.capitalized).tag(option)
                             }
                         }
                         .pickerStyle(.segmented)
@@ -110,6 +129,13 @@ struct SpotSettingsView: View {
                         Stepper(value: $fontSize, in: 7...32) {
                             LabeledContent("Font size", value: "\(Int(fontSize)) pt")
                         }
+                        Text("Cursor").font(.subheadline.weight(.semibold))
+                        Picker("Cursor style", selection: $cursorShape) {
+                            ForEach(TerminalCursorShape.allCases, id: \.self) { shape in
+                                Text(shape.rawValue.capitalized).tag(shape)
+                            }
+                        }
+                        Toggle("Force style", isOn: $forceCursorShape)
                     case .shortcuts:
                         ForEach(Array(ActionCatalog.shortcuts.enumerated()), id: \.offset) { _, shortcut in
                             LabeledContent(ActionCatalog.actions.first(where: { $0.id == shortcut.action })?.title ?? shortcut.action,

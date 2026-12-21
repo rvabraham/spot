@@ -21,12 +21,16 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
+    @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
+    @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
     func updateNSView(_ view: PlatformRenderView, context: Context) {
         _ = pane.revision
         view.surface = pane.surface
+        view.surface?.defaultCursorShape = cursorShape
+        view.surface?.forceCursorShape = forceCursorShape
         view.fontSize = workspace.fontSize
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker

@@ -5,8 +5,8 @@ struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     @State private var keyboardMonitor: Any?
     @Environment(\.colorScheme) private var scheme
-    @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = false
-    @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = false
+    @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
+    @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
 
     private var chrome: Color {
         scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(nsColor: .windowBackgroundColor)

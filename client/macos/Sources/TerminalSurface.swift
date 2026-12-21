@@ -24,6 +24,10 @@ final class TerminalSurface {
     private let controlEnd = Data([27, 92])
     private let onChange: () -> Void
     private(set) var childExited = false
+    var defaultCursorShape = TerminalCursorShape.block {
+        didSet { if defaultCursorShape != oldValue { applyDefaultCursorShape() } }
+    }
+    var forceCursorShape = false
 
     init(nonce: UInt64, onChange: @escaping () -> Void) {
         _ = TerminalImageDecoder.install
@@ -100,6 +104,7 @@ final class TerminalSurface {
                         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &storageLimit)
                     }
                 }
+                applyDefaultCursorShape()
                 discard(end)
                 return true
             }
@@ -197,7 +202,14 @@ final class TerminalSurface {
         info.size = MemoryLayout<GhosttyRenderStateCursor>.size
         guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_CURSOR, &info) == GHOSTTY_SUCCESS,
               info.viewport_has_value, info.visible else { return nil }
+        if forceCursorShape { info.visual_style = defaultCursorShape.visualStyle }
         return info
+    }
+
+    private func applyDefaultCursorShape() {
+        guard let terminal else { return }
+        var style = defaultCursorShape.visualStyle
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style)
     }
 
     func forEachImage(_ draw: (ImagePlacement) -> Void) {

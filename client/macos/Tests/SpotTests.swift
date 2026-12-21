@@ -387,5 +387,24 @@ final class SpotTests: XCTestCase {
         surface.forEachCell { _, _, text, _, _, _, width in widths[text] = width }
         XCTAssertEqual(widths["A\u{301}"], 1)
         XCTAssertEqual(widths["界"], 2)
+
+        surface.defaultCursorShape = .bar
+        try surface.append(Data("\u{1b}[?25h\u{1b}[0 q".utf8))
+        surface.forEachCell { _, _, _, _, _, _, _ in }
+        XCTAssertEqual(surface.cursor?.visual_style, GHOSTTY_CURSOR_STYLE_BAR)
+        try surface.append(Data("\u{1b}[4 q".utf8))
+        surface.forEachCell { _, _, _, _, _, _, _ in }
+        XCTAssertEqual(surface.cursor?.visual_style, GHOSTTY_CURSOR_STYLE_UNDERLINE)
+        surface.forceCursorShape = true
+        surface.defaultCursorShape = .block
+        let forcedCursor = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
+                                                         cellSize: CGSize(width: 8, height: 8), fontSize: 12,
+                                                         foreground: .white, background: .black)
+        let cursor = try XCTUnwrap(surface.cursor)
+        XCTAssertEqual(cursor.visual_style, GHOSTTY_CURSOR_STYLE_BLOCK)
+        XCTAssertNotEqual(pixel(Int(cursor.viewport_x) * 8 + 4, Int(cursor.viewport_y) * 8 + 3, in: forcedCursor),
+                          [0, 0, 0, 255])
+        surface.forceCursorShape = false
+        XCTAssertEqual(surface.cursor?.visual_style, GHOSTTY_CURSOR_STYLE_UNDERLINE)
     }
 }
