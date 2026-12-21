@@ -74,4 +74,9 @@ func TestDarwinServerJobPlist(t *testing.T) {
 			t.Errorf("plist includes %q", field)
 		}
 	}
+	for _, field := range []string{"<key>AbandonProcessGroup</key><true/>", "<key>ProcessType</key><string>Interactive</string>"} {
+		if !strings.Contains(data, field) {
+			t.Errorf("plist missing %q", field)
+		}
+	}
 }

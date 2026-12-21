@@ -195,6 +195,10 @@ func serverJobPlist(label string, args []string, cwd, logPath string, env map[st
 	for _, name := range names {
 		field(name, env[name])
 	}
-	b.WriteString("</dict></dict></plist>")
+	b.WriteString("</dict>")
+	write("key", "AbandonProcessGroup")
+	b.WriteString("<true/>")
+	field("ProcessType", "Interactive")
+	b.WriteString("</dict></plist>")
 	return b.String()
 }
