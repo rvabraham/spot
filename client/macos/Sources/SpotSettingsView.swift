@@ -91,6 +91,32 @@ struct SettingsTheme: Identifiable, Codable {
     }
 }
 
+struct AboutWindowAnchor: NSViewRepresentable {
+    let workspaceFrame: CGRect?
+
+    func makeNSView(context: Context) -> AnchorView { AnchorView() }
+
+    func updateNSView(_ view: AnchorView, context: Context) {
+        view.workspaceFrame = workspaceFrame
+    }
+
+    static func topLeft(in workspace: CGRect, windowFrame: CGRect) -> CGPoint {
+        CGPoint(x: windowFrame.minX, y: workspace.maxY - 80)
+    }
+
+    final class AnchorView: NSView {
+        var workspaceFrame: CGRect?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in
+                guard let window = self?.window, let frame = self?.workspaceFrame else { return }
+                window.setFrameTopLeftPoint(AboutWindowAnchor.topLeft(in: frame, windowFrame: window.frame))
+            }
+        }
+    }
+}
+
 private struct SettingsWindowTitle: NSViewRepresentable {
     let destination: SettingsDestination
 

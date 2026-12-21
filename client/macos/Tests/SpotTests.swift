@@ -102,6 +102,13 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(PlatformRenderView.glassTint(scheme: .light, style: .glass, focused: false), 0)
     }
 
+    @MainActor
+    func testAboutWindowPositionsRelativeToWorkspace() {
+        let workspace = CGRect(x: 160, y: 100, width: 1120, height: 760)
+        let window = CGRect(x: 660, y: 300, width: 280, height: 244)
+        XCTAssertEqual(AboutWindowAnchor.topLeft(in: workspace, windowFrame: window), CGPoint(x: 660, y: 780))
+    }
+
     func testLocalServerStopEscalatesWhenHelperIgnoresTermination() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
