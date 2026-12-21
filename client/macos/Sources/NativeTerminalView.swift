@@ -127,6 +127,16 @@ struct NativeTerminalView: NSViewRepresentable {
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
         view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker
         view.input = { [weak workspace] in workspace?.terminal("write", pane: pane.id, args: ["data": $0]) }
+        if let surface = view.surface {
+            surface.readClipboard = { [weak view, weak surface] in
+                guard let view, view.surface === surface else { return nil }
+                return view.clipboardTextForTerminal()
+            }
+            surface.sendClipboardReply = { [weak view, weak surface] in
+                guard let view, view.surface === surface else { return }
+                view.input?($0)
+            }
+        }
         view.focus = { [weak workspace] in workspace?.focus(pane.id) }
         view.openRemoteLink = workspace.canForwardPort ? { [weak workspace] in workspace?.openRemoteLink($0) } : nil
         view.resize = { [weak workspace, weak pane] geometry in
@@ -466,14 +476,14 @@ final class PlatformRenderView: NSView {
         focus?()
         window?.makeFirstResponder(self)
         selecting = false
-        if event.clickCount == 1, event.modifierFlags.contains(.command), let openRemoteLink {
+        if event.clickCount == 1, event.modifierFlags.contains(.command) {
             let location = convert(event.locationInWindow, from: nil)
             let scale = window?.backingScaleFactor ?? 1
             let cell = cellPixels(scale: scale)
             let x = (location.x - padding.width) * scale / cell.width
             let y = (location.y - padding.height) * scale / cell.height
-            if x >= 0, y >= 0, let link = surface?.webLink(column: Int(x), row: Int(y)) {
-                openRemoteLink(link)
+            if x >= 0, y >= 0, let link = surface?.link(column: Int(x), row: Int(y)) {
+                openTerminalLink(link)
                 return
             }
         }
@@ -536,5 +546,40 @@ final class PlatformRenderView: NSView {
 
     @objc func paste(_ sender: Any?) {
         if let text = NSPasteboard.general.string(forType: .string) { input?(text) }
+    }
+
+    func clipboardTextForTerminal() -> String? {
+        guard let window else { return nil }
+        return TerminalPermission(defaults: .standard, key: TerminalPermission.clipboardReadKey).clipboardText(isFocused: {
+            self.window === window && wantsFocus && NSApp.isActive && NSApp.modalWindow == nil &&
+            window.isKeyWindow && window.firstResponder === self
+        }, confirm: {
+            let alert = NSAlert()
+            alert.messageText = "Allow terminal clipboard access?"
+            alert.informativeText = "A program in the focused terminal pane wants to read text from the clipboard."
+            alert.addButton(withTitle: "Don’t Allow")
+            alert.addButton(withTitle: "Allow")
+            alert.buttons[0].keyEquivalent = "\u{1b}"
+            return alert.runModal() == .alertSecondButtonReturn
+        }, pasteboard: { NSPasteboard.general.string(forType: .string) })
+    }
+
+    private func openTerminalLink(_ link: String) {
+        if let openRemoteLink, SSHForwardTarget.remoteWebLink(link) != nil {
+            openRemoteLink(link)
+            return
+        }
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else { return }
+        let permission = TerminalPermission(defaults: .standard, key: TerminalPermission.openLinksKey)
+        guard permission.permitsLink(scheme: scheme, confirm: {
+            let alert = NSAlert()
+            alert.messageText = "Open a link from the terminal?"
+            alert.informativeText = "This link opens an app registered to handle \(scheme) links."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Open")
+            alert.buttons[0].keyEquivalent = "\u{1b}"
+            return alert.runModal() == .alertSecondButtonReturn
+        }) else { return }
+        NSWorkspace.shared.open(url)
     }
 }

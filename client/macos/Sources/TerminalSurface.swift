@@ -1,6 +1,37 @@
 import AppKit
 import Foundation
 
+enum TerminalPermission: String, CaseIterable {
+    static let clipboardReadKey = "Workspace.terminalClipboardRead"
+    static let openLinksKey = "Workspace.terminalOpenAppLinks"
+    case ask = "Ask", allow = "Allow", deny = "Deny"
+
+    init(defaults: UserDefaults, key: String) {
+        self = defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .ask
+    }
+
+    func permits(confirm: () -> Bool) -> Bool {
+        switch self {
+        case .ask: confirm()
+        case .allow: true
+        case .deny: false
+        }
+    }
+
+    func clipboardText(isFocused: () -> Bool, confirm: () -> Bool, pasteboard: () -> String?) -> String? {
+        guard isFocused(), permits(confirm: confirm), isFocused() else { return nil }
+        return pasteboard()
+    }
+
+    func permitsLink(scheme: String, confirm: () -> Bool) -> Bool {
+        switch scheme {
+        case "http", "https", "mailto", "file": true
+        case "javascript", "data", "vbscript": false
+        default: permits(confirm: confirm)
+        }
+    }
+}
+
 final class TerminalSurface {
     struct ImagePlacement {
         let id: UInt32
@@ -20,6 +51,9 @@ final class TerminalSurface {
     private var images: GhosttyRenderStateImageIterator?
     private var search: GhosttySearch?
     private var stream = Data()
+    private var queuedOutput = Data()
+    private var appending = false
+    private var replyingToClipboardRead = false
     private var snapshotOffset = 10
     private let controlPrefix: Data
     private let controlEnd = Data([27, 92])
@@ -29,7 +63,9 @@ final class TerminalSurface {
     var selectionForeground = TerminalSelectionColor.theme
     var selectionBackground = TerminalSelectionColor.theme
     private var synchronizedOutputTimeout: DispatchWorkItem?
-    var holdsPresentation: Bool { synchronizedOutputTimeout != nil }
+    var holdsPresentation: Bool { synchronizedOutputTimeout != nil || appending }
+    var readClipboard: (() -> String?)?
+    var sendClipboardReply: ((String) -> Void)?
     private(set) var childExited = false
     var defaultCursorShape = TerminalCursorShape.block {
         didSet { if defaultCursorShape != oldValue { applyDefaultCursorShape() } }
@@ -62,6 +98,21 @@ final class TerminalSurface {
     }
 
     func append(_ bytes: Data) throws {
+        queuedOutput.append(bytes)
+        guard !appending else { return }
+        appending = true
+        defer {
+            appending = false
+            onChange()
+        }
+        repeat {
+            let output = queuedOutput
+            queuedOutput = Data()
+            try appendOutput(output)
+        } while !queuedOutput.isEmpty
+    }
+
+    private func appendOutput(_ bytes: Data) throws {
         stream.append(bytes)
         if terminal == nil {
             guard try loadSnapshot() else { return }
@@ -71,7 +122,6 @@ final class TerminalSurface {
             discard(marker.lowerBound)
             guard let end = stream.range(of: controlEnd, in: controlPrefix.count..<stream.count) else {
                 if stream.count > 1 << 20 { throw SpotError.message("Oversized terminal control record") }
-                onChange()
                 return
             }
             let payload = stream.subdata(in: controlPrefix.count..<end.lowerBound)
@@ -85,7 +135,6 @@ final class TerminalSurface {
         } ?? 0
         write(stream.prefix(stream.count - keep))
         discard(stream.count - keep)
-        onChange()
     }
 
     private func loadSnapshot() throws -> Bool {
@@ -117,6 +166,20 @@ final class TerminalSurface {
                         var storageLimit: UInt64 = 64 * 1024 * 1024
                         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &storageLimit)
                         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_USERDATA, Unmanaged.passUnretained(self).toOpaque())
+                        let clipboardRead: GhosttyTerminalClipboardReadFn = { _, context, request in
+                            guard let context, let request else { return }
+                            Unmanaged<TerminalSurface>.fromOpaque(context).takeUnretainedValue().answerClipboardRead(request)
+                        }
+                        let writePTY: GhosttyTerminalWritePtyFn = { _, context, bytes, count in
+                            guard let context, let bytes else { return }
+                            let surface = Unmanaged<TerminalSurface>.fromOpaque(context).takeUnretainedValue()
+                            guard surface.replyingToClipboardRead else { return }
+                            surface.sendClipboardReply?(String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self))
+                        }
+                        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ,
+                                             unsafeBitCast(clipboardRead, to: UnsafeRawPointer.self))
+                        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+                                             unsafeBitCast(writePTY, to: UnsafeRawPointer.self))
                         let renderHold: GhosttyTerminalRenderHoldFn = { _, context, held in
                             guard let context else { return }
                             Unmanaged<TerminalSurface>.fromOpaque(context).takeUnretainedValue().setSynchronizedOutput(held)
@@ -143,6 +206,45 @@ final class TerminalSurface {
         guard let terminal, !bytes.isEmpty else { return }
         bytes.withUnsafeBytes {
             ghostty_terminal_vt_write(terminal, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+    }
+
+    private func answerClipboardRead(_ request: UnsafePointer<GhosttyClipboardRead>) {
+        var reply = GhosttyClipboardReadReply()
+        reply.size = MemoryLayout<GhosttyClipboardReadReply>.size
+        reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_DENIED
+        let mime = Array("text/plain".utf8)
+        let read = request.pointee
+        let wantsText = UnsafeBufferPointer(start: read.mimes, count: read.mimes_len).contains { requested in
+            UnsafeBufferPointer(start: requested.ptr, count: requested.len).elementsEqual(mime)
+        }
+        let text: String?
+        if read.location == GHOSTTY_CLIPBOARD_LOCATION_STANDARD, wantsText, sendClipboardReply != nil {
+            let activeTerminal = terminal
+            terminal = nil
+            text = readClipboard?()
+            terminal = activeTerminal
+        } else {
+            text = nil
+        }
+        replyingToClipboardRead = true
+        defer { replyingToClipboardRead = false }
+        guard let text else {
+            read.reply?(request, &reply)
+            return
+        }
+        mime.withUnsafeBufferPointer { mime in
+            Array(text.utf8).withUnsafeBufferPointer { data in
+                var content = GhosttyClipboardContent(
+                    mime: GhosttyString(ptr: mime.baseAddress, len: mime.count),
+                    data: GhosttyString(ptr: data.baseAddress, len: data.count))
+                withUnsafePointer(to: &content) {
+                    reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_SUCCESS
+                    reply.contents = $0
+                    reply.contents_len = 1
+                    read.reply?(request, &reply)
+                }
+            }
         }
     }
 
@@ -215,9 +317,9 @@ final class TerminalSurface {
         return (Int(columns), Int(rows))
     }
 
-    private static let webURL = #/https?://[^\s<>"`]+/#.ignoresCase()
+    private static let linkURL = #/(?:[a-z][a-z0-9+.-]*://|mailto:)[^\s<>"`]+/#.ignoresCase()
 
-    func webLink(column: Int, row: Int) -> String? {
+    func link(column: Int, row: Int) -> String? {
         guard let terminal, let grid = gridSize,
               (0..<grid.columns).contains(column), (0..<grid.rows).contains(row) else { return nil }
         func reference(_ x: Int) -> GhosttyGridRef? {
@@ -250,7 +352,7 @@ final class TerminalSurface {
                 line.unicodeScalars.append(scalar)
             }
         }
-        for match in line.matches(of: Self.webURL) {
+        for match in line.matches(of: Self.linkURL) {
             let raw = match.output
             let link = raw.reversed().drop(while: { ".,;!)]}".contains($0) }).reversed()
             let start = line[..<match.range.lowerBound].utf8.count

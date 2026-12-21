@@ -195,7 +195,7 @@ private struct SettingsPopUpPicker: NSViewRepresentable {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSPopUpButton {
-        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        let button = SettingsPopUpButton(frame: .zero, pullsDown: false)
         button.isBordered = false
         button.font = .systemFont(ofSize: 13)
         button.addItems(withTitles: choices.map(\.0))
@@ -236,6 +236,10 @@ private struct SettingsPopUpPicker: NSViewRepresentable {
             selection.wrappedValue = values[index]
         }
     }
+}
+
+private final class SettingsPopUpButton: NSPopUpButton {
+    override func accessibilityValue() -> Any? { titleOfSelectedItem }
 }
 
 struct SettingsSegmentedPicker<Value: Equatable>: NSViewRepresentable {
@@ -721,6 +725,8 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalSelectionForeground) private var terminalSelectionForeground = TerminalSelectionColor.theme.rawValue
     @AppStorage(WorkspacePreference.terminalSelectionBackground) private var terminalSelectionBackground = TerminalSelectionColor.theme.rawValue
     @AppStorage(WorkspacePreference.terminalRoundSelection) private var terminalRoundSelection = true
+    @AppStorage(TerminalPermission.clipboardReadKey) private var clipboardRead = TerminalPermission.ask.rawValue
+    @AppStorage(TerminalPermission.openLinksKey) private var openAppLinks = TerminalPermission.ask.rawValue
     @AppStorage(WorkspacePreference.defaultTerminalFolder) private var defaultTerminalFolder = ""
     @AppStorage(WorkspacePreference.keySequenceHints) private var keySequenceHints = true
     @AppStorage(WorkspacePreference.recentTerminalPaths) private var recentTerminalPaths = true
@@ -1657,11 +1663,12 @@ struct SpotSettingsView: View {
                     rule
                     toggleRow("Close when focus is lost", value: $quickHideOnBlur,
                               subtitle: "Hide the quick terminal when you click another window. When off, it stays on top.",
-                              minHeight: 47)
+                              minHeight: 45)
                     rule
                     settingsLink("Customize Quick Terminal", to: .customizeQuickTerminal)
                 }
             }
+            .padding(.top, -1)
         case .themes:
             let imported = SettingsTheme.imported(from: importedThemes)
             themeSection("Light Mode", choices: SettingsTheme.light + imported, selection: $lightTheme,
@@ -1842,6 +1849,17 @@ struct SpotSettingsView: View {
                     }
                     rule
                     toggleRow("Rounded corners", value: $terminalRoundSelection)
+                }
+            }
+            section("Permissions") {
+                card {
+                    terminalPermissionRow("Clipboard read access", value: $clipboardRead,
+                                          detail: "Allow lets programs in the focused pane, including remote programs, read clipboard text without asking.",
+                                          detailWidth: 429)
+                    rule
+                    terminalPermissionRow("Links that open apps", value: $openAppLinks,
+                                          detail: "Web, mail, and file links open directly. Other links, such as ssh://, launch the app registered for them, and any program in a terminal can print one.",
+                                          detailWidth: 458)
                 }
             }
             section("Integrated Path Browser") {
@@ -2816,6 +2834,19 @@ struct SpotSettingsView: View {
         Text(text).font(.caption).foregroundStyle(settingsFootnoteColor)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
+    }
+
+    private func terminalPermissionRow(_ title: String, value: Binding<String>, detail: String,
+                                       detailWidth: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row(title, minHeight: 24) {
+                roundPopUp(title, value, TerminalPermission.allCases.map { ($0.rawValue, $0.rawValue) }, width: 71)
+            }
+            Text(detail).font(.caption).foregroundStyle(settingsFootnoteColor)
+                .frame(maxWidth: detailWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 6)
     }
 
     private var advancedFontSettings: some View {

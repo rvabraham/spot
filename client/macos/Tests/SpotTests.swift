@@ -343,6 +343,94 @@ final class SpotTests: HelperOwningTestCase {
         wait(for: [rendered], timeout: 5)
     }
 
+    func testTerminalClipboardReadPreferenceOnlyReadsAfterConsentFromFocusedPane() throws {
+        let suite = "SpotTests.clipboard.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertTrue(pasteboard.setString("fixture text", forType: .string))
+        var focused = true
+        var prompts = 0
+        var reads = 0
+        func text(allow: Bool, losesFocus: Bool = false) -> String? {
+            TerminalPermission(defaults: defaults, key: TerminalPermission.clipboardReadKey).clipboardText(isFocused: { focused }, confirm: {
+                prompts += 1
+                if losesFocus { focused = false }
+                return allow
+            }, pasteboard: {
+                reads += 1
+                return pasteboard.string(forType: .string)
+            })
+        }
+        XCTAssertEqual(TerminalPermission(defaults: defaults, key: TerminalPermission.clipboardReadKey), .ask)
+        XCTAssertNil(text(allow: false))
+        XCTAssertNil(text(allow: true, losesFocus: true))
+        XCTAssertNil(text(allow: true))
+        XCTAssertEqual(prompts, 2)
+        XCTAssertEqual(reads, 0)
+        focused = true
+        XCTAssertEqual(text(allow: true), "fixture text")
+        defaults.set("Allow", forKey: TerminalPermission.clipboardReadKey)
+        XCTAssertEqual(text(allow: false), "fixture text")
+        defaults.set("Deny", forKey: TerminalPermission.clipboardReadKey)
+        XCTAssertNil(text(allow: true))
+        XCTAssertEqual(prompts, 3)
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testTerminalAppLinksUseTheirOwnPermission() throws {
+        let suite = "SpotTests.links.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("Allow", forKey: TerminalPermission.clipboardReadKey)
+        let key = TerminalPermission.openLinksKey
+        XCTAssertFalse(TerminalPermission(defaults: defaults, key: key).permitsLink(scheme: "ssh") { false })
+        XCTAssertTrue(TerminalPermission(defaults: defaults, key: key).permitsLink(scheme: "ssh") { true })
+        defaults.set("Deny", forKey: key)
+        let denied = TerminalPermission(defaults: defaults, key: key)
+        XCTAssertFalse(denied.permitsLink(scheme: "ssh") { XCTFail("Denied links should not prompt"); return true })
+        for scheme in ["http", "https", "mailto", "file"] {
+            XCTAssertTrue(denied.permitsLink(scheme: scheme) { XCTFail("Direct links should not prompt"); return false })
+        }
+    }
+
+    func testOSC52ClipboardReadRepliesThroughGhostty() throws {
+        let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
+        let control = try server.connect()
+        defer { control.close() }
+        let result = try control.request("session.create", ["initial_windows": [
+            ["layout": ["block": ["flavor": "com.superlogical.terminal.shell"]]]
+        ]])
+        let session = try XCTUnwrap(result["session_id"] as? String)
+        let windows = try XCTUnwrap(result["initial_windows"] as? [[String: Any]])
+        let block = try XCTUnwrap((windows.first?["block_ids"] as? [String])?.first)
+        _ = try control.request("session.attach", ["session_id": session])
+        let stream = try TerminalStream(control: control, session: session, block: block)
+        defer { stream.shutdown() }
+        let watchdog = DispatchWorkItem { stream.shutdown() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: watchdog)
+        defer { watchdog.cancel() }
+        let surface = TerminalSurface(nonce: stream.nonce) {}
+        while surface.gridSize == nil { try surface.append(stream.receive()) }
+        var responses = [String]()
+        surface.sendClipboardReply = { responses.append($0) }
+        surface.readClipboard = { [weak surface] in
+            try? surface?.append(Data("REENTRANT_OUTPUT".utf8))
+            return "test ∑"
+        }
+        let query = Data("\u{1b}]52;c;?\u{7}".utf8)
+        try surface.append(query)
+        surface.readClipboard = { nil }
+        try surface.append(query)
+        let payload = Data("test ∑".utf8).base64EncodedString()
+        XCTAssertEqual(responses, ["\u{1b}]52;c;\(payload)\u{7}", "\u{1b}]52;c;\u{7}"])
+        var visible = ""
+        surface.forEachCell { _, _, text, _, _, _, _ in visible += text }
+        XCTAssertTrue(visible.contains("REENTRANT_OUTPUT"))
+    }
+
     @MainActor
     func testProgramBackgroundColorsTerminalGridAndPaddingUntilReset() throws {
         _ = NSApplication.shared
@@ -1968,9 +2056,9 @@ final class SpotTests: HelperOwningTestCase {
         let surface = try XCTUnwrap(pane.surface)
         let link = "http://localhost:\(remotePort)/first?x=1"
         try surface.append(Data("\u{1b}[2J\u{1b}[H(\(link)).\r\n\u{1b}]8;;\(link)\u{7}open\u{1b}]8;;\u{7}".utf8))
-        XCTAssertEqual(surface.webLink(column: 2, row: 0), link)
-        XCTAssertNil(surface.webLink(column: 0, row: 0))
-        XCTAssertEqual(surface.webLink(column: 2, row: 1), link)
+        XCTAssertEqual(surface.link(column: 2, row: 0), link)
+        XCTAssertNil(surface.link(column: 0, row: 0))
+        XCTAssertEqual(surface.link(column: 2, row: 1), link)
         let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 500, height: 200))
         view.surface = surface
         view.padding = .zero
