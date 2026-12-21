@@ -9,6 +9,10 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        if let value = UserDefaults.standard.string(forKey: SpotAppIcon.preference),
+           let icon = SpotAppIcon(rawValue: value) {
+            icon.apply()
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { clearBadge() }
