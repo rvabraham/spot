@@ -18,6 +18,7 @@ import (
 
 	"github.com/rvabraham/spot/server/internal/buildversion"
 	"github.com/rvabraham/spot/server/internal/localendpoint"
+	"github.com/rvabraham/spot/server/internal/loginbroker"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
@@ -34,14 +35,15 @@ type fixtureState struct {
 }
 
 type fixturePrincipal struct {
-	Kind      string `json:"kind"`
-	Transport string `json:"transport"`
-	Display   string `json:"display"`
-	UID       *int   `json:"uid,omitempty"`
-	GID       *int   `json:"gid,omitempty"`
-	PID       *int   `json:"pid,omitempty"`
-	SID       string `json:"sid,omitempty"`
-	Remote    string `json:"remote_addr,omitempty"`
+	Kind      string   `json:"kind"`
+	Transport string   `json:"transport"`
+	Display   string   `json:"display"`
+	UID       *int     `json:"uid,omitempty"`
+	GID       *int     `json:"gid,omitempty"`
+	PID       *int     `json:"pid,omitempty"`
+	SID       string   `json:"sid,omitempty"`
+	Remote    string   `json:"remote_addr,omitempty"`
+	Path      []string `json:"path,omitempty"`
 }
 
 var localPrincipal = fixturePrincipal{Kind: "anonymous", Transport: "tcp", Display: "anonymous"}
@@ -217,7 +219,11 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 	methods["server.whoami"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) {
 		p := principalFor(ctx)
 		out := map[string]any{"principal": p}
-		if p.UID != nil {
+		if account := loginbroker.SessionAccount(ctx); account != "" {
+			p.Path = []string{"login-server"}
+			out["principal"] = p
+			out["account"] = account
+		} else if p.UID != nil {
 			if account, err := user.LookupId(strconv.Itoa(*p.UID)); err == nil {
 				out["account"] = account.Username
 			}

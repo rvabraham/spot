@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/rvabraham/spot/server/internal/loginbroker"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -24,17 +25,27 @@ type loginServerOptions struct {
 func newLoginServerCommand() *cobra.Command {
 	var opts loginServerOptions
 	cmd := &cobra.Command{Use: "login-server", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if !filepath.IsAbs(opts.resolvedRuntimeRoot()) {
+		root := opts.resolvedRuntimeRoot()
+		if !filepath.IsAbs(root) {
 			return errors.New("login-server runtime root must be absolute")
 		}
+		socket := filepath.Join(root, "login-server.sock")
 		if opts.listen != "" {
 			path, ok := strings.CutPrefix(opts.listen, "unix://")
-			if !ok || !filepath.IsAbs(path) {
-				return errors.New("login-server requires an absolute Unix socket for its primary listener")
+			if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+				return errors.New("login-server requires a clean absolute Unix socket for its primary listener")
 			}
+			socket = path
 		}
-		// ? No multi-account backend is available; never start an unprivileged substitute.
-		return errors.New("multi-account login is not supported by the fixture")
+		if !opts.pam || len(opts.extraEndpoints) != 0 || opts.allowAnonymous || opts.tailscaledSocket != "" {
+			return errors.New("login-server currently supports only a root-only Unix socket with PAM")
+		}
+		policy := opts.accounts
+		if policy == "" {
+			policy = "/etc/spot/accounts.jsonc"
+		}
+		logger := newServerLogger(cmd.ErrOrStderr(), opts.format, "")
+		return loginbroker.Run(cmd.Context(), loginbroker.Options{Socket: socket, RuntimeRoot: root, Policy: policy, PAMService: opts.pamService}, logger)
 	}}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.listen, "listen", "", "listen on the root-only Unix endpoint")
