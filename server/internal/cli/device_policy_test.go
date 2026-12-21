@@ -25,7 +25,9 @@ func TestMacOSDevicePolicyMerge(t *testing.T) {
 		{"conflicts", `{"version":1,"allow_anonymous":true,"allow_pairing":false,"websocket_origins":["B.example","a.example"]}`, `{"version":1,"allow_anonymous":false,"allow_pairing":true,"websocket_origins":["b.example"]}`, profile.Location, nil, []string{"B.example"}, false},
 		{"both deny", `{"version":1,"allow_anonymous":false,"allow_pairing":false,"websocket_origins":["a.example"]}`, `{"version":1,"allow_anonymous":false,"websocket_origins":["b.example"]}`, file.Location, nil, []string{}, false},
 		{"invalid profile JSON", `{"version":1,"allow_anonymous":true}`, `{"version":1,"allow_anonymous":false,"allow_pairing":{}}`, profile.Location, nil, []string{}, true},
+		{"mixed profile origins", `{"version":1,"allow_anonymous":true}`, `{"version":1,"websocket_origins":["b.example",false]}`, profile.Location, nil, []string{}, true},
 		{"non-string profile", `{"version":1,"allow_anonymous":true}`, "", profile.Location, errors.New("not a string"), []string{}, true},
+		{"profile version floor", `{"version":1,"allow_anonymous":false}`, `{"version":1,"minimum_version":"999.0.0"}`, profile.Location, nil, []string{}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			report := parsePolicyStore(file, []byte(tt.file), nil)

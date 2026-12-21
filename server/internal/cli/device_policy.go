@@ -10,6 +10,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/rvabraham/spot/server/internal/buildversion"
+	"golang.org/x/mod/semver"
 )
 
 var devicePolicyPath = func() string {
@@ -47,6 +50,7 @@ type policyStore struct {
 type devicePolicy struct {
 	Managed   bool           `json:"managed"`
 	ManagedBy string         `json:"managed_by,omitempty"`
+	Minimum   string         `json:"minimum_version,omitempty"`
 	Remote    policyDecision `json:"remote_access"`
 	Tailscale policyDecision `json:"tailscale"`
 	Anonymous policyDecision `json:"anonymous"`
@@ -123,6 +127,9 @@ func parsePolicyStore(source policyStore, raw []byte, readErr error) policyRepor
 		return fail(err)
 	}
 	if !bytes.Equal(fields["version"], []byte("1")) {
+		if runtime.GOOS == "darwin" && len(fields["version"]) != 0 {
+			return fail(policyValueError("version is %s, but this version of Spot reads only version 1", fields["version"]))
+		}
 		return fail(errors.New("device policy version must be 1"))
 	}
 	store.State, store.Policy = "valid", fields
@@ -138,7 +145,7 @@ func parsePolicyStore(source policyStore, raw []byte, readErr error) policyRepor
 			var enabled *bool
 			if json.Unmarshal(value, &enabled) != nil || enabled == nil {
 				if runtime.GOOS == "darwin" {
-					return fail(fmt.Errorf("%s must be true or false, not %s (the policy may be written for a different version of Spot)", key, policyJSONType(value)))
+					return fail(policyValueError("%s must be true or false, not %s", key, policyJSONType(value)))
 				}
 				return fail(invalid)
 			}
@@ -153,24 +160,37 @@ func parsePolicyStore(source policyStore, raw []byte, readErr error) policyRepor
 		case "managed_by", "minimum_version":
 			var text *string
 			if json.Unmarshal(value, &text) != nil || text == nil {
+				if runtime.GOOS == "darwin" {
+					return fail(policyValueError("%s must be a string, not %s", key, policyJSONType(value)))
+				}
 				return fail(invalid)
 			}
 			if key == "managed_by" {
 				report.ManagedBy = *text
 			} else {
+				if runtime.GOOS == "darwin" && !semver.IsValid(policySemver(*text)) {
+					return fail(policyValueError("minimum_version %q is not a version such as \"1.1.0\"", *text))
+				}
 				if *text == "" {
 					return fail(errors.New("minimum_version must not be empty"))
 				}
 				minimum = *text
 			}
 		case "websocket_origins":
-			var list []*string
+			var list []json.RawMessage
 			if json.Unmarshal(value, &list) != nil || list == nil {
+				if runtime.GOOS == "darwin" {
+					return fail(policyValueError("%s must be a list of strings, not %s", key, policyJSONType(value)))
+				}
 				return fail(invalid)
 			}
 			patterns := make([]string, 0, len(list))
-			for _, pattern := range list {
-				if pattern == nil {
+			for i, entry := range list {
+				var pattern *string
+				if json.Unmarshal(entry, &pattern) != nil || pattern == nil {
+					if runtime.GOOS == "darwin" {
+						return fail(policyValueError("%s[%d] must be a string, not %s", key, i, policyJSONType(entry)))
+					}
 					return fail(invalid)
 				}
 				patterns = append(patterns, *pattern)
@@ -184,9 +204,21 @@ func parsePolicyStore(source policyStore, raw []byte, readErr error) policyRepor
 		}
 	}
 	if minimum != "" {
-		// Development builds have no release version and cannot satisfy a version floor.
-		report.lock(policyDecision{Cause: "minimum_version", Key: "minimum_version", Store: path,
-			Reason: fmt.Sprintf("this development build does not meet the minimum version %s in the device policy at %s", minimum, path)})
+		decision := policyDecision{Cause: "minimum_version", Key: "minimum_version", Store: path,
+			Reason: fmt.Sprintf("this development build does not meet the minimum version %s in the device policy at %s", minimum, path)}
+		if runtime.GOOS != "darwin" {
+			report.lock(decision)
+		} else {
+			report.Minimum = minimum
+			version := buildversion.Or("")
+			if semver.Compare(policySemver(version), policySemver(minimum)) < 0 {
+				decision.Key = ""
+				if version != "" {
+					decision.Reason = fmt.Sprintf("the device policy at %s requires Spot %s or newer, but this is Spot %s (upgrade Spot to turn these features on)", path, minimum, version)
+				}
+				report.lock(decision)
+			}
+		}
 	}
 	return report
 }
@@ -208,6 +240,10 @@ func (r *policyReport) applyRemoteRestriction() {
 }
 
 func (r *policyReport) merge(other policyReport) {
+	higherMinimum := semver.Compare(policySemver(r.Minimum), policySemver(other.Minimum)) < 0
+	if higherMinimum {
+		r.Minimum = other.Minimum
+	}
 	r.Managed = r.Managed || other.Managed
 	if r.ManagedBy == "" {
 		r.ManagedBy = other.ManagedBy
@@ -218,6 +254,16 @@ func (r *policyReport) merge(other policyReport) {
 		return
 	}
 	if other.Remote.Cause == "untrusted" {
+		r.lock(other.Remote)
+		return
+	}
+	if r.Remote.Cause == "minimum_version" {
+		if other.Remote.Cause == "minimum_version" && higherMinimum {
+			r.lock(other.Remote)
+		}
+		return
+	}
+	if other.Remote.Cause == "minimum_version" {
 		r.lock(other.Remote)
 		return
 	}
@@ -252,9 +298,19 @@ func policyJSONType(raw json.RawMessage) string {
 		return "an array"
 	case 'n':
 		return "null"
+	case 't', 'f':
+		return "true or false"
 	default:
 		return "a number"
 	}
+}
+
+func policyValueError(format string, args ...any) error {
+	return fmt.Errorf(format+" (the policy may be written for a different version of Spot)", args...)
+}
+
+func policySemver(version string) string {
+	return "v" + strings.TrimPrefix(version, "v")
 }
 
 func stripPolicyComments(raw []byte) ([]byte, error) {

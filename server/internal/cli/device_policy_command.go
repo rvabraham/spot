@@ -145,7 +145,7 @@ func renderDevicePolicy(out io.Writer, report policyReport) error {
 		case "system":
 			scope = " (whole Mac)"
 		case "user":
-			scope = " (this user)"
+			scope = " (this user only)"
 		}
 		fmt.Fprintf(&text, "store: %s %s%s: %s\n", store.Kind, store.Location, scope, store.State)
 	}

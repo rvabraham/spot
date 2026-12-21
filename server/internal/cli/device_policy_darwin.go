@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -23,14 +25,20 @@ func readProfilePolicy() (policyStore, []byte, error) {
 		return store, nil, os.ErrNotExist
 	}
 	if forced {
-		store.Scope = "user"
 		// The system plist identifies scope; only Core Foundation supplies the forced value.
-		path := "/Library/Managed Preferences/" + policyProfileDomain + ".plist"
-		if exec.Command("/usr/bin/plutil", "-extract", policyProfileKey, "xml1", "-o", "-", path).Run() == nil {
+		const root = "/Library/Managed Preferences"
+		if policyPreferenceListed(root) {
 			store.Scope = "system"
+		} else if account, err := user.Current(); err == nil && policyPreferenceListed(filepath.Join(root, account.Username)) {
+			store.Scope = "user"
 		}
 	}
 	return store, raw, err
+}
+
+func policyPreferenceListed(dir string) bool {
+	path := filepath.Join(dir, policyProfileDomain+".plist")
+	return exec.Command("/usr/bin/plutil", "-extract", policyProfileKey, "xml1", "-o", "-", path).Run() == nil
 }
 
 func forcedPolicyPreference() ([]byte, bool, error) {
