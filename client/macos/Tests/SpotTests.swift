@@ -430,6 +430,17 @@ final class SpotTests: HelperOwningTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         XCTAssertTrue(visibleText().contains(marker))
+        let secondFile = directory.appendingPathComponent("second local.txt")
+        let secondMarker = "INSERT_READ_\(UUID().uuidString.prefix(8))"
+        try Data((secondMarker + "\n").utf8).write(to: secondFile)
+        workspace.terminal("write", pane: pane.id, args: ["data": "cat -- "])
+        workspace.insertFiles([file, secondFile], pane: pane.id)
+        workspace.terminal("write", pane: pane.id, args: ["data": "\r"])
+        let insertDeadline = Date().addingTimeInterval(8)
+        while !visibleText().contains(secondMarker), workspace.failure == nil, Date() < insertDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(visibleText().contains(secondMarker))
         pasteboard.clearContents()
         let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="))
         XCTAssertTrue(pasteboard.setData(png, forType: .png))

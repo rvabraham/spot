@@ -365,6 +365,7 @@ extension Workspace {
                   window.attachedSheet == nil else { return false }
             let host = currentRemoteHost
             let panel = NSOpenPanel()
+            panel.prompt = "Insert"
             panel.allowsMultipleSelection = true
             panel.beginSheetModal(for: window) { [weak self] response in
                 guard response == .OK, let self, self.currentSession == session,
