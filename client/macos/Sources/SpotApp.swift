@@ -36,6 +36,6 @@ struct SpotApp: App {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize)
                 .preferredColorScheme(appearance.colorScheme)
         }
-        .defaultSize(width: 740, height: 570)
+        .defaultSize(width: 740, height: 520)
     }
 }

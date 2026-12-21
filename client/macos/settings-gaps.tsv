@@ -1,0 +1,147 @@
+source_line	gap	ui_row	preference_key	factory_2338	binding_evidence
+19	missing_factory_default	General / App Version / Software Update	RexAppUpdateAutomation	unrecovered	inferred; not a recovered binding
+20	missing_factory_default	General / App Version / Update Channel	RexAppUpdateChannel	unrecovered	inferred; not a recovered binding
+31	missing_factory_default	Interface / Active Pane / Highlight color	Workspace.activePaneBorderColor	unrecovered	inferred; not a recovered binding
+32	missing_factory_default	Interface / Active Pane / Highlight opacity	Workspace.activePaneBorderOpacity	unrecovered	inferred; not a recovered binding
+33	missing_factory_default	Interface / Active Pane / Animate active pane highlight	Workspace.activePaneBorderTransition	unrecovered	inferred; not a recovered binding
+36	missing_factory_default	Notifications / System Notifications / Terminal notifications	Workspace.allowsTerminalNotifications	unrecovered	inferred; not a recovered binding
+37	missing_factory_default	Interface / Animation / Animation style	Workspace.animationStyle	unrecovered	inferred; not a recovered binding
+38	missing_factory_default	General / App Icon / App Icon	Workspace.appIcon	unrecovered	inferred; not a recovered binding
+39	missing_factory_default	General / App Icon / Show app icon	Workspace.appIconVisibility	unrecovered	inferred; not a recovered binding
+40	missing_factory_default	Interface / Appearance / Color scheme	Workspace.appearance	unrecovered	inferred; not a recovered binding
+41	missing_factory_default	Interface / Splits &amp; Focus / Autobalance splits	Workspace.balancesSplitsOnCreation	unrecovered	inferred; not a recovered binding
+44	missing_factory_default	Terminal / Cursor / Cursor shaders	Workspace.cursorShadersEnabled	unrecovered	inferred; not a recovered binding
+46	missing_factory_default	Themes / Dark Mode / Dark theme	Workspace.darkThemeID	unrecovered	inferred; not a recovered binding
+47	missing_factory_default	Themes / Dark Mode / Use extended theme palette	Workspace.darkUsesExtendedThemePalette	unrecovered	inferred; not a recovered binding
+49	missing_factory_default	Developer / Experimental Features / Advanced appearance	Workspace.experiments.isAdvancedAppearanceEnabled	unrecovered	inferred; not a recovered binding
+52	missing_factory_default	Developer / Experimental Features / Terminal anchoring	Workspace.experiments.terminalGridAnchor	unrecovered	inferred; not a recovered binding
+53	missing_factory_default	Developer / Experimental Features / New quick switcher	Workspace.experiments.usesNewQuickSwitcher	unrecovered	inferred; not a recovered binding
+56	missing_factory_default	Interface / Splits &amp; Focus / Focus follows mouse	Workspace.focusFollowsMouse	unrecovered	inferred; not a recovered binding
+60	missing_factory_default	Interface / Inactive Panes / Content opacity	Workspace.inactivePaneContentOpacity	unrecovered	inferred; not a recovered binding
+62	missing_factory_default	Interface / Inactive Panes / Surface opacity	Workspace.inactivePaneSurfaceOpacity	unrecovered	inferred; not a recovered binding
+63	missing_factory_default	Terminal / Integrated Path Browser / Show recently used paths	Workspace.insertPathShowsRecentPaths	unrecovered	inferred; not a recovered binding
+64	missing_factory_default	Interface / Appearance / Interface style	Workspace.interfaceStyle	unrecovered	inferred; not a recovered binding
+66	missing_factory_default	Interface / Closing tabs / Closing last tab	Workspace.lastTabCloseBehavior	unrecovered	inferred; not a recovered binding
+68	missing_factory_default	Themes / Light Mode / Light theme	Workspace.lightThemeID	unrecovered	inferred; not a recovered binding
+69	missing_factory_default	Themes / Light Mode / Use extended theme palette	Workspace.lightUsesExtendedThemePalette	unrecovered	inferred; not a recovered binding
+70	missing_factory_default	Interface / Keyboard and Trackpad / Vim motions in list search fields	Workspace.listSearchVimMotions	unrecovered	inferred; not a recovered binding
+72	missing_factory_default	Notifications / In-App Notifications / Notification position	Workspace.notificationPosition	unrecovered	inferred; not a recovered binding
+74	missing_factory_default	Interface / Panes / Pane style	Workspace.paneDensity	unrecovered	inferred; not a recovered binding
+75	missing_factory_default	Interface / Panes / Pane header behavior	Workspace.paneHeaderVisibility	unrecovered	inferred; not a recovered binding
+76	missing_factory_default	Notifications / Program Activity / Play sounds	Workspace.playsProgramActivitySounds	unrecovered	inferred; not a recovered binding
+77	missing_factory_default	Terminal / Titles / Prefer generated titles	Workspace.prefersGeneratedTitles	unrecovered	inferred; not a recovered binding
+79	missing_factory_default	Interface / Window / Preserve width when resizing sidebar	Workspace.preservesWindowWidthOnSidebarToggle	unrecovered	inferred; not a recovered binding
+81	missing_factory_default	Notifications / Program Activity / Sound volume	Workspace.programActivitySoundVolume	unrecovered	inferred; not a recovered binding
+83	missing_factory_default	Interface / Quick Terminal Window / Open on	Workspace.quickTerminalDisplay	unrecovered	inferred; not a recovered binding
+84	missing_factory_default	Interface / Quick Terminal Window / Hide during screen sharing	Workspace.quickTerminalHidesDuringScreenSharing	unrecovered	inferred; not a recovered binding
+85	missing_factory_default	Interface / Quick Terminal / Close when focus is lost	Workspace.quickTerminalHidesOnFocusLoss	unrecovered	inferred; not a recovered binding
+86	missing_factory_default	Interface / Quick Terminal / Host	Workspace.quickTerminalHostID	unrecovered	inferred; not a recovered binding
+87	missing_factory_default	Interface / Quick Terminal Window / Pane style	Workspace.quickTerminalPaneDensity	unrecovered	inferred; not a recovered binding
+88	missing_factory_default	Interface / Quick Terminal Window / Pin to	Workspace.quickTerminalPin	unrecovered	inferred; not a recovered binding
+89	missing_factory_default	Interface / Quick Terminal Window / Height	Workspace.quickTerminalPinHeightPercent	unrecovered	inferred; not a recovered binding
+90	missing_factory_default	Interface / Quick Terminal Window / Width	Workspace.quickTerminalPinWidthPercent	unrecovered	inferred; not a recovered binding
+91	missing_factory_default	Interface / Quick Terminal Window / Style	Workspace.quickTerminalStyle	unrecovered	inferred; not a recovered binding
+92	missing_factory_default	Interface / Quick Terminal Window / Toolbar	Workspace.quickTerminalToolbarBehavior	unrecovered	inferred; not a recovered binding
+93	missing_factory_default	Interface / Quick Terminal Window / Transparency	Workspace.quickTerminalTransparencyPercent	unrecovered	inferred; not a recovered binding
+95	missing_factory_default	Interface / Tab icons / Shell icon theme	Workspace.shellIconTheme	unrecovered	inferred; not a recovered binding
+96	missing_factory_default	Interface / Active Pane / Highlight active pane edges	Workspace.showsActivePaneBorder	unrecovered	inferred; not a recovered binding
+97	missing_factory_default	Notifications / Program Activity / Include idle processes in activity	Workspace.showsIdleProgramsInActivity	unrecovered	inferred; not a recovered binding
+98	missing_factory_default	Terminal / Keyboard / Show key sequence hints	Workspace.showsKeySequenceHints	unrecovered	inferred; not a recovered binding
+102	missing_factory_default	Notifications / Program Activity / Badge Dock icon	Workspace.showsProgramActivityDockBadge	unrecovered	inferred; not a recovered binding
+103	missing_factory_default	Notifications / Program Activity / Show system notifications	Workspace.showsProgramActivityNotifications	unrecovered	inferred; not a recovered binding
+104	missing_factory_default	Notifications / Program Activity / Show activity in tabs	Workspace.showsProgramStatusInTabs	unrecovered	inferred; not a recovered binding
+105	missing_factory_default	Interface / Appearance Effects / Specular highlights	Workspace.showsSpecularHighlights	unrecovered	inferred; not a recovered binding
+106	missing_factory_default	General / Startup / Show a window when Rex opens	Workspace.showsWindowOnLaunch	unrecovered	inferred; not a recovered binding
+114	missing_factory_default	Interface / Window / Use a gesture to toggle the sidebar	Workspace.sidebarSwipe	unrecovered	inferred; not a recovered binding
+115	missing_factory_default	Interface / Window / Sidebar text size	Workspace.sidebarTextPointSize	unrecovered	inferred; not a recovered binding
+119	missing_factory_default	Terminal / Resizing / Smooth terminal resizing	Workspace.smoothResizeEnabled	unrecovered	inferred; not a recovered binding
+130	missing_factory_default	Remote Hosts / SSH / SSH agent	Workspace.sshAgentChoice	unrecovered	inferred; not a recovered binding
+131	missing_factory_default	Remote Hosts / SSH / SSH agent socket	Workspace.sshAgentCustomPath	unrecovered	inferred; not a recovered binding
+134	missing_factory_default	Interface / Tab icons / Show tab icons	Workspace.tabIconCount	unrecovered	inferred; not a recovered binding
+137	missing_factory_default	Interface / Tab behavior / Tabs fill available space	Workspace.tabsFillAvailableSpace	unrecovered	inferred; not a recovered binding
+138	missing_factory_default	Terminal / Advanced Font Settings / Ligatures	Workspace.terminalAllowsLigatures	unrecovered	inferred; not a recovered binding
+139	missing_factory_default	Terminal / Advanced Font Settings / Bold face	Workspace.terminalBoldFaceStyle	unrecovered	inferred; not a recovered binding
+140	missing_factory_default	Terminal / Advanced Font Settings / Bold italic face	Workspace.terminalBoldItalicFaceStyle	unrecovered	inferred; not a recovered binding
+141	missing_factory_default	Terminal / Typography / Line height	Workspace.terminalCellHeightPercent	unrecovered	inferred; not a recovered binding
+142	missing_factory_default	Terminal / Advanced Font Settings / Character spacing	Workspace.terminalCharacterSpacing	unrecovered	inferred; not a recovered binding
+143	missing_factory_default	Terminal / Selection / Play animation on copy	Workspace.terminalCopyAnimation	unrecovered	inferred; not a recovered binding
+144	missing_factory_default	Terminal / Selection / Copy on selection	Workspace.terminalCopyOnSelect	unrecovered	inferred; not a recovered binding
+145	missing_factory_default	Terminal / Cursor / Blink interval	Workspace.terminalCursorBlinkIntervalMilliseconds	unrecovered	inferred; not a recovered binding
+146	missing_factory_default	Terminal / Cursor / Blink speed	Workspace.terminalCursorBlinkUsesCustomInterval	unrecovered	inferred; not a recovered binding
+147	missing_factory_default	Terminal / Cursor / Cursor style	Workspace.terminalCursorStyle	unrecovered	inferred; not a recovered binding
+148	missing_factory_default	Terminal / Cursor / Force style	Workspace.terminalCursorStyleForced	unrecovered	inferred; not a recovered binding
+149	missing_factory_default	Terminal / Links / Links that open apps	Workspace.terminalCustomSchemeLinks	unrecovered	inferred; not a recovered binding
+150	missing_factory_default	Terminal / Advanced Font Settings / Fallback fonts	Workspace.terminalFallbackFontNames	unrecovered	inferred; not a recovered binding
+151	missing_factory_default	Terminal / Typography / Terminal font	Workspace.terminalFontName	unrecovered	inferred; not a recovered binding
+152	missing_factory_default	Terminal / Typography / Font size	Workspace.terminalFontPointSize	unrecovered	inferred; not a recovered binding
+153	missing_factory_default	Terminal / Advanced Font Settings / Font smoothing	Workspace.terminalFontSmoothing	unrecovered	inferred; not a recovered binding
+154	missing_factory_default	Terminal / Typography / Font style	Workspace.terminalFontStyle	unrecovered	inferred; not a recovered binding
+155	missing_factory_default	Terminal / Typography / Font weight	Workspace.terminalFontWeight	unrecovered	inferred; not a recovered binding
+156	missing_factory_default	Terminal / Colors / Improve text contrast	Workspace.terminalImproveTextContrast	unrecovered	inferred; not a recovered binding
+157	missing_factory_default	Terminal / Advanced Font Settings / Italic face	Workspace.terminalItalicFaceStyle	unrecovered	inferred; not a recovered binding
+158	missing_factory_default	Terminal / Keyboard / Option key	Workspace.terminalOptionKeyBehavior	unrecovered	inferred; not a recovered binding
+160	missing_factory_default	Interface / Padding / Padding X	Workspace.terminalPaddingX	unrecovered	inferred; not a recovered binding
+161	missing_factory_default	Interface / Padding / Padding Y	Workspace.terminalPaddingY	unrecovered	inferred; not a recovered binding
+162	missing_factory_default	Terminal / Selection / Selection background	Workspace.terminalSelectionBackground	unrecovered	inferred; not a recovered binding
+163	missing_factory_default	Terminal / Selection / Selection foreground	Workspace.terminalSelectionForeground	unrecovered	inferred; not a recovered binding
+164	missing_factory_default	Terminal / Selection / Rounded corners	Workspace.terminalSelectionRoundedCorners	unrecovered	inferred; not a recovered binding
+165	missing_factory_default	Terminal / Scrolling / Smooth scrolling	Workspace.terminalSmoothScrolling	unrecovered	inferred; not a recovered binding
+166	missing_factory_default	Terminal / Shell / Startup command	Workspace.terminalStartupCommand	unrecovered	inferred; not a recovered binding
+167	missing_factory_default	Terminal / Advanced Font Settings / Force bold and italic styles	Workspace.terminalSynthesizesMissingStyles	unrecovered	inferred; not a recovered binding
+168	missing_factory_default	Terminal / Links / Trusted links	Workspace.terminalTrustedLinkHandlers	unrecovered	inferred; not a recovered binding
+169	missing_factory_default	Terminal / Colors / Force theme palette for text	Workspace.terminalUseThemePalette	unrecovered	inferred; not a recovered binding
+170	missing_factory_default	Terminal / Advanced Font Settings / Render bold and italic	Workspace.terminalUsesBoldFace	unrecovered	inferred; not a recovered binding
+171	missing_factory_default	Terminal / Colors / Use Display P3 color space	Workspace.terminalUsesDisplayP3	unrecovered	inferred; not a recovered binding
+172	missing_factory_default	Terminal / Advanced Font Settings / Render bold and italic	Workspace.terminalUsesItalicFace	unrecovered	inferred; not a recovered binding
+173	missing_factory_default	Interface / Padding / Fill with program colors	Workspace.tintsPanesWithProgramBackground	unrecovered	inferred; not a recovered binding
+174	missing_factory_default	Interface / Toolbar / Toolbar behavior	Workspace.toolbarBehavior	unrecovered	inferred; not a recovered binding
+175	missing_factory_default	Interface / Undo Close / Time limit	Workspace.undoCloseSeconds	unrecovered	inferred; not a recovered binding
+177	missing_factory_default	Interface / Advanced Customization / Enable advanced customization	Workspace.usesAdvancedCustomization	unrecovered	inferred; not a recovered binding
+178	missing_factory_default	Interface / Keyboard and Trackpad / Use trackpad gestures	Workspace.usesGestures	unrecovered	inferred; not a recovered binding
+182	missing_factory_default	Interface / Override Window Appearance / Background blur	Workspace.windowBlurPercent	unrecovered	inferred; not a recovered binding
+183	missing_factory_default	Interface / Override Window Appearance / Background brightness	Workspace.windowBrightnessPercent	unrecovered	inferred; not a recovered binding
+184	missing_factory_default	Interface / Override Window Appearance / Background saturation	Workspace.windowSaturationPercent	unrecovered	inferred; not a recovered binding
+185	missing_factory_default	Interface / Override Window Appearance / Window transparency	Workspace.windowTransparencyPercent	unrecovered	inferred; not a recovered binding
+186	missing_factory_default	Integrations / Agent Behavior / Let agents name sessions	rex.agents.names-sessions	unrecovered	inferred; not a recovered binding
+187	missing_factory_default	General / Client Info / Label	rex.client.label	unrecovered	inferred; not a recovered binding
+188	missing_factory_default	General / Client Info / Remote Control	rex.client.remoteControl	unrecovered	inferred; not a recovered binding
+198	missing_factory_default	Server / Tailscale / Limit access to your Tailscale account	rex.server.tailnet-allow-tailnet-members	unrecovered	inferred; not a recovered binding
+199	missing_factory_default	Server / Tailscale / Control Server	rex.server.tailnet-control-url	unrecovered	inferred; not a recovered binding
+200	missing_factory_default	Server / Tailscale / Serve over Tailscale	rex.server.tailnet-enabled	unrecovered	inferred; not a recovered binding
+201	missing_factory_default	Server / Tailscale / Preferred Hostname	rex.server.tailnet-hostname	unrecovered	inferred; not a recovered binding
+202	missing_factory_default	Developer / Experimental Features / Connect through this server’s Tailscale	rex.server.tailnet-outbound	unrecovered	inferred; not a recovered binding
+203	missing_factory_default	Server / Tailscale / Tags	rex.server.tailnet-tags	unrecovered	inferred; not a recovered binding
+205	missing_factory_default	Developer / Web Client Origins / Allowed origins	rex.server.web-client-origin-patterns	unrecovered	inferred; not a recovered binding
+207	missing_key	Integrations / Coding Agents / Integrate with available agents	—	—	UI catalog row; no mapped preference
+208	missing_key	Notifications / Program Activity / Animate blocked tabs	—	—	UI catalog row; no mapped preference
+209	missing_key	Notifications / Program Activity / Working	—	—	UI catalog row; no mapped preference
+210	missing_key	Notifications / Program Activity / Blocked	—	—	UI catalog row; no mapped preference
+211	missing_key	Notifications / Program Activity / Error	—	—	UI catalog row; no mapped preference
+212	missing_key	Notifications / Program Activity / Done	—	—	UI catalog row; no mapped preference
+213	missing_key	Notifications / System Notifications / Tailscale sign-in	—	—	UI catalog row; no mapped preference
+214	missing_key	Notifications / System Notifications / Tailscale device approval	—	—	UI catalog row; no mapped preference
+215	missing_key	Notifications / System Notifications / Tailscale failures	—	—	UI catalog row; no mapped preference
+216	missing_key	Server / Rex Server / Server status	—	—	UI catalog row; no mapped preference
+217	missing_key	Server / Rex Server / Compatibility	—	—	UI catalog row; no mapped preference
+218	missing_key	Server / Pair from Another Device / Remote Address	—	—	UI catalog row; no mapped preference
+219	missing_key	Server / Server Version / Installed	—	—	UI catalog row; no mapped preference
+220	missing_key	Server / Tailscale / Sign in to Tailscale	—	—	UI catalog row; no mapped preference
+221	missing_key	Interface / Appearance / Tint with theme	—	—	UI catalog row; no mapped preference
+222	missing_key	Interface / Override Window Appearance / Use system appearance when inactive	—	—	UI catalog row; no mapped preference
+223	missing_key	Interface / Toolbar / Toolbar layout	—	—	UI catalog row; no mapped preference
+224	missing_key	Interface / Tab icons / Use color for tab icons	—	—	UI catalog row; no mapped preference
+225	missing_key	Interface / Padding / Include pane header	—	—	UI catalog row; no mapped preference
+226	missing_key	Interface / Floating Windows / Minimized floating windows	—	—	UI catalog row; no mapped preference
+227	missing_key	Interface / Quick Terminal / Shortcut	—	—	UI catalog row; no mapped preference
+228	missing_key	General / Startup / Open Rex at login	—	—	UI catalog row; no mapped preference
+229	missing_key	Terminal / Colors / Bold text uses bright colors  *([Bleeding Edge](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-app-version-update-channel))*	—	—	UI catalog row; no mapped preference
+230	missing_key	Terminal / Cursor / Adjust thickness  *([Bleeding Edge](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-app-version-update-channel))*	—	—	UI catalog row; no mapped preference
+231	missing_key	Terminal / Cursor / Rounded corners  *([Bleeding Edge](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-app-version-update-channel))*	—	—	UI catalog row; no mapped preference
+232	missing_key	Terminal / Cursor / Smooth movement  *([Bleeding Edge](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-app-version-update-channel))*	—	—	UI catalog row; no mapped preference
+233	missing_key	Terminal / Cursor / Cursor shader  *([Bleeding Edge](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-app-version-update-channel))*	—	—	UI catalog row; no mapped preference
+234	missing_key	Terminal / New Sessions / Default folder  *([Bleeding Edge](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-app-version-update-channel))*	—	—	UI catalog row; no mapped preference
+235	missing_key	Remote Hosts / Install Rex on Other Devices / Use on iOS and iPadOS	—	—	UI catalog row; no mapped preference
+236	missing_key	Remote Hosts / Install Rex on Other Devices / Set up a new server	—	—	UI catalog row; no mapped preference
+237	missing_key	Remote Hosts / SSH / SSH agent status	—	—	UI catalog row; no mapped preference
+238	missing_key	Developer / Local API / Local API URL	—	—	UI catalog row; no mapped preference
+239	missing_key	Developer / Web Client Origins / Origin pattern	—	—	UI catalog row; no mapped preference

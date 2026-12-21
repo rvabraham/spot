@@ -107,14 +107,14 @@ final class SpotTests: XCTestCase {
         for page in SettingsDestination.allCases {
             let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark), fontSize: .constant(14))
                 .environment(\.colorScheme, .dark)
-                .frame(width: 740, height: 570)
+                .frame(width: 740, height: 520)
             let hosting = NSHostingView(rootView: content)
-            hosting.frame = CGRect(x: 0, y: 0, width: 740, height: 570)
+            hosting.frame = CGRect(x: 0, y: 0, width: 740, height: 520)
             hosting.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
             XCTAssertEqual(bitmap.pixelsWide, 740)
-            XCTAssertEqual(bitmap.pixelsHigh, 570)
+            XCTAssertEqual(bitmap.pixelsHigh, 520)
             let detail = try XCTUnwrap(bitmap.colorAt(x: 600, y: 220)?.usingColorSpace(.sRGB))
             let hasDetail = stride(from: 221, to: 715, by: 2).contains { x in
                 stride(from: 12, to: 155, by: 2).contains { y in

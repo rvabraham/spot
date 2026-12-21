@@ -42,6 +42,13 @@ swift ../../tools/parity/compare-offscreen.swift \
   "$HOME/repos/rex-map/captures/golden-2429/$GOLDEN" "$ACTUAL" "$ARTIFACTS/diff.png"
 ```
 
+The 2429 Settings AX captures report a 740 × 520 point window and content
+split group. The 1248 × 856 Settings goldens are 1× composite captures that
+include the workspace behind Settings, not the Settings content bounds.
+Compare like-for-like surfaces; do not scale the Settings pane to the full
+workspace capture. See `settings-gaps.tsv` for mapped controls whose keys
+or factory values need additional evidence.
+
 Use the same surface, theme, state, crop, and physical pixel dimensions for
 both inputs. The tool does not crop, scale, or align; it compares decoded
 sRGB pixels and marks differences in magenta. Exact equality is the default;
