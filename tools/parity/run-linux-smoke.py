@@ -13,9 +13,12 @@ from types import SimpleNamespace
 
 
 Control = runpy.run_path(str(Path(__file__).with_name("fixture-control.py")))["Control"]
+preview_replay = runpy.run_path(str(Path(__file__).with_name("preview-wire.py")))
+probe_preview = preview_replay["probe_preview"]
+changed_descriptors = preview_replay["CHANGED_DESCRIPTORS"]
 
 
-def probe(prefix, client, server, root, server_flags=(), preview=False):
+def probe(prefix, client, server, root, server_flags=(), preview=False, replay=False):
     sock = root / "s"
     endpoint = f"unix://{sock}"
     env = {**os.environ, "HOME": str(root), "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root),
@@ -28,7 +31,7 @@ def probe(prefix, client, server, root, server_flags=(), preview=False):
     shell, wire, preview_wire = {}, {}, {}
     with (root / "server.log").open("wb") as log:
         process = subprocess.Popen([*prefix, server, "server", "run", "--listen", endpoint, "--restore=false", *server_flags],
-                                   env=env, stdout=log, stderr=log)
+                                   cwd=root, env=env, stdout=log, stderr=log)
         try:
             end = time.monotonic() + 12
             while not sock.is_socket():
@@ -69,6 +72,9 @@ def probe(prefix, client, server, root, server_flags=(), preview=False):
                             preview_wire["terminal.input-invalid"] = json.loads(fixture.calls[-1]["stderr"])["error"]
                 screen = cli("capture", "-s", "smoke", "-b", block, "--trim")
                 preview_wire["terminal.input-effect"] = "reply:preview-input" in screen and "should-not-write" not in screen
+                if replay:
+                    preview_wire.update(probe_preview(Control, fixture, created, root,
+                                                      lambda: cli("capture", "-s", "smoke", "-b", block, "--trim")))
             cli("kill", "smoke")
             shell["kill"] = json.loads(cli("server", "status", "--json"))["session_count"] == 0
             shell["ls-after-kill"] = not any(line.split()[:1] == ["smoke"] for line in cli("ls").splitlines())
@@ -108,6 +114,7 @@ def main():
     parser.add_argument("preview", type=Path)
     parser.add_argument("--trace-dir", type=Path, required=True)
     parser.add_argument("--emulator", type=Path)
+    parser.add_argument("--preview-replay", action="store_true", help="also replay the changed Preview descriptors")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="linux-", dir=args.trace_dir.resolve()))
     print(f"Evidence: {work}", flush=True)
@@ -119,9 +126,13 @@ def main():
         r.mkdir(mode=0o700)
         s.mkdir(mode=0o700)
         preview = label == "Preview"
-        baseline_shell, baseline_wire, baseline_preview = probe(prefix, client.resolve(), client.resolve(), r, preview=preview)
+        baseline_shell, baseline_wire, baseline_preview = probe(prefix, client.resolve(), client.resolve(), r,
+                                                                 preview=preview, replay=args.preview_replay)
         flags = ("--api-revision=57",) if preview else ()
-        spot_shell, spot_wire, spot_preview = probe(prefix, client.resolve(), args.spot.resolve(), s, flags, preview=preview)
+        if preview and args.preview_replay:
+            flags += ("--fixture-filesystem",)
+        spot_shell, spot_wire, spot_preview = probe(prefix, client.resolve(), args.spot.resolve(), s, flags,
+                                                    preview=preview, replay=args.preview_replay)
         shell = [k for k, ok in baseline_shell.items() if ok]
         shell_diff = [k for k in shell if not spot_shell[k]]
         wire_diff = [k for k, expected in baseline_wire.items() if expected != spot_wire[k]]
@@ -134,8 +145,11 @@ def main():
         preview_diff = [k for k, expected in baseline_preview.items() if expected != spot_preview[k]]
         if preview:
             print(f"Preview extended wire: {len(baseline_preview) - len(preview_diff)}/{len(baseline_preview)}", flush=True)
+            if args.preview_replay:
+                matched = sum(baseline_preview[k] == spot_preview[k] for k in changed_descriptors)
+                print(f"Preview changed descriptor replays: {matched}/{len(changed_descriptors)}", flush=True)
             for k in preview_diff:
-                print(f"  {k}: Rex={baseline_preview[k]!r}, Spot={spot_preview[k]!r}", flush=True)
+                print(f"  {k}: replies differ (see results.json)", flush=True)
         results[label] = dict(shell=dict(rex=baseline_shell, spot=spot_shell),
                               wire=dict(rex=baseline_wire, spot=spot_wire),
                               preview_wire=dict(rex=baseline_preview, spot=spot_preview))
