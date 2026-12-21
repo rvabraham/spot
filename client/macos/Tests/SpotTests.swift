@@ -149,7 +149,7 @@ final class SpotTests: XCTestCase {
         var selection = ""
         let binding = Binding(get: { selection }, set: { selection = $0 })
         let host = NSHostingView(rootView: SettingsPaneStylePicker(title: "Pane style", comfortableValue: "",
-                                                                    selection: binding).fixedSize())
+                                                                    selection: binding).controlSize(.large).fixedSize())
         host.frame = NSRect(x: 0, y: 0, width: 240, height: 40)
         host.layoutSubtreeIfNeeded()
         func findControl(_ view: NSView) -> NSSegmentedControl? {
@@ -158,6 +158,7 @@ final class SpotTests: XCTestCase {
         let control = try XCTUnwrap(findControl(host))
         XCTAssertEqual(control.width(forSegment: 0), 116)
         XCTAssertEqual(control.width(forSegment: 1), 95)
+        XCTAssertEqual(control.controlSize, .large)
         XCTAssertEqual(control.frame.height, 28)
         XCTAssertEqual(control.selectedSegment, 0)
         control.selectedSegment = 1
