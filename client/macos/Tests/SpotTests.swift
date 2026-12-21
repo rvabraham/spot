@@ -156,6 +156,50 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testBundledServerStagesAndRestartsWithoutDiscardingSessions() throws {
+        let bundle = try appBundle()
+        let root = URL(fileURLWithPath: "/tmp/spot-upd-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(bundle: bundle, serverRoot: root)
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        workspace.refreshLocalServerStatus()
+        waitFor { workspace.localServerStatus != nil }
+        let oldPID = try XCTUnwrap(workspace.localServerStatus?.pid)
+        let versions = ServerVersions(directory: root.appendingPathComponent("Versions"),
+                                     bundledHelper: ServerVersions.bundledHelper(in: bundle))
+        let staged = try versions.stageBundled()
+        let current = versions.directory.appendingPathComponent("Current")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: current.path), staged)
+        XCTAssertEqual(workspace.localServerStatus?.pid, oldPID)
+        XCTAssertThrowsError(try versions.stageDownloaded(versions.bundledHelper))
+        var starts = 0
+        let (value, error) = try versions.switchTo(staged, stop: {}, start: {
+            starts += 1
+            if starts == 1 { throw SpotError.message("startup failed") }
+            return starts
+        })
+        XCTAssertEqual(value, 2)
+        XCTAssertEqual(error?.localizedDescription, "startup failed")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: current.path), staged)
+        workspace.useBundledServer()
+        waitFor { workspace.localServerStatus?.pid != oldPID }
+        XCTAssertNotNil(workspace.localServerStatus)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+    }
+
+    @MainActor
     func testRemoteReconnectBackoffCapsAtThirtySeconds() {
         XCTAssertEqual((0..<9).map { Workspace.remoteRetryDelay(after: $0) }, [1, 2, 4, 8, 16, 30, 30, 30, 30])
     }

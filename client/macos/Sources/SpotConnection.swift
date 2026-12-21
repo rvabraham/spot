@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 
 final class ControlConnection {
+    static let apiRevision = 31
     typealias Object = [String: Any]
     let path: String
     private let socket: UnixWebSocket
@@ -12,7 +13,7 @@ final class ControlConnection {
     init(path: String, onDisconnect: @escaping () -> Void = {}, onEvent: @escaping (Object) -> Void) throws {
         self.path = path
         socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1")
-        try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": 31]))
+        try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": Self.apiRevision]))
         let (opcode, bytes) = try socket.receive()
         guard opcode == 1, let welcome = try JSONSerialization.jsonObject(with: bytes) as? Object,
               welcome["type"] as? String == "welcome" else {
@@ -100,6 +101,8 @@ final class LocalSpotServer {
     private let path: String
     private let directory: URL
     private let process: Process
+    private let ephemeral: Bool
+    var pid: Int { Int(process.processIdentifier) }
 
     convenience init(bundle: Bundle = .main) throws {
         guard let binary = bundle.url(forResource: "spot", withExtension: nil, subdirectory: "bin") else {
@@ -108,17 +111,24 @@ final class LocalSpotServer {
         try self.init(executable: binary)
     }
 
-    init(executable binary: URL) throws {
-        var template = Array("/tmp/spot.XXXXXXXX".utf8CString)
-        guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private Spot runtime directory") }
-        let directory = URL(fileURLWithPath: String(cString: template))
+    init(executable binary: URL, runtimeDirectory: URL? = nil) throws {
+        let directory: URL
+        if let runtimeDirectory {
+            directory = runtimeDirectory
+        } else {
+            var template = Array("/tmp/spot.XXXXXXXX".utf8CString)
+            guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private Spot runtime directory") }
+            directory = URL(fileURLWithPath: String(cString: template))
+        }
+        ephemeral = runtimeDirectory == nil
         self.directory = directory
         path = directory.appendingPathComponent("s").path
         let home = directory.appendingPathComponent("home", isDirectory: true)
         let state = directory.appendingPathComponent("state", isDirectory: true)
         let process = Process()
         process.executableURL = binary
-        process.arguments = ["server", "run", "--listen", "unix://\(path)", "--state-dir", state.path, "--restore=false"]
+        process.arguments = ["server", "run", "--listen", "unix://\(path)", "--state-dir", state.path,
+                             "--restore=\(!ephemeral)"]
         process.currentDirectoryURL = home
         process.environment = [
             "HOME": home.path,
@@ -136,12 +146,16 @@ final class LocalSpotServer {
         process.standardOutput = FileHandle.standardError
         self.process = process
         do {
-            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
-            try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
+            if !ephemeral {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try process.run()
         } catch {
-            try? FileManager.default.removeItem(at: directory)
+            if ephemeral { try? FileManager.default.removeItem(at: directory) }
             throw error
         }
     }
@@ -158,9 +172,15 @@ final class LocalSpotServer {
         return try ControlConnection(path: path, onEvent: onEvent)
     }
 
+    func stop() {
+        guard process.isRunning else { return }
+        process.terminate()
+        process.waitUntilExit()
+    }
+
     deinit {
         if process.isRunning { process.terminate() }
-        try? FileManager.default.removeItem(at: directory)
+        if ephemeral { try? FileManager.default.removeItem(at: directory) }
     }
 }
 
