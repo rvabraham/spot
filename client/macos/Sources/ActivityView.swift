@@ -76,12 +76,14 @@ struct TerminalActivity: Identifiable {
 
     var tabStatus: String {
         switch state {
-        case "working": progress.map { "\(title) · \($0)%" } ?? title
+        case "working": progress.map { "\(workingLabel) · \($0)%" } ?? workingLabel
         case "blocked": "Waiting for you"
         case "done": "Done"
         default: state.capitalized
         }
     }
+
+    private var workingLabel: String { message.flatMap { $0.isEmpty ? nil : $0 } ?? title }
 
     init?(_ record: ControlConnection.Object, session: String, block: String) {
         guard let state = record["state"] as? String else { return nil }

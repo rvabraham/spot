@@ -1412,6 +1412,10 @@ struct ActionPalette: View {
                 guard workspace.sshChallenge == nil, inputAction == nil else { return event }
                 let chord = ActionCatalog.chord(event)
                 if let editingShortcut {
+                    if !recordingShortcut, Self.isShortcutRemovalKey(event) {
+                        removeShortcut(selectedBinding, for: editingShortcut)
+                        return nil
+                    }
                     return handleShortcutEditor(chord, action: editingShortcut) ? nil : event
                 }
                 if chord == "cmd+enter", rows.indices.contains(index), rows[index].id != "client.shortcuts.edit" {
@@ -1440,7 +1444,7 @@ struct ActionPalette: View {
             else if bindings.isEmpty { Text("No shortcut yet") }
             ForEach(bindings, id: \.preferenceID) { binding in
                 let chord = ShortcutPreferences.chord(for: binding)
-                Button { _ = ShortcutPreferences.record("", for: binding) } label: {
+                Button { removeShortcut(binding.preferenceID, for: action) } label: {
                     Label(ActionCatalog.display(chord), systemImage: "minus.circle")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(4)
@@ -1472,6 +1476,17 @@ struct ActionPalette: View {
             .filter { !(values[$0.preferenceID] ?? $0.chord).isEmpty }
     }
 
+    static func isShortcutRemovalKey(_ event: NSEvent) -> Bool {
+        (event.keyCode == 51 || event.keyCode == 117) &&
+            event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty
+    }
+
+    private func removeShortcut(_ id: String?, for action: ClientAction) {
+        guard let binding = currentBindings(for: action.id).first(where: { $0.preferenceID == id }),
+              ShortcutPreferences.record("", for: binding) else { return }
+        selectedBinding = nil
+    }
+
     private func handleShortcutEditor(_ chord: String?, action: ClientAction) -> Bool {
         if recordingShortcut {
             guard let chord else { return true }
@@ -1487,11 +1502,6 @@ struct ActionPalette: View {
         case "up", "down":
             let delta = chord == "up" ? -1 : 1
             selectedBinding = ActivityView.move(selectedBinding, by: delta, in: bindings.map(\.preferenceID))
-        case "backspace":
-            if let binding = bindings.first(where: { $0.preferenceID == selectedBinding }) ?? bindings.first {
-                _ = ShortcutPreferences.record("", for: binding)
-                selectedBinding = nil
-            }
         default: return false
         }
         return true

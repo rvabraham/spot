@@ -2,7 +2,7 @@ import SwiftUI
 import UserNotifications
 
 private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    private var actions: [String: () -> Void] = [:]
+    private var actions: [String: (tab: String, open: () -> Void)] = [:]
     private var badgeCount = 0
     private var activitySound: NSSound?
     var reopenWorkspace: (() -> Void)?
@@ -40,22 +40,34 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
         }
     }
 
-    func deliver(_ title: String, _ body: String, open: @escaping () -> Void) {
+    func deliver(_ tab: String, _ notice: Workspace.TerminalNotice) {
         let center = UNUserNotificationCenter.current()
         let id = UUID().uuidString
-        actions[id] = open
+        actions[id] = (tab, notice.open)
         let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
+        content.title = notice.title
+        content.body = notice.body
         center.requestAuthorization(options: [.alert]) { granted, _ in
-            guard granted else {
-                DispatchQueue.main.async { self.actions.removeValue(forKey: id) }
-                return
-            }
-            center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
-                if error != nil { DispatchQueue.main.async { self.actions.removeValue(forKey: id) } }
+            DispatchQueue.main.async {
+                guard self.actions[id] != nil else { return }
+                guard granted else { self.actions.removeValue(forKey: id); return }
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+                    DispatchQueue.main.async {
+                        if error != nil { self.actions.removeValue(forKey: id) }
+                        if self.actions[id] == nil { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+                    }
+                }
             }
         }
+    }
+
+    func remove(tab: String) {
+        let ids = actions.compactMap { $0.value.tab == tab ? $0.key : nil }
+        guard !ids.isEmpty else { return }
+        for id in ids { actions.removeValue(forKey: id) }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -66,7 +78,7 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         DispatchQueue.main.async {
-            let open = self.actions.removeValue(forKey: response.notification.request.identifier)
+            let open = self.actions.removeValue(forKey: response.notification.request.identifier)?.open
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                 NSApp.activate()
                 open?()
@@ -365,6 +377,7 @@ struct SpotApp: App {
                     openWindow(id: "additional-workspace", value: id)
                 }
                 target.deliverTerminalNotification = notifications.deliver
+                target.removeTerminalNotifications = notifications.remove
                 target.deliverActivityEffects = notifications.deliverEffects
             }
             .onChange(of: fontSize) { _, size in target.fontSize = size }
@@ -379,6 +392,7 @@ struct SpotApp: App {
             target.openOnboarding = { openWindow(id: "onboarding") }
             target.toggleQuickTerminal = toggleQuickTerminal
             target.deliverTerminalNotification = notifications.deliver
+            target.removeTerminalNotifications = notifications.remove
             target.deliverActivityEffects = notifications.deliverEffects
         }
     }

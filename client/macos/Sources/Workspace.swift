@@ -277,7 +277,8 @@ final class Workspace: ObservableObject {
     var openNewWindow: (() -> Void)?
     var toggleQuickTerminal: (() -> Void)?
     var appUpdates: AppUpdates?
-    var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
+    var deliverTerminalNotification: ((String, TerminalNotice) -> Void)?
+    var removeTerminalNotifications: ((String) -> Void)?
     var deliverActivityEffects: ((ActivityNotificationEvent) -> Void)?
     @Published var terminalNotice: TerminalNotice?
 
@@ -930,8 +931,12 @@ final class Workspace: ObservableObject {
               let session = envelope["payload"] as? ControlConnection.Object,
               let sessionID = session["session_id"] as? String,
               let event = session["event"] as? ControlConnection.Object,
-              let data = event["payload"] as? ControlConnection.Object,
-              let block = data["block_id"] as? String else { return }
+              let data = event["payload"] as? ControlConnection.Object else { return }
+        if event["type"] as? String == "window_closed", let tab = data["window_id"] as? String {
+            removeTerminalNotifications?(tab)
+            return
+        }
+        guard let block = data["block_id"] as? String else { return }
         if event["type"] as? String == "block_closed" {
             activity.removeAll { $0.session == sessionID && $0.block == block }
             return
@@ -957,7 +962,7 @@ final class Workspace: ObservableObject {
             let notice = makeTerminalNotice(title, body.isEmpty ? tab.title : body, session: sessionID, tab: tab)
             showTransientNotice(notice)
             if UserDefaults.standard.object(forKey: NotificationPreference.terminalAlerts) as? Bool ?? true {
-                deliverTerminalNotification?(notice.title, notice.body, notice.open)
+                deliverTerminalNotification?(tab.id, notice)
             }
         case "program_status_changed":
             guard let record = payload["record"] as? ControlConnection.Object,
@@ -974,7 +979,7 @@ final class Workspace: ObservableObject {
                UserDefaults.standard.object(forKey: NotificationPreference.activityAlerts) as? Bool ?? true {
                 let notice = makeTerminalNotice(item.title, item.message ?? notification.rawValue.capitalized,
                                                 session: sessionID, tab: tab)
-                deliverTerminalNotification?(notice.title, notice.body, notice.open)
+                deliverTerminalNotification?(tab.id, notice)
             }
         case "program_status_removed":
             let ids = payload["ids"] as? [String] ?? []

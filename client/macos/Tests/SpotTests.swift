@@ -307,6 +307,16 @@ final class SpotTests: XCTestCase {
             XCTAssertEqual(ShortcutPreferences.bindings(for: chord, defaults: defaults).map(\.action), [action])
         }
         let removed = try XCTUnwrap(ShortcutPreferences.bindings(for: "ctrl+k", defaults: defaults).first)
+        for (code, character, flags, isRemoval) in [
+            (UInt16(51), "\u{7f}", NSEvent.ModifierFlags(), true),
+            (117, "\u{f728}", [], true),
+            (51, "\u{7f}", .command, false)
+        ] {
+            let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                     timestamp: 0, windowNumber: 0, context: nil, characters: character,
+                                                     charactersIgnoringModifiers: character, isARepeat: false, keyCode: code))
+            XCTAssertEqual(ActionPalette.isShortcutRemovalKey(key), isRemoval)
+        }
         XCTAssertTrue(ShortcutPreferences.record("", for: removed, defaults: defaults))
         XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+k", defaults: defaults).isEmpty)
         XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+j", defaults: defaults).map(\.action), [action])
@@ -2390,7 +2400,13 @@ final class SpotTests: XCTestCase {
             XCTAssertTrue(predicate())
         }
         var notifications: [(title: String, body: String, activate: () -> Void)] = []
-        workspace.deliverTerminalNotification = { notifications.append(($0, $1, $2)) }
+        var notificationTabs: [String] = []
+        var closedTabs: [String] = []
+        workspace.deliverTerminalNotification = { tab, notice in
+            notificationTabs.append(tab)
+            notifications.append((notice.title, notice.body, notice.open))
+        }
+        workspace.removeTerminalNotifications = { closedTabs.append($0) }
         workspace.start()
         waitFor { workspace.activePane != nil }
         let origin = try XCTUnwrap(workspace.tab)
@@ -2419,6 +2435,9 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(notifications.count, 2)
         XCTAssertTrue(workspace.perform("client.notice.dismiss"))
         XCTAssertNil(workspace.terminalNotice)
+        XCTAssertEqual(notificationTabs, [origin.id, origin.id])
+        workspace.closeTab(origin.id)
+        waitFor { closedTabs == [origin.id] }
     }
 
     @MainActor
@@ -2513,7 +2532,11 @@ final class SpotTests: XCTestCase {
         let pane = try XCTUnwrap(workspace.activePane?.id)
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working:title=UzIzIFdvcmtpbmc=:progress=41\\007'\r"])
         waitFor { workspace.activity.first?.state == "working" }
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working:progress=41:msg=UzIzIFdvcmtpbmc=\\033\\\\'; sleep 30\r"])
+        waitFor { workspace.activity.first?.message == "S23 Working" }
+        waitFor { workspace.activity.first?.state == "working" }
         XCTAssertEqual(workspace.activity.first?.block, pane)
+        XCTAssertEqual(workspace.activity.first?.message, "S23 Working")
         XCTAssertTrue(try XCTUnwrap(workspace.activity.first).matches("WORKING"))
         XCTAssertEqual(workspace.activity.first?.tabStatus, "S23 Working · 41%")
         let tab = try XCTUnwrap(workspace.tab)
@@ -2544,6 +2567,7 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.activePane?.id, pane)
         XCTAssertFalse(workspace.activityVisible)
         XCTAssertFalse(workspace.sessionPicker)
+        workspace.terminal("write", pane: pane, args: ["data": "\u{3}"])
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=blocked:kind=question\\007'\r"])
         waitFor { workspace.activity.first?.state == "blocked" }
         XCTAssertEqual(workspace.activity.first?.tabStatus, "Waiting for you")
