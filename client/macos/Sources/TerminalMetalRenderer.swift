@@ -120,6 +120,7 @@ final class TerminalMetalRenderer {
 
     func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
                  origin: CGPoint, foreground: NSColor, background: NSColor,
+                 transparentBackground: Bool = false,
                  focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init(),
                  observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)? = nil) throws -> Bool {
         let target = drawable.texture
@@ -142,9 +143,11 @@ final class TerminalMetalRenderer {
             CGPoint(x: CGFloat($0.viewport_x), y: CGFloat($0.viewport_y))
         } : nil
         let segments = comet.update(position, at: now)
+        let clear = transparentBackground ? SIMD4<Float>.zero : Self.components(background)
         let command = try encode(surface: surface, target: scene, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
-                                 focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions)
+                                 focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions,
+                                 clearColor: clear)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -157,7 +160,7 @@ final class TerminalMetalRenderer {
                                   command: command, offset: .zero, previousWeight: previousWeight)
         } else {
             try compositor.rows([.init(sourceY: 0, destinationY: 0, height: Float(scene.height), opacity: 1)],
-                                scene: scene, target: target, command: command, clearColor: Self.components(background))
+                                scene: scene, target: target, command: command, clearColor: clear)
         }
         observeDrawable?(drawable, command)
         command.present(drawable)
@@ -174,7 +177,8 @@ final class TerminalMetalRenderer {
     private func encode(surface: TerminalSurface?, target: MTLTexture, cellSize: CGSize, fontSize: CGFloat,
                         origin: CGPoint, foreground: NSColor, background: NSColor,
                         focused: Bool, blinkVisible: Bool, cursorComet: [CursorComet.Segment],
-                        fontOptions: TerminalFontOptions = .init()) throws -> MTLCommandBuffer {
+                        fontOptions: TerminalFontOptions = .init(),
+                        clearColor: SIMD4<Float>? = nil) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
         }
@@ -189,8 +193,9 @@ final class TerminalMetalRenderer {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(clear.x), green: Double(clear.y),
-                                                             blue: Double(clear.z), alpha: Double(clear.w))
+        let targetClear = clearColor ?? clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(targetClear.x), green: Double(targetClear.y),
+                                                             blue: Double(targetClear.z), alpha: Double(targetClear.w))
         var cells: [CellBackground] = []
         var text: [Int: [TextInstance]] = [:]
         func bounds(_ column: Int, _ row: Int) -> SIMD4<Float> {

@@ -186,6 +186,44 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testGlassTerminalDrawableLetsBackdropShowThrough() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.orderOut(nil) }
+        let view = PlatformRenderView(frame: window.contentView!.bounds)
+        view.showsGlassBackdrop = true
+        window.contentView?.addSubview(view)
+        let layer = try XCTUnwrap(view.layer as? CAMetalLayer)
+        layer.framebufferOnly = false
+        XCTAssertFalse(layer.isOpaque)
+        let rendered = expectation(description: "The unset terminal background uses transparent pixels")
+        view.observeDrawable = { drawable, command in
+            view.observeDrawable = nil
+            let texture = drawable.texture
+            guard let buffer = texture.device.makeBuffer(length: 256, options: .storageModeShared),
+                  let blit = command.makeBlitCommandEncoder() else {
+                XCTFail("Could not read terminal drawable")
+                rendered.fulfill()
+                return
+            }
+            blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: .init(x: 0, y: 0, z: 0),
+                      sourceSize: .init(width: 1, height: 1, depth: 1), to: buffer,
+                      destinationOffset: 0, destinationBytesPerRow: 256, destinationBytesPerImage: 256)
+            blit.endEncoding()
+            command.addCompletedHandler { command in
+                XCTAssertNil(command.error)
+                XCTAssertEqual(buffer.contents().load(as: UInt32.self), 0)
+                rendered.fulfill()
+            }
+        }
+        defer { view.observeDrawable = nil }
+        window.orderFront(nil)
+        view.requestRender()
+        wait(for: [rendered], timeout: 5)
+    }
+
+    @MainActor
     func testDarkGlassPaneBackgroundFollowsFocus() throws {
         let base = SettingsTheme.merinoDarkBackground
         let view = PlatformRenderView()

@@ -28,6 +28,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @ObservedObject var workspace: Workspace
     let focused: Bool
     let glassTint: CGFloat
+    let showsGlassBackdrop: Bool
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
@@ -65,6 +66,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.lightTheme = lightTheme
         view.importedThemes = SettingsTheme.imported(from: importedThemes)
         view.darkGlassTint = glassTint
+        view.showsGlassBackdrop = showsGlassBackdrop
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  fontName: fontName, boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
@@ -116,6 +118,9 @@ final class PlatformRenderView: NSView {
     var lightTheme = "merino-light"
     var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
+    var showsGlassBackdrop = false {
+        didSet { layer?.isOpaque = isOpaque }
+    }
     var characterSpacing: CGFloat = 0
     var fontOptions = TerminalFontOptions(fontName: TerminalFontOptions.defaultFace)
     var lineHeight = 100.0
@@ -146,7 +151,7 @@ final class PlatformRenderView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { !showsGlassBackdrop }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -233,7 +238,7 @@ final class PlatformRenderView: NSView {
         layer.device = MTLCreateSystemDefaultDevice()
         layer.pixelFormat = .bgra8Unorm
         layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        layer.isOpaque = true
+        layer.isOpaque = isOpaque
         return layer
     }
 
@@ -300,6 +305,8 @@ final class PlatformRenderView: NSView {
                                                 fontSize: fontSize * scale,
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,
+                                                transparentBackground: showsGlassBackdrop &&
+                                                    !(fillPaddingWithProgramColor && surface?.programBackground != nil),
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions,
                                                 observeDrawable: observeDrawable)
