@@ -16,9 +16,16 @@ struct DefaultShortcut: Decodable {
 
 enum ShortcutPreferences {
     static let key = "Workspace.shortcutOverrides"
-    static let recordable = ActionCatalog.shortcuts + [
-        DefaultShortcut(chord: "", action: "client.version.copy", evidence: "Recordable in Settings")
-    ]
+    static let recordable = ActionCatalog.shortcuts + ["client.onboarding", "client.version.copy", "client.debug.copy"].map {
+        DefaultShortcut(chord: "", action: $0, evidence: "Recordable in Settings")
+    }
+
+    static let settingsOrder: [DefaultShortcut] = {
+        let bindings = Dictionary(grouping: recordable, by: \.action)
+        let first = ActionCatalog.actions.filter { $0.group == "Window" || $0.group == "App" }
+        let firstIDs = Set(first.map(\.id))
+        return first.flatMap { bindings[$0.id] ?? [] } + recordable.filter { !firstIDs.contains($0.action) }
+    }()
 
     static func overrides(from data: Data?) -> [String: String] {
         guard let data else { return [:] }
