@@ -18,6 +18,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @ObservedObject var pane: TerminalPane
     @ObservedObject var workspace: Workspace
     let focused: Bool
+    let glassTint: CGFloat
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
@@ -47,6 +48,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.fontSize = workspace.fontSize
         view.darkTheme = darkTheme
         view.lightTheme = lightTheme
+        view.darkGlassTint = glassTint
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
@@ -72,6 +74,7 @@ final class PlatformRenderView: NSView {
     var fontSize: CGFloat = 12
     var darkTheme = "merino-dark"
     var lightTheme = "merino-light"
+    var darkGlassTint: CGFloat = 0
     var characterSpacing: CGFloat = 0
     var fontOptions = TerminalFontOptions()
     var input: ((String) -> Void)?
@@ -231,7 +234,19 @@ final class PlatformRenderView: NSView {
 
     func renderBackground(theme: NSColor) -> NSColor {
         if fillPaddingWithProgramColor, let fill = surface?.programBackground { return fill }
-        return theme
+        return Self.tintedBackground(theme, tint: darkGlassTint)
+    }
+
+    static func glassTint(scheme: ColorScheme, style: SettingsInterfaceStyle, focused: Bool) -> CGFloat {
+        scheme == .dark && style.isGlass ? (focused ? 0.024 : 0.053) : 0
+    }
+
+    static func tintedBackground(_ color: NSColor, tint: CGFloat) -> NSColor {
+        guard tint > 0, let rgb = color.usingColorSpace(.sRGB) else { return color }
+        return NSColor(srgbRed: rgb.redComponent + (1 - rgb.redComponent) * tint,
+                       green: rgb.greenComponent + (1 - rgb.greenComponent) * tint,
+                       blue: rgb.blueComponent + (1 - rgb.blueComponent) * tint,
+                       alpha: rgb.alphaComponent)
     }
 
     override func updateTrackingAreas() {

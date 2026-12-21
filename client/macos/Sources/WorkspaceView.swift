@@ -31,7 +31,7 @@ struct WorkspaceView: View {
             ZStack {
                 WorkspaceChrome(style: interfaceStyle)
                 if interfaceStyle == .glass {
-                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.48 : 0.55)
+                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
                 } else if !interfaceStyle.isGlass {
                     chrome
                 }
@@ -49,7 +49,7 @@ struct WorkspaceView: View {
             }
         }
         .overlay(alignment: .top) {
-            if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 76) }
+            if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 44) }
             if let connecting = workspace.connectingHost, workspace.reconnectingHost?.id != connecting,
                let host = workspace.remoteHosts.hosts.first(where: { $0.id == connecting }) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -87,7 +87,7 @@ struct WorkspaceView: View {
             if workspace.activityVisible {
                 ActivityView(activity: activityRecords,
                              sessions: workspace.sessions, grouping: $workspace.activityGrouping)
-                    .padding(.top, 46)
+                    .padding(.top, 14)
                     .padding(.trailing, 68)
                     .onExitCommand { workspace.activityVisible = false }
             }
@@ -284,6 +284,27 @@ struct WorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(tab.id == workspace.selection ? .isSelected : [])
+        .contextMenu {
+            Button("Rename Tab…", systemImage: "pencil") {
+                workspace.rename = .init(target: .tab(tab.id), label: tab.label)
+            }
+            Divider()
+            Button("Move Tab Left", systemImage: "arrow.left") {
+                workspace.select(tab.id)
+                workspace.moveTab(-1)
+            }
+            .disabled(workspace.tabs.first?.id == tab.id)
+            Button("Move Tab Right", systemImage: "arrow.right") {
+                workspace.select(tab.id)
+                workspace.moveTab(1)
+            }
+            .disabled(workspace.tabs.last?.id == tab.id)
+            Divider()
+            Button("Close Tab", systemImage: "xmark") {
+                workspace.select(tab.id)
+                workspace.closeTab()
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -340,7 +361,11 @@ struct WorkspaceView: View {
     }
 
     private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: interfaceStyle, focused: focused)
+        let paneBackground = glassTint > 0
+            ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
+            : TerminalColors.background
+        return VStack(alignment: .leading, spacing: 0) {
             PaneHeader(pane: pane, tint: tintPaneHeader) {
                 HStack(spacing: 7) {
                     PaneTitle(pane: pane)
@@ -355,8 +380,32 @@ struct WorkspaceView: View {
                 .frame(height: 24)
                 .contentShape(Rectangle())
                 .onTapGesture { workspace.focus(pane.id) }
+                .contextMenu {
+                    Button("Rename Pane…", systemImage: "pencil") {
+                        workspace.rename = .init(target: .pane(pane.id), label: pane.label)
+                    }
+                    Divider()
+                    Button("Split Right", systemImage: "rectangle.split.2x1") {
+                        workspace.focus(pane.id)
+                        workspace.split(.right)
+                    }
+                    Button("Split Down", systemImage: "rectangle.split.1x2") {
+                        workspace.focus(pane.id)
+                        workspace.split(.down)
+                    }
+                    Divider()
+                    Button(workspace.zoom ? "Unzoom Pane" : "Zoom Pane", systemImage: "arrow.up.left.and.arrow.down.right") {
+                        workspace.focus(pane.id)
+                        workspace.zoom.toggle()
+                    }
+                    Divider()
+                    Button("Close Pane", systemImage: "xmark") {
+                        workspace.focus(pane.id)
+                        workspace.closePane()
+                    }
+                }
             }
-            NativeTerminalView(pane: pane, workspace: workspace, focused: focused)
+            NativeTerminalView(pane: pane, workspace: workspace, focused: focused, glassTint: glassTint)
                 .overlay(alignment: .bottomLeading) {
                     if workspace.reconnectingHost == nil, let failure = pane.failure {
                         Text(failure).font(.caption).padding(8)
@@ -377,7 +426,7 @@ struct WorkspaceView: View {
                 }
         }
         .frame(minWidth: 135, minHeight: 105)
-        .background(Color(nsColor: TerminalColors.background))
+        .background(Color(nsColor: paneBackground))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
@@ -563,10 +612,20 @@ private struct ActionPalette: View {
             }
         }
         .frame(width: 330)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .background((scheme == .dark ? Color.black : .white).opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
+        .background {
+            if scheme == .light {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(Color(white: 0.975))
+                    .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
+            } else {
+                RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18).fill(Color(nsColor: TerminalColors.background).opacity(0.62))
+                    }
+            }
+        }
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
-        .shadow(radius: 18, y: 8)
+        .shadow(radius: scheme == .dark ? 18 : 0, y: scheme == .dark ? 8 : 0)
         .onAppear { searchFocused = true }
         .accessibilityLabel("Command Palette")
     }
@@ -584,6 +643,7 @@ private struct ActionPalette: View {
             .frame(height: 32)
             .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
             .padding(4)
+            .padding(.bottom, scheme == .light ? 5 : 0)
             ScrollViewReader { scroll in
                 ScrollView {
                     if rows.isEmpty {
@@ -620,7 +680,7 @@ private struct ActionPalette: View {
                 Text("Action  ↩")
             }
             .font(.caption2).foregroundStyle(.secondary)
-            .padding(.horizontal, 12).frame(height: 29)
+            .padding(.horizontal, 12).frame(height: scheme == .light ? 35 : 29)
             .background(.primary.opacity(0.025))
         }
         .onChange(of: query) { _, _ in index = 0 }

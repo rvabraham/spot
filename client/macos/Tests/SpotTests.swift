@@ -64,6 +64,32 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(window.isMovableByWindowBackground)
     }
 
+    @MainActor
+    func testSettingsWindowTitleFollowsDestination() {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
+                              styleMask: .titled, backing: .buffered, defer: true)
+        let titleView = SettingsWindowTitleView()
+        titleView.destination = .shortcuts
+        window.contentView?.addSubview(titleView)
+        XCTAssertEqual(window.title, "Settings - Shortcuts")
+        titleView.destination = .fontSize
+        XCTAssertEqual(window.title, "Settings - Terminal")
+    }
+
+    @MainActor
+    func testDarkGlassPaneBackgroundFollowsFocus() throws {
+        let base = SettingsTheme.merinoDarkBackground
+        let view = PlatformRenderView()
+        for (focused, expected) in [(true, [19, 23, 29]), (false, [26, 30, 35])] {
+            view.darkGlassTint = PlatformRenderView.glassTint(scheme: .dark, style: .glass, focused: focused)
+            let color = try XCTUnwrap(view.renderBackground(theme: base).usingColorSpace(.sRGB))
+            let components = [color.redComponent, color.greenComponent, color.blueComponent]
+            XCTAssertEqual(components.map { Int(($0 * 255).rounded()) }, expected)
+        }
+        XCTAssertEqual(PlatformRenderView.glassTint(scheme: .dark, style: .classic, focused: false), 0)
+        XCTAssertEqual(PlatformRenderView.glassTint(scheme: .light, style: .glass, focused: false), 0)
+    }
+
     func testBundledCatalogIncludesAllObservedRegistrations() throws {
         let bundle = try appBundle()
         func read<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
@@ -1157,12 +1183,16 @@ final class SpotTests: XCTestCase {
         paddedView.surface = surface
         try surface.append(Data("\u{1b}]11;#123456\u{7}".utf8))
         XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
+        paddedView.darkGlassTint = 0.05
+        let tinted = try XCTUnwrap(paddedView.renderBackground(theme: .black).usingColorSpace(.sRGB))
+        XCTAssertEqual(tinted.redComponent, 0.05, accuracy: 0.01)
         paddedView.fillPaddingWithProgramColor = true
         let fill = try XCTUnwrap(paddedView.renderBackground(theme: .black).usingColorSpace(.sRGB))
         XCTAssertEqual(fill.redComponent, 18.0 / 255, accuracy: 0.001)
         XCTAssertEqual(fill.greenComponent, 52.0 / 255, accuracy: 0.001)
         XCTAssertEqual(fill.blueComponent, 86.0 / 255, accuracy: 0.001)
         try surface.append(Data("\u{1b}]111\u{7}".utf8))
+        paddedView.darkGlassTint = 0
         XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
 
         try surface.append(Data("\u{1b}[1 q\u{1b}[?12h".utf8))
