@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,22 @@ func TestConfigCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	if text, err := run(config); err != nil || !strings.Contains(text, "Bindings: 1") {
+		t.Fatal(text, err)
+	}
+	program := "/usr/bin/true"
+	if runtime.GOOS == "windows" {
+		program = "C:/Windows/System32/cmd.exe"
+	}
+	source := strings.ReplaceAll(`rex.plugin({name="dev.test", command={"PROGRAM"}, enabled=false})
+rex.plugin({name="dev.invalid", command={"true"}})`, "PROGRAM", program)
+	if err := os.WriteFile(config, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report := configCheckReport{}
+	if text, err := run("--json"); err != nil || json.Unmarshal([]byte(text), &report) != nil ||
+		len(report.Plugins) != 1 || report.Plugins[0] != (configCheckPlugin{"dev.test", program, false, filepath.Base(config) + ":1"}) ||
+		len(report.Diagnostics) != 1 || report.Diagnostics[0].Severity != "warning" ||
+		!strings.Contains(report.Diagnostics[0].Message, "absolute path") {
 		t.Fatal(text, err)
 	}
 	if err := os.WriteFile(config, []byte("bad syntax"), 0600); err != nil {

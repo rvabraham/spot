@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/internal/script/lualib"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newConfigCommand() *cobra.Command {
@@ -44,19 +44,27 @@ func configCheckPath(args []string) (string, error) {
 
 type configCheckDiagnostic struct {
 	Severity string `json:"severity"`
+	Source   string `json:"source,omitempty"`
 	Message  string `json:"message"`
+}
+
+type configCheckPlugin struct {
+	Name    string `json:"name"`
+	Program string `json:"program"`
+	Enabled bool   `json:"enabled"`
+	Source  string `json:"source"`
 }
 
 type configCheckReport struct {
 	Path        string                  `json:"path"`
 	Exists      bool                    `json:"exists"`
 	Bindings    int                     `json:"bindings"`
+	Plugins     []configCheckPlugin     `json:"plugins"`
 	Diagnostics []configCheckDiagnostic `json:"diagnostics"`
 }
 
-// ? The fixture can inspect the Lua binding subset, not native settings or trust rules.
 func configCheck(ctx context.Context, out io.Writer, path string, asJSON bool) error {
-	report := configCheckReport{Path: path, Diagnostics: []configCheckDiagnostic{}}
+	report := configCheckReport{Path: path, Plugins: []configCheckPlugin{}, Diagnostics: []configCheckDiagnostic{}}
 	src, err := os.ReadFile(path)
 	if err == nil {
 		report.Exists = true
@@ -66,11 +74,18 @@ func configCheck(ctx context.Context, out io.Writer, path string, asJSON bool) e
 		defer cancel()
 		err = engine.ReloadScripts(loadCtx, []lualib.Script{{Name: path, Source: string(src)}})
 		report.Bindings = engine.BindingCount()
+		plugins, diagnostics := engine.Plugins()
+		for _, p := range plugins {
+			report.Plugins = append(report.Plugins, configCheckPlugin{p.Name, p.Command[0], p.Enabled, filepath.Base(p.Source)})
+		}
+		for _, d := range diagnostics {
+			report.Diagnostics = append(report.Diagnostics, configCheckDiagnostic{Severity: "warning", Source: filepath.Base(d.Source), Message: d.Message})
+		}
 	} else if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}
 	if err != nil {
-		report.Diagnostics = append(report.Diagnostics, configCheckDiagnostic{"error", err.Error()})
+		report.Diagnostics = append(report.Diagnostics, configCheckDiagnostic{Severity: "error", Message: err.Error()})
 	}
 	if asJSON {
 		if err := renderConfigCheckJSON(out, report); err != nil {
