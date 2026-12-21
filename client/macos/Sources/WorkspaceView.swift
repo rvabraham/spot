@@ -21,6 +21,7 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
@@ -32,16 +33,11 @@ struct WorkspaceView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if toolbarBehavior != "onHover" { toolbar }
-            WorkspaceSidebarLayout(width: workspace.sidebar ? sidebarWidth : 0) {
-                sidebar
-                    .disabled(!workspace.sidebar)
-                    .accessibilityHidden(!workspace.sidebar)
-                content.padding(.horizontal, 5).padding(.bottom, 5)
-            }
-            .clipped()
-            .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
+        let layout = toolbarPlacement.vertical ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return layout {
+            if toolbarBehavior != "onHover" && toolbarPlacement.precedesContent { toolbar }
+            workspaceBody.padding(.top, toolbarPlacement == .above ? 0 : 28)
+            if toolbarBehavior != "onHover" && !toolbarPlacement.precedesContent { toolbar }
         }
         .frame(minWidth: 640, minHeight: 420)
         .background {
@@ -56,11 +52,15 @@ struct WorkspaceView: View {
             .accessibilityHidden(true)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .overlay(alignment: .top) {
+        .overlay(alignment: toolbarPlacement.alignment) {
             if toolbarBehavior == "onHover" {
                 Group {
                     if hoveringToolbar || workspace.toolbarRevealed { toolbar.background(chrome) }
-                    else { Rectangle().fill(.clear).frame(height: 8).contentShape(Rectangle()) }
+                    else {
+                        Rectangle().fill(.clear)
+                            .frame(width: toolbarPlacement.vertical ? 8 : nil, height: toolbarPlacement.vertical ? nil : 8)
+                            .contentShape(Rectangle())
+                    }
                 }
                 .onHover { hoveringToolbar = $0 }
             }
@@ -220,14 +220,27 @@ struct WorkspaceView: View {
         }
     }
 
+    private var workspaceBody: some View {
+        WorkspaceSidebarLayout(width: workspace.sidebar ? sidebarWidth : 0) {
+            sidebar
+                .disabled(!workspace.sidebar)
+                .accessibilityHidden(!workspace.sidebar)
+            content.padding(.horizontal, 5).padding(.bottom, 5)
+        }
+        .clipped()
+        .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
+    }
+
     private var toolbar: some View {
-        HStack(spacing: 9) {
-            Color.clear.frame(width: 69)
+        let layout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
+        return layout {
+            if toolbarPlacement == .above { Color.clear.frame(width: 69) }
             chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
             chromeButton("rectangle.stack", label: "Change Session") { workspace.showSessionPicker() }
             if !workspace.sidebar {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 4) {
+                ScrollView(toolbarPlacement.vertical ? .vertical : .horizontal) {
+                    let tabsLayout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+                    tabsLayout {
                         ForEach(workspace.tabs) { tab in tabButton(tab, width: 175) }
                     }
                 }
@@ -240,8 +253,11 @@ struct WorkspaceView: View {
             chromeButton("eye", label: "Activity") { workspace.perform("client.sidebar.activity.toggle") }
             chromeButton("plus", label: "New Tab") { workspace.newTab() }
         }
-        .padding(.trailing, 8)
-        .frame(height: 46)
+        .padding(.trailing, toolbarPlacement.vertical ? 0 : 8)
+        .padding(.top, toolbarPlacement.vertical ? 30 : 0)
+        .padding(.bottom, toolbarPlacement.vertical ? 8 : 0)
+        .frame(width: toolbarPlacement.vertical ? (workspace.sidebar ? 42 : 184) : nil,
+               height: toolbarPlacement.vertical ? nil : 46)
     }
 
     private var sidebar: some View {

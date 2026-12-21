@@ -152,6 +152,11 @@ final class SpotTests: XCTestCase {
         XCTAssertThrowsError(try SettingsTheme.importing(Data(#"{"name":"Invalid","background":16777216,"foreground":0,"palette":[]}"#.utf8)))
     }
 
+    func testToolbarPlacementSelectsAxisAndOrder() {
+        XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.vertical), [.left, .right])
+        XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.precedesContent), [.above, .left])
+    }
+
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let queue = try XCTUnwrap(device.makeCommandQueue())

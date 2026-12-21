@@ -198,6 +198,7 @@ enum WorkspacePreference {
     static let interfaceStyle = "Workspace.interfaceStyle"
     static let animationStyle = "Workspace.animationStyle"
     static let toolbarBehavior = "Workspace.toolbarBehavior"
+    static let toolbarPlacement = "Workspace.toolbarPlacement"
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
@@ -252,6 +253,21 @@ enum WorkspaceAnimationStyle: String, CaseIterable {
         case .snappy: .interpolatingSpring(mass: 1, stiffness: 1000, damping: 63.246)
         case .natural: .interpolatingSpring(mass: 1, stiffness: 340, damping: 31.346)
         case .off: nil
+        }
+    }
+}
+
+enum WorkspaceToolbarPlacement: String, CaseIterable {
+    case above, left, right, below
+
+    var vertical: Bool { self == .left || self == .right }
+    var precedesContent: Bool { self == .above || self == .left }
+    var alignment: Alignment {
+        switch self {
+        case .above: .top
+        case .left: .leading
+        case .right: .trailing
+        case .below: .bottom
         }
     }
 }
@@ -336,6 +352,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
     @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
@@ -872,6 +889,50 @@ struct SpotSettingsView: View {
                     }
                 }
             }
+            section("Toolbar") {
+                card {
+                    row("Toolbar layout") {
+                        HStack(spacing: 8) {
+                            ForEach(WorkspaceToolbarPlacement.allCases, id: \.self) { placement in
+                                Button { toolbarPlacement = placement } label: {
+                                    VStack(spacing: 4) {
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(.primary.opacity(0.08))
+                                            .overlay(alignment: placement.alignment) {
+                                                Rectangle().fill(.primary.opacity(0.30))
+                                                    .frame(width: placement.vertical ? 7 : 44,
+                                                           height: placement.vertical ? 26 : 7)
+                                            }
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .frame(width: 44, height: 26)
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .strokeBorder(toolbarPlacement == placement ? Color.accentColor : .clear, lineWidth: 2)
+                                            }
+                                        Text(placement.rawValue.capitalized).font(.caption)
+                                    }
+                                    .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(placement.rawValue.capitalized)
+                                .accessibilityAddTraits(toolbarPlacement == placement ? .isSelected : [])
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Toolbar layout")
+                    }
+                    rule
+                    row("Toolbar behavior") {
+                        Picker("Toolbar behavior", selection: $toolbarBehavior) {
+                            Text("Always show").tag("")
+                            Text("Show on hover").tag("onHover")
+                        }
+                        .labelsHidden().frame(width: 152)
+                    }
+                    rule
+                    settingsLink("Customize tabs", to: .customizeTabs)
+                }
+            }
             section("Animation") {
                 card {
                     row("Animation Style") {
@@ -892,19 +953,6 @@ struct SpotSettingsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.bottom, 8)
                     }
-                }
-            }
-            section("Toolbar") {
-                card {
-                    row("Toolbar behavior") {
-                        Picker("Toolbar behavior", selection: $toolbarBehavior) {
-                            Text("Always show").tag("")
-                            Text("Show on hover").tag("onHover")
-                        }
-                        .labelsHidden().frame(width: 152)
-                    }
-                    rule
-                    settingsLink("Customize tabs", to: .customizeTabs)
                 }
             }
             section("Panes") {
