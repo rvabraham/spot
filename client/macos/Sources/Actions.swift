@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 struct ClientAction: Decodable, Identifiable {
     let id: String
@@ -10,6 +11,7 @@ struct ClientAction: Decodable, Identifiable {
         case "session.undo_close": "reopen last pane reopen last tab"
         case "client.setting.interface.pane_padding.vertical": "padding y"
         case "client.setting.interface.pane_padding.horizontal": "padding x"
+        case "client.setting.server.channel": "bundled snapshot preview stable"
         default: ""
         }
     }
@@ -201,7 +203,7 @@ extension Workspace {
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.clear", "com.superlogical.terminal.reset":
             return activePane != nil
-        case "pane.insert_file":
+        case "pane.insert_file", "pane.insert_photo":
             return activePane != nil && window != nil
         case "pane.copy":
             return activePane?.surface?.hasSelection == true
@@ -362,13 +364,14 @@ extension Workspace {
                 guard self?.currentSession == session else { return }
                 self?.terminal("write", pane: pane.id, args: ["data": text])
             }) || uploadPaste(from: pasteboard, pane: pane.id) else { return false }
-        case "pane.insert_file":
+        case "pane.insert_file", "pane.insert_photo":
             guard let pane = activePane, let session = currentSession, let window,
                   window.attachedSheet == nil else { return false }
             let host = currentRemoteHost
             let panel = NSOpenPanel()
             panel.prompt = "Insert"
             panel.allowsMultipleSelection = true
+            if action == "pane.insert_photo" { panel.allowedContentTypes = [.image] }
             panel.beginSheetModal(for: window) { [weak self] response in
                 guard response == .OK, let self, self.currentSession == session,
                       self.currentRemoteHost == host else { return }
@@ -530,8 +533,9 @@ struct PaletteInput {
     }
 
     private static func adjustableNumber(_ key: String, _ range: ClosedRange<Int>, step: Int = 1,
-                                         initial: Double, offset: Double = 0, integerOnly: Bool = false) -> Self {
-        Self(prompt: "Enter a number, increase <steps>, decrease <steps>, or reset") { text, _ in
+                                         initial: Double, offset: Double = 0, integerOnly: Bool = false,
+                                         prompt: String = "Enter a number, increase <steps>, decrease <steps>, or reset") -> Self {
+        Self(prompt: prompt) { text, _ in
             let words = text.lowercased().split(whereSeparator: \.isWhitespace)
             if words == ["reset"] { return { $0.removeObject(forKey: key) } }
             let clamp: (Double) -> Double = { min(Double(range.upperBound), max(Double(range.lowerBound), $0)) }
@@ -621,7 +625,8 @@ struct PaletteInput {
         "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),
         "client.setting.interface.pane_padding.vertical": number(WorkspacePreference.paddingY, 0...40),
         "client.setting.terminal.typography.size": adjustableNumber("Workspace.terminalFontPointSize",
-            TerminalFontOptions.pointSizes, initial: 12),
+            TerminalFontOptions.pointSizes, initial: 12,
+            prompt: "Enter a font size (\(TerminalFontOptions.pointSizes.lowerBound)–\(TerminalFontOptions.pointSizes.upperBound) pt), increase <steps>, decrease <steps>, or reset"),
         "client.setting.terminal.typography.line_height": adjustableNumber(WorkspacePreference.terminalLineHeight,
             TerminalFontOptions.lineHeightAdjustments, step: TerminalFontOptions.lineHeightStep, initial: 100, offset: 100),
         "client.setting.terminal.typography.font": setting(WorkspacePreference.terminalFontName, prompt: "Enter a font family") { name in

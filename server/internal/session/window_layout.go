@@ -7,12 +7,12 @@ import (
 	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
 
-func (w *Window) removeBlockPlacementLocked(id apitypes.BlockID) bool {
+func (w *Window) removeBlockPlacementLocked(id apitypes.BlockID, dockLastFloat bool) bool {
 	ref, ok := w.blockRefLocked(id)
-	return ok && w.removeBlockRefLocked(id, ref)
+	return ok && w.removeBlockRefLocked(id, ref, dockLastFloat)
 }
 
-func (w *Window) removeBlockRefLocked(id apitypes.BlockID, ref layout.PaneRef) bool {
+func (w *Window) removeBlockRefLocked(id apitypes.BlockID, ref layout.PaneRef, dockLastFloat bool) bool {
 	focused, _ := w.focusedBlockLocked()
 	layers := w.layout.Trees()
 	for i := range layers {
@@ -26,8 +26,17 @@ func (w *Window) removeBlockRefLocked(id apitypes.BlockID, ref layout.PaneRef) b
 		}
 		break
 	}
+	var docked layout.LayerID
+	if dockLastFloat && ref.LayerID == 0 && len(layers) == 2 && layers[0].Root == nil && layers[1].State != layout.LayerMinimized {
+		docked = layers[1].ID
+		layers[0].Root = layers[1].Root
+		layers = layers[:1]
+	}
 	if !w.insertLayoutLocked(layers) {
 		return false
+	}
+	if docked != 0 {
+		w.unregisterLayerLocked(docked)
 	}
 	w.reconcileSplitIDsLocked()
 	w.focusByIDLocked(focused)

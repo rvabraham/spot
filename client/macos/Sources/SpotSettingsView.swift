@@ -548,6 +548,10 @@ struct LocalServerStatus {
         }
     }
 
+    var compatibilityLabel: String? {
+        apiRevision == ControlConnection.apiRevision ? "Fully compatible with the current app version" : nil
+    }
+
     func uptime(at now: Date) -> String? {
         guard let startedAt else { return nil }
         let elapsed = max(0, now.timeIntervalSince(startedAt))
@@ -1063,7 +1067,7 @@ struct SpotSettingsView: View {
                 Label("Couldn’t Connect to \(failure.host.title)", systemImage: "exclamationmark.triangle")
                     .font(.headline)
                 Text("Host Details").font(.subheadline.bold())
-                LabeledContent("URL", value: failure.host.address.absoluteString).textSelection(.enabled)
+                LabeledContent("URL", value: failure.host.addressText).textSelection(.enabled)
                 LabeledContent("Reason") { Text(failure.reason).textSelection(.enabled) }
                 HStack {
                     Spacer()
@@ -1365,8 +1369,14 @@ struct SpotSettingsView: View {
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
-                        Text(serverStatus.map { $0.version ?? "API revision \($0.apiRevision)" } ?? "Not connected")
-                            .font(.system(size: 13)).foregroundStyle(settingsSecondaryLabelColor)
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(serverStatus.map { $0.version ?? "Unknown version" } ?? "Not connected")
+                                .font(.system(size: 13))
+                            if let compatibility = serverStatus?.compatibilityLabel {
+                                Text(compatibility).font(.system(size: 11))
+                            }
+                        }
+                        .foregroundStyle(settingsSecondaryLabelColor)
                         if updateServerChannel != nil {
                             Button {
                                 showServerChannel.wrappedValue = true
@@ -3601,7 +3611,7 @@ struct SpotSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.title).font(.system(size: 13)).foregroundStyle(settingsPrimaryLabelColor).lineLimit(1)
                 HStack(spacing: 4) {
-                    Text(host.address.absoluteString)
+                    Text(host.addressText)
                         .foregroundStyle(settingsSecondaryLabelColor)
                         .lineLimit(1)
                         .frame(maxWidth: 183, alignment: .leading)

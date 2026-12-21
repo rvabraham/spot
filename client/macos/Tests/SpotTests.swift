@@ -231,10 +231,15 @@ final class SpotTests: HelperOwningTestCase {
         var opened = false
         workspace.openServerChannel = { opened = true }
         XCTAssertTrue(ActionCatalog.actions.contains { $0.id == action && $0.title == "Server Channel" })
+        XCTAssertTrue(ActionCatalog.actions.contains { $0.id == action && $0.matches(["Stable"]) })
         XCTAssertTrue(workspace.perform(action))
         XCTAssertTrue(opened)
         XCTAssertEqual(ServerChannelSelection.options, [.bundled, .download(.snapshot), .download(.preview), .download(.stable)])
         XCTAssertEqual(ServerChannelSelection.options.map(\.title), ["Bundled", "Snapshot", "Preview", "Stable"])
+        XCTAssertEqual(LocalServerStatus(pid: 1, apiRevision: ControlConnection.apiRevision,
+                                         version: "1.0.1", startedAt: nil).compatibilityLabel,
+                       "Fully compatible with the current app version")
+        XCTAssertTrue(PaletteInput.actions["client.setting.terminal.typography.size"]?.prompt.contains("8–64 pt") == true)
     }
 
     @MainActor
@@ -839,6 +844,7 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(shortcuts.count, 86)
         XCTAssertEqual(Set(shortcuts.map(\.chord)).count, 84)
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
+        XCTAssertEqual(actions.filter { $0.id == "pane.insert_photo" }.map(\.title), ["Insert Photo…"])
     }
 
     func testGlobalShortcutRowsAreFilteredByActionTitle() {
@@ -2213,6 +2219,27 @@ final class SpotTests: HelperOwningTestCase {
         creditPaletteEffects("client.host.add")
     }
 
+    func testBareUnixRemoteHostSavesAndConnects() throws {
+        let suite = "SpotUnixRemoteHost.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
+        let initial = try server.connect()
+        defer { initial.close() }
+        var draft = RemoteHosts.Draft()
+        draft.address = initial.path
+        try hosts.save(draft)
+        let host = try XCTUnwrap(RemoteHosts(defaults: defaults).hosts.first)
+        XCTAssertEqual(RemoteHosts.Draft(host).address, initial.path)
+        XCTAssertEqual(host.addressText, initial.path)
+        XCTAssertEqual(host.title, initial.path)
+        let connection = try RemoteTransport.unix(host.address.path).connect(onDisconnect: {}, onEvent: { _ in })
+        defer { connection.close() }
+        XCTAssertEqual(try connection.request("server.status")["pid"] as? Int, server.pid)
+    }
+
     @MainActor
     func testRemoteHostReorderHandleExposesNativeAccessibilityRole() {
         let handle = RemoteHostReorderHandle(frame: NSRect(x: 0, y: 0, width: 20, height: 28))
@@ -3026,6 +3053,48 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testClosingLastTiledPaneDocksFloatingPane() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let tiled = try XCTUnwrap(workspace.activePane?.id)
+        let session = try XCTUnwrap(workspace.currentSession)
+        workspace.newFloatingPane()
+        waitFor { workspace.tab?.floating.count == 1 }
+        let layer = try XCTUnwrap(workspace.tab?.floating.first?.id)
+        let bounds = try XCTUnwrap(workspace.tab?.floating.first?.bounds)
+        let pane = try XCTUnwrap(workspace.tab?.floating.first?.tree.panes.first?.id)
+        let moved = WorkspaceView.movedFloatingBounds(bounds, translation: CGSize(width: 1_000, height: -1_000),
+                                                      in: CGSize(width: 800, height: 600))
+        XCTAssertEqual(moved.minX, 1 - bounds.width)
+        XCTAssertEqual(moved.minY, 0)
+        workspace.moveFloatingLayer(layer, to: moved)
+        workspace.newSession()
+        waitFor { workspace.currentSession != session }
+        workspace.switchSession(session)
+        waitFor { workspace.currentSession == session }
+        XCTAssertEqual(workspace.tab?.floating.first?.bounds, moved)
+        workspace.focus(tiled)
+        workspace.closePane()
+        waitFor { workspace.tab?.tree.panes.first?.id == pane && workspace.tab?.floating.isEmpty == true }
+        workspace.newSession()
+        waitFor { workspace.currentSession != session }
+        workspace.switchSession(session)
+        waitFor { workspace.currentSession == session }
+        XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), [pane])
+        XCTAssertEqual(workspace.tab?.floating.count, 0)
+    }
+
+    @MainActor
     func testPaletteCreatesAndTogglesMultipleFloatingPanes() throws {
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
@@ -3638,7 +3707,7 @@ final class SpotTests: HelperOwningTestCase {
             ("client.setting.notifications.activity.sound_volume", NotificationPreference.volume, "2", 1.0),
             ("client.setting.interface.pane_padding.horizontal", WorkspacePreference.paddingX, "12", 12.0),
             ("client.setting.interface.pane_padding.vertical", WorkspacePreference.paddingY, "99", 40.0),
-            ("client.setting.terminal.typography.size", "Workspace.terminalFontPointSize", "1", 7.0),
+            ("client.setting.terminal.typography.size", "Workspace.terminalFontPointSize", "1", 8.0),
             ("client.setting.interface.inactive_panes.content_opacity", WorkspacePreference.inactiveContent, "0.35", 0.35),
             ("client.setting.interface.inactive_panes.surface_opacity", WorkspacePreference.inactiveSurface, "1.2", 1.0)
         ] {

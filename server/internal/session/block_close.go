@@ -43,7 +43,7 @@ func (s *Session) closeBlocks(ids []apitypes.BlockID) error {
 	blocks := s.selectClosingLocked(ids)
 	old := s.viewRevision
 	for _, b := range blocks {
-		s.removeBlockFromWindowsLocked(b.id)
+		s.removeBlockFromWindowsLocked(b.id, false)
 	}
 	batch := s.closeBlocksLocked(blocks)
 	revision := s.viewRevision
@@ -157,7 +157,7 @@ func (s *Session) closeBlockLocked(id apitypes.BlockID, remember, keepLast, clos
 		return validationErrorf("cannot close the last pane")
 	}
 	batch := s.closeBlocksLocked([]*Block{block})
-	s.removeBlockFromWindowsLocked(id)
+	s.removeBlockFromWindowsLocked(id, closeEmpty)
 	if closeEmpty && entry.window != nil && entry.window.layout.Count() == 0 {
 		entry.window.closing.Store(true)
 		s.removeWindowForCloseLocked(entry.window, nil)

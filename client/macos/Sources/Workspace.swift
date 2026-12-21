@@ -175,7 +175,7 @@ indirect enum PaneTree {
 
 struct FloatingPaneLayer: Identifiable {
     let id: String
-    let bounds: CGRect
+    var bounds: CGRect
     var tree: PaneTree
     var minimized = false
 }
@@ -755,6 +755,8 @@ final class Workspace: ObservableObject {
                     }
                     transport = .paired(try PairedRemoteTransport(
                         helper: PairingInvitation.helper(in: runtime.bundle), state: state, endpoint: host.address))
+                } else if host.address.isFileURL {
+                    transport = .unix(host.address.path)
                 } else {
                     let endpoint = try SSHEndpoint(host.address)
                     transport = .ssh(try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password,
@@ -894,7 +896,7 @@ final class Workspace: ObservableObject {
     }
 
     var canForwardPort: Bool {
-        remoteHosts.hosts.contains { $0.id == currentRemoteHost && !$0.isPaired } &&
+        remoteHosts.hosts.contains { $0.id == currentRemoteHost && $0.address.scheme == "ssh" } &&
             reconnectingHost == nil && !modifying
     }
 
@@ -1694,8 +1696,23 @@ final class Workspace: ObservableObject {
         var args = WorkspacePreference.undoCloseArguments(preferences)
         args["block_id"] = tab.focus
         send("block.close", args)
+        let closedTiledPane = tab.tree.panes.contains { $0.id == tab.focus }
         tabs[index].removePane(tab.focus)
+        if closedTiledPane, tabs[index].tree.panes.isEmpty,
+           tabs[index].floating.count == 1, let layer = tabs[index].floating.first, !layer.minimized {
+            tabs[index].tree = layer.tree
+            tabs[index].floating.removeAll()
+        }
         tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
+    }
+
+    func moveFloatingLayer(_ id: String, to bounds: CGRect) {
+        guard let session = currentSession, let tab,
+              let index = tabs.firstIndex(where: { $0.id == tab.id }),
+              let layer = tab.floating.firstIndex(where: { $0.id == id }) else { return }
+        tabs[index].floating[layer].bounds = bounds
+        send("session.resize_layer", ["layer_id": id,
+                                     "bounds": [bounds.minX, bounds.minY, bounds.width, bounds.height]], in: session)
     }
 
     func closeTab(_ id: String? = nil, preferences: UserDefaults = .standard) {
@@ -1958,7 +1975,12 @@ final class Workspace: ObservableObject {
         func readLocalServerStatus() -> LocalServerStatus? {
             guard let result = try? localControl?.request("server.status"),
                   let pid = result["pid"] as? Int, let revision = result["api_revision"] as? Int else { return nil }
-            return LocalServerStatus(pid: pid, apiRevision: revision, version: result["rex_version"] as? String,
+            let reported = result["rex_version"] as? String
+            let helper = versions.map { $0.executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() }
+                ?? ServerVersions.bundledHelper(in: bundle)
+            let bundledVersion = Bundle(url: helper)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            let version = reported.flatMap { $0.isEmpty || $0 == "fixture" ? nil : $0 } ?? bundledVersion
+            return LocalServerStatus(pid: pid, apiRevision: revision, version: version,
                                      startedAt: result["started_at"] as? String)
         }
 

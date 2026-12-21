@@ -25,10 +25,12 @@ struct SSHRemoteHost: Codable, Identifiable, Equatable {
 
     var displayIcon: Icon { icon ?? .globe }
     var isPaired: Bool { address.scheme == "pair" }
+    var addressText: String { address.isFileURL ? address.path : address.absoluteString }
 
     var title: String {
         if !name.isEmpty { return name }
         if isPaired { return "Paired Server" }
+        if address.isFileURL { return address.path }
         guard let user = address.user else { return address.host ?? address.absoluteString }
         return "\(user)@\(address.host ?? "")"
     }
@@ -51,7 +53,7 @@ final class RemoteHosts: ObservableObject {
         init(_ host: SSHRemoteHost? = nil) {
             id = host?.id ?? UUID()
             isNew = host == nil
-            address = host?.address.absoluteString ?? ""
+            address = host?.addressText ?? ""
             name = host?.name ?? ""
             icon = host?.displayIcon ?? .globe
         }
@@ -127,16 +129,22 @@ final class RemoteHosts: ObservableObject {
             try savePaired(address, name: name, id: draft.id, icon: draft.icon)
             return
         }
-        guard var parts = URLComponents(string: draft.trimmedAddress),
-              parts.scheme?.lowercased() == "ssh",
-              let host = parts.host, !host.isEmpty, !host.hasPrefix("-"),
-              !host.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) }),
-              parts.password == nil, parts.query == nil, parts.fragment == nil,
-              parts.port.map({ (1...65535).contains($0) }) ?? true else {
-            throw SpotError.message("Enter an SSH address such as ssh://me@host without a password.")
+        let address: URL
+        if draft.trimmedAddress.hasPrefix("/"), !draft.trimmedAddress.contains("\0") {
+            address = URL(fileURLWithPath: draft.trimmedAddress)
+        } else {
+            guard var parts = URLComponents(string: draft.trimmedAddress),
+                  parts.scheme?.lowercased() == "ssh",
+                  let host = parts.host, !host.isEmpty, !host.hasPrefix("-"),
+                  !host.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) }),
+                  parts.password == nil, parts.query == nil, parts.fragment == nil,
+                  parts.port.map({ (1...65535).contains($0) }) ?? true else {
+                throw SpotError.message("Enter an absolute socket path or an SSH address such as ssh://me@host without a password.")
+            }
+            parts.scheme = "ssh"
+            guard let sshAddress = parts.url else { throw SpotError.message("Invalid SSH address") }
+            address = sshAddress
         }
-        parts.scheme = "ssh"
-        guard let address = parts.url else { throw SpotError.message("Invalid SSH address") }
         let hostRecord = SSHRemoteHost(id: draft.id, address: address,
                                        name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
                                        icon: draft.icon == .globe ? nil : draft.icon)
@@ -311,10 +319,10 @@ struct RemoteHostEditor: View {
                     field("URL") {
                         TextField("Host URL", text: $draft.address, prompt: Text(""))
                             .textFieldStyle(.plain)
-                            .modifier(fieldPrompt("ssh://studio.local:22", text: draft.address,
+                            .modifier(fieldPrompt(RemoteHosts.addressPlaceholder, text: draft.address,
                                                   dark: 0x505357, light: 0xc3c5c7))
                             .accessibilityLabel("Host URL")
-                            .accessibilityHint("For example, ssh://studio.local:22")
+                            .accessibilityHint(RemoteHosts.addressPlaceholder)
                             .focused($urlFocused)
                             .modifier(HostTextFieldBezel(focused: urlFocused))
                     }
