@@ -106,8 +106,8 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testAboutWindowPositionsRelativeToWorkspace() {
         let workspace = CGRect(x: 160, y: 100, width: 1120, height: 760)
-        let window = CGRect(x: 660, y: 300, width: 280, height: 244)
-        XCTAssertEqual(AboutWindowAnchor.topLeft(in: workspace, windowFrame: window), CGPoint(x: 660, y: 780))
+        let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        XCTAssertEqual(AboutWindowAnchor.topLeft(in: workspace, on: screen, windowWidth: 280), CGPoint(x: 660, y: 780))
     }
 
     func testLocalServerStopWaitsForGracefulHelperExit() throws {
@@ -225,6 +225,17 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true), 0.570)
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false), 0.563)
         XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true))
+    }
+
+    func testInitiallyUnboundShortcutCanBeRecordedAndDispatched() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shortcut = try XCTUnwrap(ShortcutPreferences.recordable.first { $0.action == "client.version.copy" })
+        XCTAssertTrue(ShortcutPreferences.chord(for: shortcut, defaults: defaults).isEmpty)
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "", defaults: defaults).isEmpty)
+        XCTAssertTrue(ShortcutPreferences.record("ctrl+shift+9", for: shortcut, defaults: defaults))
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).map(\.action), [shortcut.action])
     }
 
     func testImportedThemeValidatesAndPersistsColors() throws {

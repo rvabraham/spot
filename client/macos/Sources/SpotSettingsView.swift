@@ -100,8 +100,8 @@ struct AboutWindowAnchor: NSViewRepresentable {
         view.workspaceFrame = workspaceFrame
     }
 
-    static func topLeft(in workspace: CGRect, windowFrame: CGRect) -> CGPoint {
-        CGPoint(x: windowFrame.minX, y: workspace.maxY - 80)
+    static func topLeft(in workspace: CGRect, on screen: CGRect, windowWidth: CGFloat) -> CGPoint {
+        CGPoint(x: screen.midX - windowWidth / 2, y: workspace.maxY - 80)
     }
 
     final class AnchorView: NSView {
@@ -110,8 +110,11 @@ struct AboutWindowAnchor: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             DispatchQueue.main.async { [weak self] in
-                guard let window = self?.window, let frame = self?.workspaceFrame else { return }
-                window.setFrameTopLeftPoint(AboutWindowAnchor.topLeft(in: frame, windowFrame: window.frame))
+                guard let window = self?.window, let frame = self?.workspaceFrame,
+                      let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) })
+                        ?? window.screen else { return }
+                window.setFrameTopLeftPoint(AboutWindowAnchor.topLeft(in: frame, on: screen.frame,
+                                                                      windowWidth: window.frame.width))
             }
         }
     }
@@ -336,6 +339,7 @@ struct SpotSettingsView: View {
     var stopServer: (() -> Void)? = nil
     var startServer: (() -> Void)? = nil
     var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
+    var copyVersionInfo: (() -> Void)? = nil
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginItemMessage: String?
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
@@ -680,13 +684,35 @@ struct SpotSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Installed").font(.system(size: 13))
-                            Text("Bundled with Spot.").foregroundStyle(.secondary)
-                            Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
+                            Text("Spot Server").foregroundStyle(.secondary)
+                            Button("What’s new") {
+                                NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
+                            }
+                            .buttonStyle(.link)
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
                         Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
                             .font(.system(size: 13)).foregroundStyle(.secondary)
+                        if updateServerChannel != nil {
+                            Menu("Server Channel", systemImage: "ellipsis.circle") {
+                                ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
+                                    Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
+                                }
+                            }
+                            .labelStyle(.iconOnly)
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .accessibilityLabel("Server Channel")
+                            .confirmationDialog("Restart Spot Server?", isPresented: Binding(
+                                get: { confirmServerChannel != nil },
+                                set: { if !$0 { confirmServerChannel = nil } }
+                            ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
+                                Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
+                            } message: { _ in
+                                Text("Restarting the server will stop running processes.")
+                            }
+                        }
                     }
                     .frame(minHeight: 63)
                 }
@@ -712,31 +738,14 @@ struct SpotSettingsView: View {
                     .frame(minHeight: 56)
                 }
             }
-            if updateServerChannel != nil || showBundledServerManagement {
+            if serverUpdateFailure != nil || showBundledServerManagement {
                 section("Server Management") {
                     card {
-                        if updateServerChannel != nil {
-                            row("Server Channel") {
-                                Menu("Choose Channel…") {
-                                    ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
-                                        Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
-                                    }
-                                }
-                                .confirmationDialog("Restart Spot Server?", isPresented: Binding(
-                                    get: { confirmServerChannel != nil },
-                                    set: { if !$0 { confirmServerChannel = nil } }
-                                ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
-                                    Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
-                                } message: { _ in
-                                    Text("Restarting the server will stop running processes.")
-                                }
-                            }
-                            if let serverUpdateFailure {
-                                Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
-                            }
+                        if let serverUpdateFailure {
+                            Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
                         }
                         if showBundledServerManagement {
-                            if updateServerChannel != nil { rule }
+                            if serverUpdateFailure != nil { rule }
                             row("Bundled with Spot") {
                                 bundledServerButton
                             }
@@ -753,12 +762,22 @@ struct SpotSettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
                         Text(version.map { "Spot \($0)" } ?? "Spot").font(.system(size: 13, weight: .semibold))
+                        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                            Text("Build \(build)").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
-                    Link("Releases", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
-                        .font(.system(size: 13))
+                    Button("What’s new") {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
+                    }
                 }
                 .frame(minHeight: 56)
+                rule
+                row("Version info") {
+                    Button("Copy Version Info") { copyVersionInfo?() }
+                        .disabled(copyVersionInfo == nil)
+                }
+                .padding(.bottom, 6)
             }
             section("Startup") {
                 card {
@@ -838,20 +857,27 @@ struct SpotSettingsView: View {
                             Image(systemName: "ipad.and.iphone").font(.system(size: 24)).foregroundStyle(.secondary)
                             Text("Use on iOS and iPadOS").font(.system(size: 13, weight: .semibold))
                             Button("Set Up…") {}.buttonBorderShape(.capsule).disabled(true)
-                            Text("Device pairing is unavailable.").font(.caption).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         Divider().frame(height: 98)
                         VStack(spacing: 10) {
                             Image(systemName: "server.rack").font(.system(size: 24)).foregroundStyle(.secondary)
                             Text("Set up a new server").font(.system(size: 13, weight: .semibold))
-                            Link("Installation Guide",
-                                 destination: URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
-                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            Button("Installation Guide") {
+                                NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
+                            }
+                            .buttonBorderShape(.capsule)
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .frame(minHeight: 130)
+                    .overlay(alignment: .bottomLeading) {
+                        Text("Device pairing is unavailable.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 5)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             section("SSH") {
@@ -959,28 +985,6 @@ struct SpotSettingsView: View {
                     settingsLink("Customize tabs", to: .customizeTabs)
                 }
             }
-            section("Animation") {
-                card {
-                    row("Animation Style") {
-                        Picker("Animation Style", selection: Binding(
-                            get: { animationStyle.effective(reduceMotion: reduceMotion) },
-                            set: { animationStyle = $0 }
-                        )) {
-                            ForEach(WorkspaceAnimationStyle.allCases, id: \.self) { style in
-                                Text(style.rawValue.capitalized).tag(style)
-                            }
-                        }
-                        .labelsHidden().frame(width: 152)
-                        .disabled(reduceMotion)
-                    }
-                    if reduceMotion {
-                        Text("Animations are off because Reduce Motion is enabled in System Settings.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, 8)
-                    }
-                }
-            }
             section("Panes") {
                 card {
                     row("Pane style") {
@@ -992,6 +996,28 @@ struct SpotSettingsView: View {
                     }
                     rule
                     settingsLink("Customize panes", to: .customizePanes)
+                }
+            }
+            section("Animation") {
+                card {
+                    row("Animation Style") {
+                        Picker("Animation Style", selection: Binding(
+                            get: { animationStyle.effective(reduceMotion: reduceMotion) },
+                            set: { animationStyle = $0 }
+                        )) {
+                            ForEach(WorkspaceAnimationStyle.allCases, id: \.self) { style in
+                                Text(style.rawValue.capitalized).tag(style)
+                            }
+                        }
+                        .labelsHidden().pickerStyle(.segmented).frame(width: 163)
+                        .disabled(reduceMotion)
+                    }
+                    if reduceMotion {
+                        Text("Animations are off because Reduce Motion is enabled in System Settings.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 8)
+                    }
                 }
             }
             section("Quick Terminal") {
@@ -1055,7 +1081,37 @@ struct SpotSettingsView: View {
                 card { settingsLink("Advanced font settings", to: .advancedFont) }
             }
             section("Colors") {
-                card { settingsLink("Customize terminal themes", to: .themes) }
+                let themeID = scheme == .dark ? darkTheme : lightTheme
+                let builtIn = scheme == .dark ? SettingsTheme.dark : SettingsTheme.light
+                let available = builtIn + SettingsTheme.imported(from: importedThemes)
+                let theme = available.first { $0.id == themeID } ?? builtIn[0]
+                card {
+                    row("Active theme") {
+                        Picker("Active theme", selection: scheme == .dark ? $darkTheme : $lightTheme) {
+                            ForEach(available) { Text($0.name).tag($0.id) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 152)
+                    }
+                    rule
+                    toggleRow("Use extended theme palette",
+                              value: scheme == .dark ? $darkExtendedPalette : $lightExtendedPalette)
+                    rule
+                    HStack(spacing: 8) {
+                        ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color(nsColor: SettingsTheme.color(rgb)))
+                                .frame(width: 18, height: 18)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Color(nsColor: SettingsTheme.color(theme.background)),
+                                in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.vertical, 8)
+                    .accessibilityLabel("Terminal theme palette")
+                    rule
+                    settingsLink("Customize terminal themes", to: .themes)
+                }
             }
             section("Cursor") {
                 card {
@@ -1108,7 +1164,7 @@ struct SpotSettingsView: View {
                                         .frame(width: 160, height: 24)
                                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
                                         .disabled(true)
-                                        .accessibilityLabel("Record Shortcut for \(title)")
+                                        .accessibilityLabel("Record a shortcut for \(title)")
                                 }
                             }
                         }
@@ -1128,7 +1184,8 @@ struct SpotSettingsView: View {
                                     .frame(height: 1)
                             }
                             row(entry.title) {
-                                Button(ActionCatalog.display(ShortcutPreferences.chord(for: entry.binding))) {
+                                let chord = ShortcutPreferences.chord(for: entry.binding)
+                                Button(chord.isEmpty ? "Record Shortcut" : ActionCatalog.display(chord)) {
                                     recordingShortcut = entry.binding
                                 }
                                     .buttonStyle(.plain)
@@ -1136,7 +1193,8 @@ struct SpotSettingsView: View {
                                     .frame(width: 160, height: 24)
                                     .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
                                                 in: RoundedRectangle(cornerRadius: 5))
-                                    .accessibilityLabel("Change the shortcut for \(entry.title)")
+                                    .accessibilityLabel(chord.isEmpty ? "Record a shortcut for \(entry.title)" :
+                                        "Change the shortcut for \(entry.title)")
                             }
                         }
                     }
@@ -1148,18 +1206,22 @@ struct SpotSettingsView: View {
                     HStack {
                         Text("Notification position").font(.system(size: 13))
                         Spacer()
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 0), count: 3), spacing: 0) {
-                            ForEach(NoticePosition.allCases, id: \.self) { position in
-                                Button { noticePosition = position } label: {
-                                    Rectangle()
-                                        .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.23))
-                                        .frame(width: 17, height: 7)
-                                        .frame(width: 34, height: 27)
-                                        .contentShape(Rectangle())
+                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                            ForEach(0..<2) { row in
+                                GridRow {
+                                    ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
+                                        Button { noticePosition = position } label: {
+                                            Rectangle()
+                                                .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.23))
+                                                .frame(width: 17, height: 7)
+                                                .frame(width: 34, height: 27)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(position.rawValue)
+                                        .accessibilityAddTraits(noticePosition == position ? .isSelected : [])
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(position.rawValue)
-                                .accessibilityAddTraits(noticePosition == position ? .isSelected : [])
                             }
                         }
                         .padding(5)
@@ -1167,6 +1229,7 @@ struct SpotSettingsView: View {
                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Notification position")
+                        .padding(.bottom, 8)
                     }
                     .frame(minHeight: 89)
                 }
@@ -1295,7 +1358,7 @@ struct SpotSettingsView: View {
         let actions = Dictionary(uniqueKeysWithValues: ActionCatalog.actions.map { ($0.id, $0) })
         var names: [String] = []
         var groups: [String: [(title: String, binding: DefaultShortcut)]] = [:]
-        for shortcut in ActionCatalog.shortcuts {
+        for shortcut in ShortcutPreferences.recordable {
             guard let action = actions[shortcut.action],
                   shortcutSearch.isEmpty ||
                   "\(action.title) \(ShortcutPreferences.chord(for: shortcut))".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
@@ -1383,6 +1446,8 @@ struct SpotSettingsView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(index == 0 ? "Default" : index == 1 ? "Built-in" : " ")
                                     .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .accessibilityHidden(index > 1)
                                 themeButton(theme, selection: selection)
                             }
                             if index == 0 {
@@ -1390,7 +1455,7 @@ struct SpotSettingsView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 10).padding(.horizontal, 4)
+                    .padding(.vertical, 11.5).padding(.horizontal, 5)
                 }
                 .scrollIndicators(.hidden)
                 rule
@@ -1443,11 +1508,12 @@ struct SpotSettingsView: View {
                 .background(Color(nsColor: SettingsTheme.color(theme.background)), in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2).padding(-4)
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
                 }
                 Text(theme.name).font(.caption)
                     .foregroundStyle(selected ? .primary : .secondary)
             }
+            .frame(width: 112, height: 88)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.name) theme")
