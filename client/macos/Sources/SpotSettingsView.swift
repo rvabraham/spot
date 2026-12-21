@@ -873,7 +873,7 @@ struct SpotSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Installed").font(.system(size: 13))
-                            Text("Spot Server").foregroundStyle(.secondary)
+                            Text("Bundled with Spot.").foregroundStyle(.secondary)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
                             }
@@ -910,18 +910,27 @@ struct SpotSettingsView: View {
             section("Tailscale") {
                 card {
                     HStack(spacing: 10) {
-                        Image(systemName: "circle.grid.3x3.fill")
-                            .font(.system(size: 15))
+                        Grid(horizontalSpacing: 2, verticalSpacing: 2) {
+                            ForEach(0..<3) { row in
+                                GridRow {
+                                    ForEach(0..<3) { column in
+                                        Circle()
+                                            .fill(.white.opacity(column == 1 || (row == 1 && column == 2) ? 1 : 0.25))
+                                            .frame(width: 4, height: 4)
+                                    }
+                                }
+                            }
+                        }
                             .frame(width: 32, height: 32)
-                            .background(.black.opacity(scheme == .dark ? 0.65 : 0.8),
-                                        in: Circle())
-                            .foregroundStyle(.white)
+                            .background(.linearGradient(colors: [.init(white: 0.19), .init(white: 0.08)],
+                                                        startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Sign in to Tailscale").font(.system(size: 13, weight: .semibold))
                             Text("Tailscale is unavailable on this server.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
+                        .accessibilityElement(children: .combine)
                         Spacer()
                         Button("Sign In") {}
                             .buttonBorderShape(.capsule)
