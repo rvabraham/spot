@@ -1601,8 +1601,9 @@ struct SpotSettingsView: View {
         .buttonStyle(.plain)
     }
 
-    private func menu(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)]) -> some View {
-        row(title) {
+    private func menu(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
+                      subtitle: String? = nil) -> some View {
+        row(title, subtitle: subtitle) {
             Picker(title, selection: selection) {
                 ForEach(choices, id: \.1) { choice in
                     Text(choice.0).tag(choice.1)
@@ -1831,9 +1832,11 @@ struct SpotSettingsView: View {
                     Stepper("\(Int(paddingY)) pt", value: $paddingY, in: 0...40).accessibilityLabel("Vertical padding")
                 }
                 rule
-                menu("Fill with program colors", $paddingColor, [("Automatic", ""), ("Always", "extend-always")])
+                menu("Fill with program colors", $paddingColor, [("Automatic", ""), ("Always", "extend-always")],
+                     subtitle: "Extends background colors into the padding area.")
                 rule
-                toggleRow("Include pane header", value: $tintPaneHeader)
+                toggleRow("Include pane header", value: $tintPaneHeader,
+                          subtitle: "Extends the background color into the pane headers.")
             }
         }
         section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder) } }
@@ -2037,18 +2040,23 @@ struct SpotSettingsView: View {
 
     private var rule: some View { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
 
-    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func row<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
         HStack {
-            Text(title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Spacer(minLength: 12)
             content()
         }
         .font(.system(size: 13))
-        .frame(minHeight: 38)
+        .frame(minHeight: subtitle == nil ? 38 : 45)
     }
 
-    private func toggleRow(_ title: String, value: Binding<Bool>) -> some View {
-        row(title) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small) }
+    private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil) -> some View {
+        row(title, subtitle: subtitle) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small) }
     }
 
     private func iconColor(_ page: SettingsDestination) -> Color {
