@@ -36,8 +36,10 @@ func (t *endpoint) newServerDevicePolicyCommand() *cobra.Command {
 			} else if err := renderDevicePolicy(cmd.OutOrStdout(), report); err != nil {
 				return err
 			}
-			if report.Stores[0].State == "untrusted" {
-				return fmt.Errorf("the device policy at %s cannot be trusted, so every feature it covers is locked", devicePolicyPath)
+			for _, store := range report.Stores {
+				if store.State == "untrusted" {
+					return fmt.Errorf("the device policy at %s cannot be trusted, so every feature it covers is locked", store.Location)
+				}
 			}
 			if report.Server != nil && !report.Server.Applies {
 				return errors.New("the server does not apply the device policy")
@@ -138,7 +140,14 @@ func renderDevicePolicy(out io.Writer, report policyReport) error {
 	}
 	fmt.Fprintf(&text, "websocket origins: %s\n", origins)
 	for _, store := range report.Stores {
-		fmt.Fprintf(&text, "store: %s %s: %s\n", store.Kind, store.Location, store.State)
+		scope := ""
+		switch store.Scope {
+		case "system":
+			scope = " (whole Mac)"
+		case "user":
+			scope = " (this user only)"
+		}
+		fmt.Fprintf(&text, "store: %s %s%s: %s\n", store.Kind, store.Location, scope, store.State)
 	}
 	for _, warning := range report.Warnings {
 		fmt.Fprintf(&text, "warning: %s\n", warning)
@@ -172,7 +181,17 @@ func (r policyReport) serverReport() devicePolicy {
 	return value
 }
 
-func installPolicyStatus(handler *control.Control, policy policyReport) {
+type disabledPolicySetting struct {
+	Setting string `json:"setting"`
+	Name    string `json:"name"`
+	Source  string `json:"source"`
+	Cause   string `json:"cause"`
+	Key     string `json:"key,omitempty"`
+	Store   string `json:"store"`
+	Reason  string `json:"reason"`
+}
+
+func installPolicyStatus(handler *control.Control, policy policyReport, disabled []disabledPolicySetting) {
 	if !policy.Managed && runtime.GOOS != "darwin" {
 		return
 	}
@@ -183,23 +202,36 @@ func installPolicyStatus(handler *control.Control, policy policyReport) {
 			return nil, err
 		}
 		report := result.(map[string]any)
-		report["device_policy"] = policy.serverReport()
+		report["device_policy"] = struct {
+			devicePolicy
+			Disabled  []disabledPolicySetting `json:"disabled,omitempty"`
+			Untrusted bool                    `json:"untrusted,omitempty"`
+		}{policy.serverReport(), disabled, runtime.GOOS == "darwin" && policy.Remote.Cause == "untrusted"}
 		return report, nil
 	}
 }
 
-func (l *serverListeners) applyDevicePolicy(policy policyReport, logger *slog.Logger) {
-	warn := func(flag, reason string) {
-		logger.Warn("the device policy turned off "+flag, "reason", reason)
+func (l *serverListeners) applyDevicePolicy(policy policyReport, logger *slog.Logger) []disabledPolicySetting {
+	var disabled []disabledPolicySetting
+	warn := func(setting, source, name, cause, key, store, reason string) {
+		message := source
+		if source != name {
+			message += " " + name
+		}
+		logger.Warn("the device policy turned off "+message, "reason", reason)
+		if runtime.GOOS == "darwin" {
+			disabled = append(disabled, disabledPolicySetting{setting, name, source, cause, key, store, reason})
+		}
 	}
 	if !policy.Anonymous.Allowed {
+		decision := policy.Anonymous
 		if l.anonymous {
-			warn("--allow-anonymous", policy.Anonymous.Reason)
+			warn("allow_anonymous", "--allow-anonymous", "--allow-anonymous", decision.Cause, decision.Key, decision.Store, decision.Reason)
 			l.anonymous = false
 		}
 		l.extra = slices.DeleteFunc(l.extra, func(endpoint string) bool {
 			if strings.HasPrefix(endpoint, "http://") {
-				warn("--extra-listen "+endpoint, policy.Anonymous.Reason)
+				warn("allow_anonymous", "--extra-listen", endpoint, decision.Cause, decision.Key, decision.Store, decision.Reason)
 				return true
 			}
 			return false
@@ -210,8 +242,9 @@ func (l *serverListeners) applyDevicePolicy(policy policyReport, logger *slog.Lo
 			if slices.ContainsFunc(*policy.Origins.Patterns, func(allowed string) bool { return strings.EqualFold(allowed, pattern) }) {
 				return false
 			}
-			warn("--websocket-origin-pattern "+pattern, policy.Origins.Reason)
+			warn("websocket_origins", "--websocket-origin-pattern", pattern, policy.Origins.Cause, "", policy.Origins.Store, policy.Origins.Reason)
 			return true
 		})
 	}
+	return disabled
 }

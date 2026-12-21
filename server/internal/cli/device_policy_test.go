@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -8,6 +9,42 @@ import (
 	"runtime"
 	"testing"
 )
+
+func TestMacOSDevicePolicyMerge(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS device policy")
+	}
+	file := policyStore{Kind: "file", Location: devicePolicyPath}
+	profile := policyStore{Kind: "profile", Location: "com.rvabraham.spot:SpotDevicePolicy", Scope: "system"}
+	for _, tt := range []struct {
+		name, file, profile, source string
+		profileErr                  error
+		origins                     []string
+		untrusted                   bool
+	}{
+		{"conflicts", `{"version":1,"allow_anonymous":true,"allow_pairing":false,"websocket_origins":["B.example","a.example"]}`, `{"version":1,"allow_anonymous":false,"allow_pairing":true,"websocket_origins":["b.example"]}`, profile.Location, nil, []string{"B.example"}, false},
+		{"both deny", `{"version":1,"allow_anonymous":false,"allow_pairing":false,"websocket_origins":["a.example"]}`, `{"version":1,"allow_anonymous":false,"websocket_origins":["b.example"]}`, file.Location, nil, []string{}, false},
+		{"invalid profile JSON", `{"version":1,"allow_anonymous":true}`, `{"version":1,"allow_anonymous":false,"allow_pairing":{}}`, profile.Location, nil, []string{}, true},
+		{"mixed profile origins", `{"version":1,"allow_anonymous":true}`, `{"version":1,"websocket_origins":["b.example",false]}`, profile.Location, nil, []string{}, true},
+		{"non-string profile", `{"version":1,"allow_anonymous":true}`, "", profile.Location, errors.New("not a string"), []string{}, true},
+		{"profile version floor", `{"version":1,"allow_anonymous":false}`, `{"version":1,"minimum_version":"999.0.0"}`, profile.Location, nil, []string{}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			report := parsePolicyStore(file, []byte(tt.file), nil)
+			report.merge(parsePolicyStore(profile, []byte(tt.profile), tt.profileErr))
+			report.applyRemoteRestriction()
+			if !report.Managed || report.Anonymous.Allowed || report.Anonymous.Store != tt.source || report.Pairing.Allowed ||
+				report.Origins.Any || !reflect.DeepEqual(*report.Origins.Patterns, tt.origins) {
+				t.Fatalf("unexpected effective policy: %+v", report)
+			}
+			wire := report.serverReport()
+			if len(wire.Stores) != 2 || wire.Stores[1].Scope != "system" || wire.Stores[1].Policy != nil ||
+				(wire.Stores[1].State == "untrusted") != tt.untrusted {
+				t.Fatalf("unexpected wire stores: %+v", wire.Stores)
+			}
+		})
+	}
+}
 
 func TestDevicePolicyListenerRestrictions(t *testing.T) {
 	report := parseDevicePolicy([]byte(`{
@@ -25,13 +62,18 @@ func TestDevicePolicyListenerRestrictions(t *testing.T) {
 		origins:   []string{"https://ALLOWED.example", "https://other.example"},
 		anonymous: true,
 	}
-	listeners.applyDevicePolicy(report, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	disabled := listeners.applyDevicePolicy(report, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if listeners.anonymous || !reflect.DeepEqual(listeners.extra, []string{"unix:///tmp/another.sock"}) ||
 		!reflect.DeepEqual(listeners.origins, []string{"https://ALLOWED.example"}) {
 		t.Fatalf("unexpected listener policy: %+v", listeners)
 	}
 	if report.serverReport().Stores[0].Policy != nil || report.Stores[0].Policy == nil {
 		t.Fatal("raw policy was exposed to the wire or removed from the local report")
+	}
+	if runtime.GOOS == "darwin" && (len(disabled) != 3 || disabled[1].Name != "http://127.0.0.1:0" ||
+		disabled[1].Key != "allow_remote_access" || disabled[1].Store != devicePolicyPath ||
+		disabled[2].Setting != "websocket_origins") {
+		t.Fatalf("unexpected disabled settings: %+v", disabled)
 	}
 }
 
