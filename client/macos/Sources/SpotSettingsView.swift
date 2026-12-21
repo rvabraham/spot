@@ -597,8 +597,8 @@ enum WorkspacePreference {
     static let defaultTerminalFolder = "Workspace.defaultTerminalFolder"
     static let keySequenceHints = "Workspace.terminalKeySequenceHints"
     static let recentTerminalPaths = "Workspace.showRecentTerminalPaths"
-    static let preferGeneratedTerminalTitles = "Workspace.preferGeneratedTerminalTitles"
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
+    static let prefersGeneratedTitles = "Workspace.prefersGeneratedTitles"
     static let darkTheme = "Workspace.darkThemeID"
     static let lightTheme = "Workspace.lightThemeID"
     static let terminalDisplayP3 = "Workspace.terminalDisplayP3"
@@ -834,7 +834,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.defaultTerminalFolder) private var defaultTerminalFolder = ""
     @AppStorage(WorkspacePreference.keySequenceHints) private var keySequenceHints = true
     @AppStorage(WorkspacePreference.recentTerminalPaths) private var recentTerminalPaths = true
-    @AppStorage(WorkspacePreference.preferGeneratedTerminalTitles) private var preferGeneratedTerminalTitles = true
+    @AppStorage(WorkspacePreference.prefersGeneratedTitles) private var prefersGeneratedTitles = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
@@ -1995,7 +1995,7 @@ struct SpotSettingsView: View {
             }
             section("Titles") {
                 card {
-                    toggleRow("Prefer generated titles", value: $preferGeneratedTerminalTitles)
+                    toggleRow("Prefer generated titles", value: $prefersGeneratedTitles)
                 }
                 terminalSettingsFootnote("Show the running program and its directory instead of titles that shells set. Titles that programs set for themselves, and names you give tabs, still appear.")
             }

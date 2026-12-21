@@ -3504,6 +3504,19 @@ final class SpotTests: HelperOwningTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = Workspace()
         let socketAction = "client.setting.remote_hosts.ssh.custom_path"
+        for (action, key) in [
+            ("client.setting.interface.keyboard_trackpad.use_gestures", WorkspacePreference.trackpadGestures),
+            ("client.setting.interface.launch.show_window", WorkspacePreference.showWindowAtLaunch)
+        ] {
+            XCTAssertFalse(workspace.perform(action, value: "invalid", preferences: defaults))
+            XCTAssertNil(defaults.object(forKey: key))
+            XCTAssertTrue(workspace.perform(action, preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+            XCTAssertTrue(workspace.perform(action, value: "true", preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, true)
+            XCTAssertTrue(workspace.perform(action, value: "false", preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+        }
         let socketPath = "~/Library/Application Support/Agent/agent.sock"
         XCTAssertTrue(workspace.perform(socketAction, value: socketPath, preferences: defaults))
         let persistedSocket = try XCTUnwrap(defaults.string(forKey: SSHAgentChoice.socketPreferenceKey))
@@ -3951,6 +3964,14 @@ final class SpotTests: HelperOwningTestCase {
 
     @MainActor
     func testTerminalTitlesFollowForegroundAndRespectTabRename() throws {
+        let preferences = UserDefaults.standard
+        let key = WorkspacePreference.prefersGeneratedTitles
+        let previousPreference = preferences.object(forKey: key)
+        preferences.removeObject(forKey: key)
+        defer {
+            if let previousPreference { preferences.set(previousPreference, forKey: key) }
+            else { preferences.removeObject(forKey: key) }
+        }
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
@@ -3969,6 +3990,15 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { pane.title == "sleep /private/tmp" && workspace.tab?.title == pane.title }
         XCTAssertEqual(pane.programName, "sleep")
         waitFor { pane.title == "zsh /private/tmp" }
+        XCTAssertTrue(workspace.perform("client.setting.terminal.titles.prefer_generated", value: "false"))
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]0;Spot shell title\\007'\r"])
+        waitFor { pane.title == "Spot shell title" && workspace.tab?.title == pane.title }
+        XCTAssertTrue(workspace.perform("client.setting.terminal.titles.prefer_generated"))
+        waitFor { pane.title == "zsh /private/tmp" && workspace.tab?.title == pane.title }
+        XCTAssertTrue(workspace.perform("client.setting.terminal.titles.prefer_generated", value: "false"))
+        waitFor { pane.title == "Spot shell title" && workspace.tab?.title == pane.title }
+        preferences.removeObject(forKey: key)
+        waitFor { pane.title == "zsh /private/tmp" && workspace.tab?.title == pane.title }
         let command = #" /usr/bin/perl -e '$|=1; select(undef,undef,undef,0.5); print qq(\033]0;Spot OSC title\007); select(undef,undef,undef,10)' "#
         workspace.terminal("write", pane: pane.id, args: ["data": command + "\r"])
         defer { workspace.terminal("write", pane: pane.id, args: ["data": "\u{3}"]) }

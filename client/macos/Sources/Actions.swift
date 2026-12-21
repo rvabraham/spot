@@ -860,6 +860,10 @@ private struct PalettePreference {
         "client.setting.terminal.colors.palette": toggle(WorkspacePreference.terminalForceThemePalette, initial: false),
         "client.setting.interface.splits_focus.focus_follows_mouse":
             toggle(WorkspacePreference.focusFollowsMouse, initial: false),
+        "client.setting.interface.keyboard_trackpad.use_gestures":
+            toggle(WorkspacePreference.trackpadGestures, initial: true, acceptsValue: true),
+        "client.setting.interface.launch.show_window":
+            toggle(WorkspacePreference.showWindowAtLaunch, initial: true, acceptsValue: true),
         "client.setting.terminal.advanced_fonts.ligatures": toggle(WorkspacePreference.terminalLigatures, initial: true),
         "client.setting.terminal.advanced_fonts.smoothing": toggle(WorkspacePreference.terminalSmoothing, initial: false),
         "client.setting.terminal.advanced_fonts.bold_italic": Self { defaults in
@@ -878,6 +882,8 @@ private struct PalettePreference {
                       ($0.rawValue.replacingOccurrences(of: "-", with: "_"), $0.rawValue)
                   })),
         "client.setting.terminal.cursor.force": toggle(TerminalCursorShape.forcePreferenceKey, initial: false),
+        "client.setting.terminal.titles.prefer_generated":
+            toggle(WorkspacePreference.prefersGeneratedTitles, initial: true, acceptsValue: true),
         "client.setting.terminal.cursor.shaders": Self { defaults in
             let enabled = !defaults.bool(forKey: WorkspacePreference.cursorShadersEnabled)
             if enabled, (defaults.string(forKey: WorkspacePreference.cursorShader) ?? "").isEmpty {

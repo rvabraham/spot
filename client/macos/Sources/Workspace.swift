@@ -14,7 +14,6 @@ final class TerminalPane: ObservableObject, Identifiable {
     private let child: ControlConnection.Object?
     private var foreground: ControlConnection.Object?
     private var reportedTitle: ControlConnection.Object?
-    private var titlePreferenceObserver: NSObjectProtocol?
     private(set) var surface: TerminalSurface?
     private var stream: TerminalStream?
     private var grid: [String: Int]?
@@ -34,9 +33,6 @@ final class TerminalPane: ObservableObject, Identifiable {
         foreground = process?["foreground"] as? ControlConnection.Object ?? child
         self.reportedTitle = reportedTitle
         refreshTitle()
-        titlePreferenceObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
-        ) { [weak self] _ in self?.refreshTitle() }
         surface = TerminalSurface(nonce: stream.nonce) { [weak self] in self?.revision &+= 1 }
         DispatchQueue.global(qos: .userInitiated).async { [weak self, stream] in
             do {
@@ -74,20 +70,19 @@ final class TerminalPane: ObservableObject, Identifiable {
         refreshTitle()
     }
 
-    private func refreshTitle() {
+    func refreshTitle() {
         if let owner = reportedTitle?["owner"] as? ControlConnection.Object,
            let ownerPID = owner["pid"] as? Int, let foregroundPID = foreground?["pid"] as? Int,
            ownerPID != foregroundPID || owner["name"] as? String != foreground?["name"] as? String {
             reportedTitle = nil
         }
-        let identity = Self.identity(foreground: foreground, child: child, homes: [home, resolvedHome], report: reportedTitle,
-                                     preferGenerated: UserDefaults.standard.object(forKey: WorkspacePreference.preferGeneratedTerminalTitles) as? Bool ?? true)
+        let identity = Self.identity(foreground: foreground, child: child, homes: [home, resolvedHome], report: reportedTitle)
         if programName != identity.program { programName = identity.program }
         if automaticTitle != identity.title { automaticTitle = identity.title }
     }
 
     static func identity(foreground: ControlConnection.Object?, child: ControlConnection.Object?, homes: [String?],
-                         report: ControlConnection.Object?, preferGenerated: Bool = false) -> (title: String, program: String) {
+                         report: ControlConnection.Object?, preferGenerated: Bool? = nil) -> (title: String, program: String) {
         let name = foreground?["name"] as? String ?? "zsh"
         let cwd = (foreground?["cwd"] ?? child?["cwd"]) as? String ?? "~"
         let directory: String
@@ -96,16 +91,17 @@ final class TerminalPane: ObservableObject, Identifiable {
         } else {
             directory = cwd
         }
-        let owner = report?["owner"] as? ControlConnection.Object
-        let shellTitle = (owner?["pid"] as? Int).map { $0 == child?["pid"] as? Int } ?? false
-        let title = preferGenerated && shellTitle ? "" : (report?["title"] as? String ?? "")
+        let owner = report?["owner"] as? ControlConnection.Object ?? foreground
+        let isShellTitle = (owner?["pid"] as? Int).map { $0 == child?["pid"] as? Int } ?? false
+        let title = isShellTitle && (preferGenerated ?? prefersGeneratedTitles) ? "" : report?["title"] as? String ?? ""
         return (title.isEmpty ? "\(name == "vim" ? "Vim" : name) \(directory)" : title, name)
     }
 
-    deinit {
-        if let titlePreferenceObserver { NotificationCenter.default.removeObserver(titlePreferenceObserver) }
-        stream?.shutdown()
+    static var prefersGeneratedTitles: Bool {
+        UserDefaults.standard.object(forKey: WorkspacePreference.prefersGeneratedTitles) as? Bool ?? true
     }
+
+    deinit { stream?.shutdown() }
 
     func resized(_ newGrid: [String: Int]) -> Bool {
         guard grid != newGrid else { return false }
@@ -419,6 +415,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var modifying = false
     private var tabRefreshTask: DispatchWorkItem?
     private var sidebarRefreshTask: DispatchWorkItem?
+    private var titlePreferencesObserver: NSObjectProtocol?
+    private var prefersGeneratedTitles = TerminalPane.prefersGeneratedTitles
     private var dirtySidebarSessions = Set<String>()
     private var toolbarRevealTask: DispatchWorkItem?
     private var paneHeaderRevealTask: DispatchWorkItem?
@@ -514,6 +512,19 @@ final class Workspace: ObservableObject {
                                                queue: nil) { [weak self] _ in
             self?.shutdown()
         }
+        titlePreferencesObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.prefersGeneratedTitles != TerminalPane.prefersGeneratedTitles else { return }
+            self.prefersGeneratedTitles = TerminalPane.prefersGeneratedTitles
+            self.tabs.flatMap(\.panes).forEach { $0.refreshTitle() }
+            self.objectWillChange.send()
+            self.scheduleSidebarRefresh(Set(self.backgroundTabs.keys))
+        }
+    }
+
+    deinit {
+        if let titlePreferencesObserver { NotificationCenter.default.removeObserver(titlePreferencesObserver) }
     }
 
     func shutdown() {
