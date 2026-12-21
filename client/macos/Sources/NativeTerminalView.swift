@@ -44,7 +44,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalBold) private var bold = true
     @AppStorage(WorkspacePreference.terminalItalic) private var italic = true
     @AppStorage(WorkspacePreference.terminalSmoothing) private var fontSmoothing = false
-    @AppStorage("Workspace.terminalFontName") private var fontName = ""
+    @AppStorage(WorkspacePreference.terminalFontName) private var fontName = TerminalFontOptions.defaultFace
     @AppStorage(WorkspacePreference.terminalBoldFace) private var boldFace = ""
     @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
@@ -117,7 +117,7 @@ final class PlatformRenderView: NSView {
     var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
     var characterSpacing: CGFloat = 0
-    var fontOptions = TerminalFontOptions()
+    var fontOptions = TerminalFontOptions(fontName: TerminalFontOptions.defaultFace)
     var lineHeight = 100.0
     var optionKey = TerminalOptionKey.automatic
     var input: ((String) -> Void)?
@@ -161,7 +161,7 @@ final class PlatformRenderView: NSView {
 
     private var font: NSFont { fontOptions.font(size: fontSize) }
     private var cell: CGSize {
-        CGSize(width: max(1, ceil(("M" as NSString).size(withAttributes: [.font: font]).width) + characterSpacing),
+        CGSize(width: max(1, ("M" as NSString).size(withAttributes: [.font: font]).width + characterSpacing),
                height: fontOptions.lineHeight(size: fontSize, percent: lineHeight))
     }
 
