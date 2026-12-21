@@ -237,7 +237,7 @@ struct RemoteHostEditor: View {
                 VStack(spacing: 0) {
                     field("URL") {
                         TextField("Host URL", text: $draft.address,
-                                  prompt: Text("ssh://you@studio.local").foregroundStyle(.tertiary))
+                                  prompt: Text("ssh://studio.local:22").foregroundStyle(.tertiary))
                             .textFieldStyle(.plain)
                             .accessibilityLabel("Host URL")
                             .focused($urlFocused)
@@ -259,15 +259,15 @@ struct RemoteHostEditor: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
+                        .buttonStyle(.borderless)
                         .frame(width: 101)
-                        .offset(x: 1)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local, or a paired-device address.")
+                Text(error ?? "Enter an ssh:// login or a paired-device address.")
                     .font(.system(size: 11))
                     .foregroundStyle(error == nil ? footnoteColor : .red)
                     .padding(.leading, 10)

@@ -192,6 +192,24 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(window.title, "Settings - Terminal")
     }
 
+    @MainActor
+    func testSettingsTrafficLightsUseWindowInsetAndSpacing() throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        let content = try XCTUnwrap(window.contentView)
+        content.addSubview(SettingsWindowTitleView())
+        let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+        close.setFrameOrigin(.zero)
+        NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: window)
+        for (index, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+            let button = try XCTUnwrap(window.standardWindowButton(type))
+            let frame = button.convert(button.bounds, to: nil)
+            XCTAssertEqual(frame.minX, 18 + 23 * CGFloat(index), accuracy: 0.01)
+            XCTAssertEqual(window.frame.height - frame.maxY, 18, accuracy: 0.01)
+        }
+    }
+
     func testLocalServerStatusReadsISOUTCTimestampAndOptionalVersion() throws {
         for timestamp in ["2026-10-17T09:00:00Z", "2026-10-17T09:00:00.000000000Z"] {
             let status = LocalServerStatus(pid: 123, apiRevision: 57, version: "1.0.1", startedAt: timestamp)

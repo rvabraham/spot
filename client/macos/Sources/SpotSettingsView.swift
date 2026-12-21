@@ -354,7 +354,30 @@ final class SettingsWindowTitleView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didUpdateNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowDidUpdate),
+                                                   name: NSWindow.didUpdateNotification, object: window)
+        }
         updateWindow()
+        positionTrafficLights()
+    }
+
+    @objc private func windowDidUpdate(_ notification: Notification) {
+        positionTrafficLights()
+    }
+
+    private func positionTrafficLights() {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for (index, type) in buttons.enumerated() {
+            guard let button = window.standardWindowButton(type), let parent = button.superview else { continue }
+            let x = 18 + 23 * CGFloat(index)
+            let top = window.frame.height - 18
+            let y = parent.isFlipped ? top : top - button.frame.height
+            let origin = parent.convert(NSPoint(x: x, y: y), from: nil)
+            if button.frame.origin != origin { button.setFrameOrigin(origin) }
+        }
     }
 
     private func updateTitle() {
@@ -993,11 +1016,7 @@ struct SpotSettingsView: View {
                             navigate(to: page)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: sidebarSymbol(page))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: page == .server ? 28 : 20, height: page == .server ? 28 : 20)
-                                    .background(sidebarIconGradient(page), in: RoundedRectangle(cornerRadius: page == .server ? 14 : 5))
+                                sidebarIcon(page)
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(page.rawValue)
                                         .font(.system(size: 13, weight: isSelected(page) ? .semibold : .regular))
@@ -1025,7 +1044,12 @@ struct SpotSettingsView: View {
         }
         .frame(width: 207)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 17))
-        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(scheme == .dark ? 0.13 : 0)).allowsHitTesting(false) }
+        .overlay {
+            if scheme == .dark {
+                RoundedRectangle(cornerRadius: 17).strokeBorder(color(dark: (36, 45, 59), light: (255, 255, 255)))
+                    .allowsHitTesting(false)
+            }
+        }
         .padding(.leading, 8)
         .padding(.vertical, 8)
     }
@@ -1046,7 +1070,9 @@ struct SpotSettingsView: View {
             .buttonStyle(.plain)
             .background(scheme == .dark ? .white.opacity(0.04) : .white.opacity(0.8), in: Capsule())
             .overlay { Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.10 : 0.9)).allowsHitTesting(false) }
-            Text(destination.rawValue).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(destination.rawValue).font(.system(size: 15, weight: .semibold))
+                .offset(y: -1)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
         }
         .padding(.leading, 8)
@@ -1334,7 +1360,8 @@ struct SpotSettingsView: View {
                             .foregroundStyle(settingsPrimaryLabelColor)
                         if let appUpdates {
                             let status = appUpdateStatus(appUpdates)
-                            Text(status).font(.caption).foregroundStyle(settingsSecondaryLabelColor).help(status)
+                            Text(status).font(.system(size: 11))
+                                .foregroundStyle(settingsSecondaryLabelColor).help(status)
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -1467,14 +1494,22 @@ struct SpotSettingsView: View {
                 card {
                     HStack(spacing: 0) {
                         VStack(spacing: 10) {
-                            Image(systemName: "ipad.and.iphone").font(.system(size: 24)).foregroundStyle(.secondary)
-                            Text("Use on iOS and iPadOS").font(.system(size: 13, weight: .semibold))
-                            Button("Set Up…") {}.buttonBorderShape(.capsule).disabled(true)
+                            Image(systemName: "laptopcomputer").font(.system(size: 24))
+                                .foregroundStyle(.secondary).accessibilityHidden(true)
+                            Text("Use on another device").font(.system(size: 13, weight: .semibold))
+                            Button("Set Up…") { showPairing.wrappedValue = true }
+                                .buttonBorderShape(.capsule)
                         }
                         .frame(maxWidth: .infinity)
                         Divider().frame(height: 98)
                         VStack(spacing: 10) {
-                            Image(systemName: "server.rack").font(.system(size: 24)).foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                Image(systemName: "terminal")
+                                Image(systemName: "face.smiling")
+                                Image(systemName: "square.grid.2x2.fill")
+                            }
+                            .font(.system(size: 24)).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                             Text("Set up a new server").font(.system(size: 13, weight: .semibold))
                             Button("Installation Guide") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
@@ -1484,13 +1519,6 @@ struct SpotSettingsView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .frame(minHeight: 130)
-                    .overlay(alignment: .bottomLeading) {
-                        Text("Device pairing is unavailable.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, 5)
-                            .allowsHitTesting(false)
-                    }
                 }
             }
             section("SSH") {
@@ -2221,7 +2249,7 @@ struct SpotSettingsView: View {
         if !updates.configured { return "App updates are not configured for this build." }
         switch updates.state {
         case .failed(let error): return error
-        case .idle:
+        case .idle, .current:
             if let date = updates.lastCheck {
                 return "Last checked \(date.formatted(.relative(presentation: .named)))"
             }
@@ -2269,6 +2297,7 @@ struct SpotSettingsView: View {
                 Image(systemName: "info.circle").frame(width: 17, height: 17)
                     .contentShape(Rectangle())
             }
+                .offset(x: -1)
                 .buttonStyle(.plain)
                 .accessibilityLabel("Automatic Updates")
                 .help("Automatic Updates")
@@ -2489,7 +2518,10 @@ struct SpotSettingsView: View {
 
     private func searchField(_ title: String, text: Binding<String>, outlined: Bool = false) -> some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass")
+                .font(outlined ? nil : .system(size: 13))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             if outlined {
                 TextEditor(text: text)
                     .font(.system(size: 13))
@@ -2503,10 +2535,12 @@ struct SpotSettingsView: View {
                     .accessibilityLabel("Filter Shortcuts")
             } else {
                 TextField(title, text: text).textFieldStyle(.plain)
+                    .accessibilityLabel(title)
             }
         }
         .padding(.leading, 10).padding(.trailing, outlined ? 6 : 10).frame(height: 28)
-        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
+        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252))
+                             : color(dark: (30, 35, 41), light: (237, 237, 238)),
                     in: Capsule())
         .overlay {
             if outlined {
@@ -3485,17 +3519,43 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func sidebarSymbol(_ page: SettingsDestination) -> String {
-        page == .shortcuts ? "command" : page.systemImage
+    private func sidebarIcon(_ page: SettingsDestination) -> some View {
+        let isServer = page == .server
+        let shape = RoundedRectangle(cornerRadius: isServer ? 14 : 5)
+        return ZStack {
+            shape.fill(sidebarIconGradient(page))
+            switch page {
+            case .server:
+                Circle().fill(.indigo.gradient).frame(width: 19, height: 19)
+                Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold))
+            case .appearance:
+                Image(systemName: "macwindow").font(.system(size: 14, weight: .medium))
+                HStack(spacing: 1) {
+                    ForEach([Color.red, .yellow, .green], id: \.self) {
+                        Circle().fill($0).frame(width: 3, height: 3)
+                    }
+                }
+                .offset(x: -1, y: -3)
+            default:
+                Image(systemName: page == .shortcuts ? "command" : page.systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(page == .fontSize ? Color(red: 0.66, green: 0.93, blue: 0.50) : .white)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: isServer ? 28 : 20, height: isServer ? 28 : 20)
+        .overlay { shape.strokeBorder(.white.opacity(0.16)) }
+        .accessibilityHidden(true)
     }
 
     private func sidebarIconGradient(_ page: SettingsDestination) -> LinearGradient {
         let colors: [Color]
         switch page {
-        case .server: colors = [.orange, .pink, .purple, .cyan]
-        case .appearance: colors = [Color(white: 0.25), Color(white: 0.10)]
+        case .server: colors = [.orange, .pink, .purple, .cyan, .yellow]
+        case .appearance: colors = [Color(red: 0.22, green: 0.31, blue: 0.40), Color(red: 0.12, green: 0.15, blue: 0.19)]
         case .themes: colors = [.cyan, .purple, .orange, .yellow]
         case .fontSize: colors = [Color(red: 0.25, green: 0.34, blue: 0.23), Color(red: 0.08, green: 0.14, blue: 0.08)]
+        case .shortcuts: colors = [Color(white: 0.48), Color(white: 0.27)]
         case .integrations: colors = [Color(white: 0.35), Color(white: 0.15), .purple]
         case .developer: colors = [Color(red: 0.68, green: 0.75, blue: 0.79), Color(red: 0.45, green: 0.53, blue: 0.58)]
         default: return LinearGradient(colors: [iconColor(page).opacity(0.72), iconColor(page)], startPoint: .top, endPoint: .bottom)
