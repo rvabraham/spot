@@ -503,6 +503,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
     @State private var fallbackFonts: [String] = []
+    @State private var addingFallbackFont = false
     @AppStorage(WorkspacePreference.paneBorder) private var activePaneBorder = false
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
@@ -1107,6 +1108,7 @@ struct SpotSettingsView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 10)
                     .padding(.bottom, 14)
                     rule
@@ -1115,7 +1117,7 @@ struct SpotSettingsView: View {
                             get: { interfaceStyle.tintsWithTheme },
                             set: { interfaceStyle = .glassStyle(tinted: $0) }
                         ))
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.mini)
                         .disabled(!interfaceStyle.isGlass)
                     }
                 }
@@ -1720,20 +1722,25 @@ struct SpotSettingsView: View {
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
-        let detail = dark ? Color(white: 0.14) : Color(white: 0.91)
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 2) {
+        let divider = dark ? Color(white: 0.16) : Color(white: 0.86)
+        let detail = dark ? Color(white: 0.09) : Color(white: 0.96)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 1.5) {
                 ForEach([Color.red, .yellow, .green], id: \.self) { color in
-                    Circle().fill(color).frame(width: 3, height: 3)
+                    Circle().fill(color).frame(width: 2.5, height: 2.5)
                 }
             }
-            RoundedRectangle(cornerRadius: 2).strokeBorder(detail)
-            HStack(spacing: 2) {
-                RoundedRectangle(cornerRadius: 2).strokeBorder(detail)
-                RoundedRectangle(cornerRadius: 2).strokeBorder(detail)
+            Rectangle().fill(divider).frame(height: 0.6)
+            HStack(spacing: 1) {
+                Rectangle().fill(detail).frame(width: 8)
+                Rectangle().fill(divider).frame(width: 0.6)
+                VStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 1).fill(detail)
+                    RoundedRectangle(cornerRadius: 1).fill(detail)
+                }
             }
         }
-        .padding(3)
+        .padding(4)
         .frame(width: 45, height: 40)
         .background(dark ? Color(white: 0.045) : .white, in: RoundedRectangle(cornerRadius: 6))
     }
@@ -2130,12 +2137,25 @@ struct SpotSettingsView: View {
             }
             card {
                 row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.") {
-                    Menu("Add…") {
-                        ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
-                            Button(family) { saveFallbackFonts(fallbackFonts + [family]) }
-                                .disabled(fallbackFonts.contains(family))
+                    Button("Add…") { addingFallbackFont = true }
+                        .buttonBorderShape(.capsule)
+                        .popover(isPresented: $addingFallbackFont) {
+                            ScrollView {
+                                VStack(alignment: .leading) {
+                                    ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
+                                        Button(family) {
+                                            saveFallbackFonts(fallbackFonts + [family])
+                                            addingFallbackFont = false
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(fallbackFonts.contains(family))
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                            }
+                            .frame(width: 220, height: 240)
                         }
-                    }.menuIndicator(.hidden).fixedSize()
                 }
                 ForEach(fallbackFonts, id: \.self) { family in
                     rule
@@ -2253,6 +2273,7 @@ struct SpotSettingsView: View {
                         Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
                     }
                     .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    .controlSize(.small)
                     .disabled(quickStyle != "custom")
                 }
                 rule
@@ -2281,7 +2302,9 @@ struct SpotSettingsView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 54)
-                .background(background, in: RoundedRectangle(cornerRadius: 6))
+                .background(scheme == .dark && interfaceStyle.isGlass
+                            ? color(dark: (34, 36, 40), light: (249, 249, 249))
+                            : background, in: RoundedRectangle(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.07)) }
                 .padding(.horizontal, -4)
                 .padding(.top, 6)
@@ -2305,7 +2328,9 @@ struct SpotSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        section("Horizontal tab behavior") { card { toggleRow("Tabs fill available space", value: $fillTabs) } }
+        section("Horizontal tab behavior") {
+            card { toggleRow("Tabs fill available space", value: $fillTabs, controlSize: .mini) }
+        }
     }
 
     private func tabIconPreview(_ title: String, selected: Bool) -> some View {
