@@ -156,6 +156,11 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteReconnectBackoffCapsAtThirtySeconds() {
+        XCTAssertEqual((0..<9).map { Workspace.remoteRetryDelay(after: $0) }, [1, 2, 4, 8, 16, 30, 30, 30, 30])
+    }
+
+    @MainActor
     func testTerminalFontPreferencesChooseTheRenderedFace() {
         let options = TerminalFontOptions(bold: false, italicFace: "Regular")
         XCTAssertEqual(options.style(for: 1), 0)
@@ -470,16 +475,24 @@ final class SpotTests: XCTestCase {
         fixture?.terminate()
         fixture?.waitUntilExit()
         waitFor { workspace.reconnectingHost?.id == host.id }
+        let detectedOutage = ProcessInfo.processInfo.systemUptime
+        XCTAssertNil(workspace.connectingHost)
+        XCTAssertEqual(workspace.reconnectFailures, 0)
         XCTAssertEqual(workspace.currentSession, remoteSession)
         XCTAssertTrue(workspace.activePane === pane)
         var preserved = ""
         pane.surface?.forEachCell { _, _, cell, _, _, _, _ in preserved += cell }
         XCTAssertTrue(preserved.contains("SPOT_SSH_REMOTE_OUTPUT"))
-        waitFor { workspace.connectingHost == nil }
+        waitFor { workspace.reconnectFailures == 1 && workspace.connectingHost == nil }
+        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - detectedOutage, 0.9)
+        XCTAssertNotNil(workspace.reconnectError)
+        XCTAssertFalse(workspace.showsFullReconnect)
         XCTAssertEqual(workspace.reconnectingHost?.id, host.id)
         XCTAssertNil(workspace.remoteSignIn)
         XCTAssertEqual(try startFixture(port: endpoint.port)["hostKey"], key)
         waitFor { workspace.reconnectingHost == nil }
+        XCTAssertEqual(workspace.reconnectFailures, 0)
+        XCTAssertNil(workspace.reconnectError)
         XCTAssertEqual(workspace.currentSession, remoteSession)
         XCTAssertNil(hosts.failures[host.id])
         let restoredPane = try XCTUnwrap(workspace.activePane)

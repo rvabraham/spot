@@ -5,6 +5,7 @@ struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     @State private var keyboardMonitor: Any?
     @State private var hoveringToolbar = false
+    @State private var showReconnectDiagnostics = false
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
@@ -96,6 +97,23 @@ struct WorkspaceView: View {
         }
         .sheet(item: $workspace.remoteHostEditor) { draft in
             RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
+        }
+        .sheet(isPresented: $showReconnectDiagnostics) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Diagnostics").font(.headline)
+                if let host = workspace.reconnectingHost {
+                    LabeledContent("Host", value: host.address.absoluteString).textSelection(.enabled)
+                    LabeledContent("Failed attempts", value: String(workspace.reconnectFailures))
+                }
+                if let reason = workspace.reconnectError {
+                    LabeledContent("Reason") { Text(reason).textSelection(.enabled) }
+                }
+                HStack {
+                    Spacer()
+                    Button("Close") { showReconnectDiagnostics = false }.keyboardShortcut(.cancelAction)
+                }
+            }
+            .padding(20).frame(width: 420)
         }
         .sheet(item: Binding(
             get: {
@@ -259,6 +277,24 @@ struct WorkspaceView: View {
                     Text(error).font(.caption).padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
                 }
             }
+            .overlay {
+                if let host = workspace.reconnectingHost, workspace.showsFullReconnect {
+                    VStack(spacing: 14) {
+                        Image(systemName: "arrow.trianglehead.clockwise.rotate.90")
+                            .font(.system(size: 30)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                        Text("Reconnecting to\n\(host.title)")
+                            .font(.title2.bold()).multilineTextAlignment(.center)
+                        Text("Connection attempt \(workspace.reconnectFailures) failed. Trying again automatically.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Open Diagnostics…") { showReconnectDiagnostics = true }
+                            .buttonStyle(.bordered).tint(.accentColor)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: TerminalColors.background), in: RoundedRectangle(cornerRadius: 7))
+                }
+            }
         } else if let error = workspace.failure {
             ContentUnavailableView("Could Not Open Spot", systemImage: "exclamationmark.triangle", description: Text(error))
         } else {
@@ -301,11 +337,11 @@ struct WorkspaceView: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if let host = workspace.reconnectingHost {
+                    if let host = workspace.reconnectingHost, !workspace.showsFullReconnect {
                         HStack(spacing: 6) {
                             if workspace.connectingHost == host.id { ProgressView().controlSize(.mini) }
                             Text("Reconnecting… Content preserved.").font(.caption)
-                            Button("Retry") { workspace.connectHost(host) }
+                            Button("Retry") { workspace.retryRemoteConnection() }
                                 .disabled(workspace.connectingHost == host.id)
                         }
                         .padding(6)

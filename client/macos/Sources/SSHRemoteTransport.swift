@@ -6,6 +6,11 @@ enum SSHRemoteError: LocalizedError {
     case hostKey(String)
     case connection(String)
 
+    var isConnectionFailure: Bool {
+        if case .connection = self { return true }
+        return false
+    }
+
     var errorDescription: String? {
         switch self {
         case .passwordRequired: "Enter Password"
