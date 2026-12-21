@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/rvabraham/spot/server/blocks/filesystem"
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
@@ -281,7 +282,11 @@ func OpenBytes(ctx context.Context, url, ticket string, headers http.Header) (*B
 }
 
 func OpenUnixBytes(ctx context.Context, socket, ticket string) (*BytesClient, error) {
-	return openBytesTicket(ctx, "ws://localhost/api/data", ticket, nil, unixHTTPClient(socket))
+	return OpenLocalBytes(ctx, localendpoint.Endpoint{Network: "unix", Address: socket}, ticket)
+}
+
+func OpenLocalBytes(ctx context.Context, endpoint localendpoint.Endpoint, ticket string) (*BytesClient, error) {
+	return openBytesTicket(ctx, "ws://localhost/api/data", ticket, nil, localHTTPClient(endpoint))
 }
 
 func openBytesTicket(ctx context.Context, url, ticket string, headers http.Header, client *http.Client) (*BytesClient, error) {

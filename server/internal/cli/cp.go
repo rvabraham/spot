@@ -10,12 +10,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/blocks/filesystem"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newCpCommand() *cobra.Command {
@@ -165,13 +164,14 @@ func (t *cpTransfer) download(ctx context.Context, src, dst string, recursive bo
 }
 
 func (t *endpoint) openCopyTransport(ctx context.Context) (*control.ControlClient, func(context.Context, string) (*control.BytesClient, error), error) {
-	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
-		if !filepath.IsAbs(socket) {
-			return nil, nil, errors.New("an absolute Unix socket path is required")
+	if isLocalEndpoint(t.server) {
+		local, err := resolveLocalEndpoint(t.server)
+		if err != nil {
+			return nil, nil, err
 		}
-		client, err := control.OpenUnixControl(ctx, socket)
+		client, err := control.OpenLocalControl(ctx, local)
 		return client, func(ctx context.Context, ticket string) (*control.BytesClient, error) {
-			return control.OpenUnixBytes(ctx, socket, ticket)
+			return control.OpenLocalBytes(ctx, local, ticket)
 		}, err
 	}
 	controlURL, err := t.url("/api/control")
