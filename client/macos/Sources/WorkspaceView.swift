@@ -167,6 +167,10 @@ struct WorkspaceView: View {
             ZStack {
                 if let notice = workspace.terminalNotice {
                     HStack(alignment: .top) {
+                        if notice.isError {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red).accessibilityHidden(true)
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             if notice.actionTitle == nil {
                                 Button(action: notice.open) {
@@ -179,6 +183,7 @@ struct WorkspaceView: View {
                                 .buttonStyle(.plain)
                             } else {
                                 Text(notice.title).font(.headline)
+                                    .foregroundStyle(notice.isError ? Color.red : Color.primary)
                                 Text(notice.body).font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -1784,12 +1789,13 @@ private struct TerminalFindBar: View {
 
 struct ActionPalette: View {
     private enum Row: Identifiable {
-        case action(ClientAction), destination(WorkspacePaletteDestination)
+        case action(ClientAction), destination(WorkspacePaletteDestination), forward(SSHPortForward)
 
         var id: String {
             switch self {
             case let .action(action): action.id
             case let .destination(destination): destination.id
+            case let .forward(forward): "forward:\(forward.id)"
             }
         }
     }
@@ -1805,6 +1811,8 @@ struct ActionPalette: View {
     @State private var inputAction: ClientAction?
     @State private var inputValue = ""
     @AppStorage(WorkspacePreference.recentTerminalPaths) private var showRecentTerminalPaths = true
+    @State private var choosingForward = false
+    @State private var forwardQuery = ""
     @State private var editingShortcut: ClientAction?
     @State private var choosingShortcut = false
     @State private var previousQuery = ""
@@ -1824,6 +1832,7 @@ struct ActionPalette: View {
     ]
 
     private var rows: [Row] {
+        if choosingForward { return Self.matchingForwards(workspace.portForwards, query: forwardQuery).map(Row.forward) }
         let terms = query.split(whereSeparator: \.isWhitespace)
         let matches = ActionCatalog.actions.filter { action in
             (action.id == "client.shortcuts.edit" ? !choosingShortcut : workspace.supports(action.id)) && action.matches(terms)
@@ -1842,21 +1851,18 @@ struct ActionPalette: View {
         return (suggested + matches.filter { !Self.suggested.contains($0.id) }).map(Row.action)
     }
 
+    static func matchingForwards(_ forwards: [SSHPortForward], query: String) -> [SSHPortForward] {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        return forwards.filter { forward in
+            terms.allSatisfy { forward.pickerTitle.localizedCaseInsensitiveContains(String($0)) }
+        }
+    }
+
     var body: some View {
         Group {
             if let challenge = workspace.sshChallenge {
                 SSHChallengeField(host: workspace.remoteHosts.hosts.first { $0.id == workspace.connectingHost },
                                   challenge: challenge, answer: workspace.answerSSHChallenge).id(challenge.id)
-            } else if inputAction?.id == "client.host.close_port_forward" {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Close Port Forward…").font(.headline)
-                    ForEach(workspace.portForwards) { forward in
-                        Button("localhost:\(forward.localPort) → \(forward.target.host):\(forward.target.port)") {
-                            workspace.perform("client.host.close_port_forward", value: String(forward.localPort))
-                        }
-                    }
-                }
-                .padding(12)
             } else if let inputAction, let input = PaletteInput.actions[inputAction.id] {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(inputAction.title).font(.headline)
@@ -1881,7 +1887,7 @@ struct ActionPalette: View {
                         Button("Back") { self.inputAction = nil; searchFocused = true }
                         Spacer()
                         Button("Apply") { submit(inputAction) }
-                            .disabled(input.operation(inputValue, workspace) == nil)
+                            .disabled(input.operation(inputValue, workspace, .standard) == nil)
                     }
                 }
                 .padding(12)
@@ -1921,6 +1927,7 @@ struct ActionPalette: View {
                     if recordingShortcut { recordingShortcut = false }
                     else if editingShortcut != nil { closeShortcutEditor() }
                     else if choosingShortcut { choosingShortcut = false; query = previousQuery }
+                    else if choosingForward { choosingForward = false; index = 0; searchFocused = true }
                     else if inputAction != nil { inputAction = nil; searchFocused = true }
                     else { workspace.palette = false }
                     return nil
@@ -2057,7 +2064,7 @@ struct ActionPalette: View {
         return VStack(spacing: 0) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search commands…", text: $query)
+                TextField("Search commands…", text: choosingForward ? $forwardQuery : $query)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .onSubmit { performSelection() }
@@ -2099,6 +2106,9 @@ struct ActionPalette: View {
                                             if destination.tab != nil {
                                                 Text(destination.sessionTitle).foregroundStyle(.secondary)
                                             }
+                                        case let .forward(forward):
+                                            Text(forward.pickerTitle)
+                                            Spacer()
                                         }
                                     }
                                     .padding(.horizontal, 10).frame(height: 28)
@@ -2119,15 +2129,18 @@ struct ActionPalette: View {
                     if let id { scroll.scrollTo(id, anchor: .center) }
                 }
             }
-            HStack {
-                Spacer()
-                Text("Change Keybinding ⌘↩     Action ↩")
+            if !choosingForward {
+                HStack {
+                    Spacer()
+                    Text("Change Keybinding ⌘↩     Action ↩")
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+                .padding(.horizontal, 12).frame(height: scheme == .light ? 35 : 29)
+                .background(.primary.opacity(0.025))
             }
-            .font(.caption2).foregroundStyle(.secondary)
-            .padding(.horizontal, 12).frame(height: scheme == .light ? 35 : 29)
-            .background(.primary.opacity(0.025))
         }
         .onChange(of: query) { _, _ in index = 0 }
+        .onChange(of: forwardQuery) { _, _ in index = 0 }
     }
 
     private func performSelection() {
@@ -2137,6 +2150,9 @@ struct ActionPalette: View {
     private func activate(_ row: Row) {
         guard case let .action(action) = row else {
             if case let .destination(destination) = row { workspace.openPaletteDestination(destination) }
+            if case let .forward(forward) = row {
+                workspace.perform("client.host.close_port_forward", value: String(forward.localPort))
+            }
             return
         }
         if action.id == "client.shortcuts.edit" {
@@ -2146,6 +2162,11 @@ struct ActionPalette: View {
             searchFocused = true
         } else if choosingShortcut {
             openShortcutEditor(action)
+        } else if action.id == "client.host.close_port_forward" {
+            forwardQuery = ""
+            index = 0
+            choosingForward = true
+            searchFocused = true
         } else if PaletteInput.actions[action.id] != nil {
             inputValue = ""
             inputAction = action

@@ -224,6 +224,20 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testServerChannelPaletteOpensPickerWithAllChannels() {
+        let action = "client.setting.server.channel"
+        let workspace = Workspace()
+        XCTAssertFalse(workspace.supports(action))
+        var opened = false
+        workspace.openServerChannel = { opened = true }
+        XCTAssertTrue(ActionCatalog.actions.contains { $0.id == action && $0.title == "Server Channel" })
+        XCTAssertTrue(workspace.perform(action))
+        XCTAssertTrue(opened)
+        XCTAssertEqual(ServerChannelSelection.options, [.bundled, .download(.snapshot), .download(.preview), .download(.stable)])
+        XCTAssertEqual(ServerChannelSelection.options.map(\.title), ["Bundled", "Snapshot", "Preview", "Stable"])
+    }
+
+    @MainActor
     func testPairingUsesLocalServerAndRoutesPaletteAction() throws {
         let root = URL(fileURLWithPath: "/tmp/spot-pair-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
@@ -266,12 +280,19 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertNil(PairingInvitation.link(from: endpoint))
         var draft = RemoteHosts.Draft()
         draft.address = "  rex://pair?a=a%2Bb&t=token&n=Lab%20Mac\n"
-        XCTAssertEqual(draft.pairingInvitation, "rex://pair?a=a%2Bb&t=token&n=Lab%20Mac")
+        XCTAssertFalse(hosts.nativePairingJoinEnabled)
+        XCTAssertNil(hosts.pairingInvitation(for: draft))
+        XCTAssertEqual(hosts.addressRejection(for: draft),
+            "“rex://pair?a=a%2Bb&t=token&n=Lab%20Mac” is not an HTTP, HTTPS, or ssh:// address or an absolute socket path")
+        XCTAssertThrowsError(try hosts.save(draft))
         XCTAssertTrue(hosts.hosts.isEmpty)
+        defaults.set(true, forKey: RemoteHosts.nativePairingJoinKey)
+        XCTAssertEqual(hosts.pairingInvitation(for: draft), "rex://pair?a=a%2Bb&t=token&n=Lab%20Mac")
         draft.address = endpoint.absoluteString
-        XCTAssertNil(draft.pairingInvitation)
+        XCTAssertNil(hosts.pairingInvitation(for: draft))
+        XCTAssertNil(hosts.pairedConnectionCandidate(for: draft))
         draft.address = "ssh://user@host"
-        XCTAssertNil(draft.pairingInvitation)
+        XCTAssertNil(hosts.pairingInvitation(for: draft))
         let first = try hosts.savePaired(endpoint, name: "Lab")
         let again = try hosts.savePaired(endpoint, name: "Lab Mac")
         XCTAssertTrue(again.isPaired)
@@ -284,6 +305,40 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(joined.name, "Office")
         XCTAssertEqual(joined.displayIcon, draft.icon)
         XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, [joined])
+    }
+
+    @MainActor
+    func testShippedPairedEndpointOffersConnectionButDoesNotSaveOrDial() throws {
+        let suite = "SpotTests.pairing.disabled.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        var draft = RemoteHosts.Draft()
+        draft.address = "pair://0123456789abcdef0123456789abcdef"
+        let candidate = try XCTUnwrap(hosts.pairedConnectionCandidate(for: draft))
+        XCTAssertEqual(candidate.title, "Paired Server")
+        XCTAssertNil(hosts.addressRejection(for: draft))
+        XCTAssertThrowsError(try hosts.save(draft))
+
+        let workspace = Workspace(bundle: try appBundle(), remoteHosts: hosts)
+        defer { workspace.shutdown() }
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.currentSession == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+        }
+        let session = try XCTUnwrap(workspace.currentSession)
+        workspace.connectHost(candidate)
+        XCTAssertEqual(workspace.terminalNotice?.title, "Couldn’t connect to Paired Server")
+        XCTAssertEqual(workspace.terminalNotice?.actionTitle, "Try Again")
+        XCTAssertTrue(workspace.terminalNotice?.isError == true)
+        let notice = workspace.terminalNotice?.id
+        workspace.terminalNotice?.open()
+        XCTAssertNotEqual(workspace.terminalNotice?.id, notice)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertNil(workspace.connectingHost)
+        XCTAssertNil(workspace.currentRemoteHost)
+        XCTAssertTrue(hosts.hosts.isEmpty)
     }
 
     func testRevealedToolbarControlSizes() {
@@ -769,7 +824,7 @@ final class SpotTests: HelperOwningTestCase {
         }
         let actions = try read("actions", as: [ClientAction].self)
         let shortcuts = try read("default-shortcuts", as: [DefaultShortcut].self)
-        XCTAssertEqual(Set(actions.map(\.id)).count, 236)
+        XCTAssertEqual(Set(actions.map(\.id)).count, 237)
         XCTAssertEqual(shortcuts.count, 86)
         XCTAssertEqual(Set(shortcuts.map(\.chord)).count, 84)
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
@@ -895,10 +950,35 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {
-        XCTAssertNil(try SSHAgentChoice.system.customSocket("/unused/agent.sock"))
-        XCTAssertEqual(try SSHAgentChoice.custom.customSocket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
-        XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket("relative/agent.sock"))
-        XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket(""))
+        XCTAssertNil(try SSHAgentChoice.system.socket("/unused/agent.sock"))
+        XCTAssertEqual(try SSHAgentChoice.custom.socket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
+        XCTAssertThrowsError(try SSHAgentChoice.custom.socket("relative/agent.sock"))
+        XCTAssertThrowsError(try SSHAgentChoice.custom.socket(""))
+    }
+
+    @MainActor
+    func testSSHAgentPaletteSelectsPresetsAndResolvesTheirSockets() throws {
+        let suite = "SpotTests.SSHAgent.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let action = "client.setting.remote_hosts.ssh.agent"
+        let choices = ["system", "secretive", "1password", "bitwarden", "yubikey_agent", "gpg_agent", "custom"]
+        for value in choices {
+            XCTAssertTrue(workspace.perform(action, value: value, preferences: defaults))
+            XCTAssertEqual(defaults.string(forKey: SSHAgentChoice.preferenceKey), value)
+        }
+        for value in choices {
+            XCTAssertTrue(workspace.perform(action, preferences: defaults))
+            XCTAssertEqual(defaults.string(forKey: SSHAgentChoice.preferenceKey), value)
+        }
+        XCTAssertFalse(workspace.perform(action, value: "unknown", preferences: defaults))
+        XCTAssertEqual(try SSHAgentChoice.yubikey.socket("", exists: { $0.hasPrefix("/usr/local/") }),
+                       "/usr/local/var/run/yubikey-agent.sock")
+        XCTAssertEqual(try SSHAgentChoice.onePassword.socket("", exists: { $0.hasSuffix("/.1password/agent.sock") }),
+                       FileManager.default.homeDirectoryForCurrentUser.path + "/.1password/agent.sock")
+        XCTAssertThrowsError(try SSHAgentChoice.bitwarden.socket("", exists: { _ in false }))
+        creditPaletteEffects(action)
     }
 
     func testSSHForwardTargetsUseLocalLoopbackAndPreserveURLPath() throws {
@@ -937,12 +1017,32 @@ final class SpotTests: HelperOwningTestCase {
 
     func testOptionFEncodingDependsOnTerminalOptionMode() {
         XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f"), "ƒ")
-        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true,
-                                                       layoutID: "com.apple.keylayout.ABC", withoutOption: "f"), "\u{1b}f")
-        XCTAssertEqual(TerminalOptionKey.specialKeys.text(characters: "ƒ", option: true,
-                                                         layoutID: "com.apple.keylayout.ABC", withoutOption: "f"), "ƒ")
+        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f",
+                                                       keyboardLayout: "com.apple.keylayout.ABC"), "\u{1b}f")
+        XCTAssertEqual(TerminalOptionKey(rawValue: "special-keys")?.text(characters: "ƒ", option: true,
+                                        withoutOption: "f", keyboardLayout: "com.apple.keylayout.ABC"), "ƒ")
         XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "ƒ", option: true, withoutOption: "f"), "\u{1b}f")
         XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "f", option: false, withoutOption: nil), "f")
+        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f",
+                                                       keyboardLayout: "com.apple.keylayout.US"), "\u{1b}f")
+        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f",
+                                                       keyboardLayout: "com.apple.keylayout.ABC"), "\u{1b}f")
+        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f",
+                                                       keyboardLayout: "com.apple.keylayout.French"), "ƒ")
+        XCTAssertEqual(TerminalOptionKey.composesCharacters.text(characters: "ƒ", option: true, withoutOption: "f",
+                                                                keyboardLayout: "com.apple.keylayout.US"), "ƒ")
+        for (mode, left, right) in [(TerminalOptionKey.leftSendsAlt, "\u{1b}f", "ƒ"), (.rightSendsAlt, "ƒ", "\u{1b}f")] {
+            XCTAssertEqual(mode.text(characters: "ƒ", option: true, withoutOption: "f", deviceModifiers: 0x20), left)
+            XCTAssertEqual(mode.text(characters: "ƒ", option: true, withoutOption: "f", deviceModifiers: 0x40), right)
+        }
+    }
+
+    func testTerminalFallbackReorderingPreservesTheOtherFamilies() {
+        let fonts = ["Monaco", "Menlo", "Apple Symbols"]
+        XCTAssertEqual(TerminalFontOptions.reorderedFallbacks(fonts, from: 0, to: 2), ["Menlo", "Apple Symbols", "Monaco"])
+        XCTAssertEqual(TerminalFontOptions.reorderedFallbacks(fonts, from: 2, to: 0), ["Apple Symbols", "Monaco", "Menlo"])
+        XCTAssertNil(TerminalFontOptions.reorderedFallbacks(fonts, from: 0, to: 0))
+        XCTAssertNil(TerminalFontOptions.reorderedFallbacks(fonts, from: 1, to: 3))
     }
 
     func testCursorBlinkIntervalsAndSteadyBlock() {
@@ -2235,6 +2335,10 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { workspace.portForwards.count == 1 }
         let forward = try XCTUnwrap(workspace.portForwards.first)
         XCTAssertNotEqual(forward.localPort, remotePort)
+        XCTAssertEqual(forward.pickerTitle, "localhost:\(forward.localPort)")
+        XCTAssertEqual(ActionPalette.matchingForwards(workspace.portForwards, query: "").map(\.id), [forward.id])
+        XCTAssertEqual(ActionPalette.matchingForwards(workspace.portForwards, query: "LOCALHOST \(forward.localPort)").map(\.id), [forward.id])
+        XCTAssertTrue(ActionPalette.matchingForwards(workspace.portForwards, query: "not a match").isEmpty)
         XCTAssertEqual(workspace.terminalNotice?.actionTitle, "Copy Link")
         func fetchForward() throws -> (Int32, String) {
             let curl = Process()
@@ -2252,6 +2356,7 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(forwardBody, "forwarded-ok")
         XCTAssertTrue(workspace.perform("client.host.close_port_forward", value: "\(forward.localPort)"))
         waitFor { workspace.portForwards.isEmpty }
+        XCTAssertFalse(workspace.supports("client.host.close_port_forward"))
         XCTAssertEqual(try fetchForward().0, 7)
         let pane = try XCTUnwrap(workspace.activePane)
         let surface = try XCTUnwrap(pane.surface)
@@ -2292,6 +2397,34 @@ final class SpotTests: HelperOwningTestCase {
             pane.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
             return text.contains("SPOT_SSH_REMOTE_OUTPUT")
         }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        func screenContains(_ value: String) -> Bool {
+            var text = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+            return text.contains(value)
+        }
+        let uploadFile = directory.appendingPathComponent("Spot's-upload.txt")
+        try Data("SPOT_REMOTE_UPLOAD_PAYLOAD\n".utf8).write(to: uploadFile)
+        XCTAssertTrue(pasteboard.setString(uploadFile.absoluteString, forType: .fileURL))
+        workspace.terminal("write", pane: pane.id, args: ["data": "cat -- "])
+        XCTAssertTrue(workspace.perform("pane.paste", pasteboard: pasteboard))
+        waitFor { screenContains("s-upload.txt") }
+        workspace.terminal("write", pane: pane.id, args: ["data": "\r"])
+        waitFor { screenContains("SPOT_REMOTE_UPLOAD_PAYLOAD") }
+
+        pasteboard.clearContents()
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="))
+        XCTAssertTrue(pasteboard.setData(png, forType: .png))
+        view.acceptsLocalPasteFiles = false
+        view.input = { workspace.terminal("write", pane: pane.id, args: ["data": $0]) }
+        view.uploadPaste = { workspace.uploadPaste(from: $0, pane: pane.id) }
+        workspace.terminal("write", pane: pane.id, args: ["data": "/usr/bin/xxd -p -l 8 "])
+        view.paste(from: pasteboard)
+        waitFor { screenContains("Clipboard.png") }
+        workspace.terminal("write", pane: pane.id, args: ["data": "\r"])
+        waitFor { screenContains("89504e470d0a1a0a") }
+
         let remoteSession = workspace.currentSession
         fixture?.terminate()
         fixture?.waitUntilExit()
@@ -3236,6 +3369,111 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPaletteSelectsTerminalAndWorkspacePreferences() throws {
+        let suite = "SpotTests.Palette.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let cases = [
+            ("client.setting.interface.toolbar.layout", WorkspacePreference.toolbarPlacement,
+             ["above", "left", "right", "below"], ["above", "left", "right", "below"]),
+            ("client.setting.terminal.keyboard.option", TerminalOptionKey.preferenceKey,
+             ["automatic", "composes_characters", "sends_alt", "left_sends_alt", "right_sends_alt"],
+             ["automatic", "composes-characters", "sends-alt", "left-sends-alt", "right-sends-alt"]),
+            ("client.setting.interface.animation.style", WorkspacePreference.animationStyle,
+             ["snappy", "natural", "off"], ["snappy", "natural", "off"])
+        ]
+        for (action, key, values, stored) in cases {
+            if action == "client.setting.interface.animation.style", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                XCTAssertFalse(workspace.perform(action, value: "natural", preferences: defaults))
+                XCTAssertNil(defaults.object(forKey: key))
+                continue
+            }
+            for (value, expected) in zip(values, stored) {
+                XCTAssertTrue(workspace.perform(action, value: value, preferences: defaults), action)
+                XCTAssertEqual(defaults.string(forKey: key), expected, action)
+            }
+            XCTAssertFalse(workspace.perform(action, value: "unsupported", preferences: defaults), action)
+            XCTAssertEqual(defaults.string(forKey: key), stored.last, action)
+            XCTAssertTrue(workspace.perform(action, preferences: defaults), action)
+            XCTAssertEqual(defaults.string(forKey: key), stored.first, action)
+            creditPaletteEffects(action)
+        }
+        let fontAction = "client.setting.terminal.typography.font"
+        XCTAssertTrue(workspace.perform(fontAction, value: " Menlo ", preferences: defaults))
+        let fontName = try XCTUnwrap(defaults.string(forKey: WorkspacePreference.terminalFontName))
+        XCTAssertEqual(TerminalFontOptions(fontName: fontName).font(size: 12).familyName, "Menlo")
+        XCTAssertFalse(workspace.perform(fontAction, value: "Not an installed Spot test font", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), fontName)
+        creditPaletteEffects(fontAction)
+    }
+
+    @MainActor
+    func testTerminalFontStyleSelectsAnInstalledFaceOfTheCurrentFamily() throws {
+        let suite = "SpotTests.FontStyle.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let action = "client.setting.terminal.typography.style"
+        defaults.set(true, forKey: WorkspacePreference.terminalBaseItalic)
+        defaults.set("medium", forKey: WorkspacePreference.terminalFontWeight)
+        XCTAssertTrue(workspace.perform(action, value: " Bold ", preferences: defaults))
+        let face = try XCTUnwrap(defaults.string(forKey: WorkspacePreference.terminalFontName))
+        XCTAssertEqual(face, "Menlo-Bold")
+        XCTAssertEqual(TerminalFontOptions(fontName: face).font(size: 12).fontName, face)
+        XCTAssertFalse(defaults.bool(forKey: WorkspacePreference.terminalBaseItalic))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontWeight), "regular")
+        XCTAssertFalse(workspace.perform(action, value: "Helvetica-Bold", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), face)
+        XCTAssertTrue(workspace.perform(action, value: "Regular", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), "Menlo-Regular")
+        creditPaletteEffects(action)
+    }
+
+    @MainActor
+    func testTerminalFontSizeActionsReachRexMaximum() throws {
+        let suite = "SpotTests.FontSize.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let action = "client.setting.terminal.typography.size"
+        for value in ["64", "65"] {
+            XCTAssertTrue(workspace.perform(action, value: value, preferences: defaults))
+            XCTAssertEqual(defaults.double(forKey: "Workspace.terminalFontPointSize"), 64)
+        }
+        XCTAssertTrue(workspace.perform(action, value: "decrease 2", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: "Workspace.terminalFontPointSize"), 62)
+        XCTAssertTrue(workspace.perform(action, value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: "Workspace.terminalFontPointSize"))
+        XCTAssertTrue(workspace.perform(action, value: "increase 1", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: "Workspace.terminalFontPointSize"), 13)
+        workspace.fontSize = 63
+        XCTAssertTrue(workspace.perform("client.font.increase"))
+        XCTAssertEqual(workspace.fontSize, 64)
+        XCTAssertTrue(workspace.perform("client.font.increase"))
+        XCTAssertEqual(workspace.fontSize, 64)
+    }
+
+    @MainActor
+    func testTerminalLineHeightPaletteUsesSettingsUnitsAndSteps() throws {
+        let suite = "SpotTests.LineHeight.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let action = "client.setting.terminal.typography.line_height"
+        let key = WorkspacePreference.terminalLineHeight
+        for (value, expected) in [("increase 1", 105.0), ("25", 125.0), ("decrease 2", 115.0),
+                                  ("999", 175.0), ("decrease 20", 100.0)] {
+            XCTAssertTrue(workspace.perform(action, value: value, preferences: defaults))
+            XCTAssertEqual(defaults.double(forKey: key), expected)
+        }
+        XCTAssertFalse(workspace.perform(action, value: "increase -1", preferences: defaults))
+        XCTAssertTrue(workspace.perform(action, value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: key))
+        creditPaletteEffects(action)
+    }
+
+    @MainActor
     func testPaletteSettingValuesSetAndClampPersistedPreferences() throws {
         let suite = "SpotTests.Palette.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -3246,7 +3484,7 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertTrue(workspace.perform(socketAction, value: socketPath, preferences: defaults))
         let persistedSocket = try XCTUnwrap(defaults.string(forKey: SSHAgentChoice.socketPreferenceKey))
         XCTAssertEqual(persistedSocket, socketPath)
-        XCTAssertEqual(try SSHAgentChoice.custom.customSocket(persistedSocket),
+        XCTAssertEqual(try SSHAgentChoice.custom.socket(persistedSocket),
                        FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Application Support/Agent/agent.sock")
         creditPaletteEffects(socketAction)
         for (action, key, value, expected) in [
@@ -3380,13 +3618,18 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertTrue(workspace.perform("client.font.reset"))
         XCTAssertEqual(workspace.fontSize, 12)
         XCTAssertTrue(workspace.perform("client.sidebar.activity.by_session"))
-        XCTAssertTrue(workspace.activityVisible)
+        XCTAssertFalse(workspace.activityVisible)
+        XCTAssertTrue(workspace.sessionPicker)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
         XCTAssertEqual(workspace.activityGrouping, .session)
         XCTAssertTrue(workspace.perform("client.sidebar.activity.by_priority"))
-        XCTAssertTrue(workspace.activityVisible)
+        XCTAssertFalse(workspace.activityVisible)
+        XCTAssertTrue(workspace.sessionPicker)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
         XCTAssertEqual(workspace.activityGrouping, .priority)
         XCTAssertTrue(workspace.perform("client.sidebar.activity.toggle"))
         XCTAssertFalse(workspace.activityVisible)
+        XCTAssertFalse(workspace.sessionPicker)
         creditPaletteEffects("client.font.increase", "client.font.decrease", "client.font.reset",
                              "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority",
                              "client.sidebar.activity.toggle")
@@ -3983,7 +4226,9 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertFalse(try XCTUnwrap(workspace.activity.first).matches("working missing"))
         XCTAssertTrue(workspace.perform("client.sidebar.activity.by_priority"))
         XCTAssertEqual(workspace.activityGrouping, .priority)
-        XCTAssertTrue(workspace.activityVisible)
+        XCTAssertFalse(workspace.activityVisible)
+        XCTAssertTrue(workspace.sessionPicker)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
         let renderer = ImageRenderer(content: ActivityView(activity: workspace.activity, sessions: workspace.sessions,
                                                            grouping: .constant(.priority), activate: workspace.openActivity).frame(height: 240))
         XCTAssertNotNil(renderer.cgImage)

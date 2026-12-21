@@ -70,13 +70,44 @@ enum SSHAgentChoice: String, CaseIterable {
     static let preferenceKey = "Workspace.sshAgent"
     static let socketPreferenceKey = "Workspace.sshAgentSocket"
 
-    case system, custom
+    case system, secretive
+    case onePassword = "1password"
+    case bitwarden
+    case yubikey = "yubikey_agent"
+    case gpg = "gpg_agent"
+    case custom
 
-    func customSocket(_ value: String) throws -> String? {
-        guard self == .custom else { return nil }
-        let path = (value as NSString).expandingTildeInPath
-        guard path.hasPrefix("/"), !path.contains("\0") else {
-            throw SpotError.message("Enter an absolute path to the custom SSH agent socket.")
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .secretive: "Secretive"
+        case .onePassword: "1Password"
+        case .bitwarden: "Bitwarden"
+        case .yubikey: "yubikey-agent"
+        case .gpg: "gpg-agent"
+        case .custom: "Custom"
+        }
+    }
+
+    func socket(_ value: String, exists: (String) -> Bool = FileManager.default.fileExists(atPath:)) throws -> String? {
+        let candidates: [String]
+        switch self {
+        case .system: return nil
+        case .custom:
+            let path = (value as NSString).expandingTildeInPath
+            guard path.hasPrefix("/"), !path.contains("\0") else {
+                throw SpotError.message("Enter an absolute path to the custom SSH agent socket.")
+            }
+            return path
+        case .secretive: candidates = ["~/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh"]
+        case .onePassword: candidates = ["~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock", "~/.1password/agent.sock"]
+        case .bitwarden: candidates = ["~/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock", "~/.bitwarden-ssh-agent.sock"]
+        case .yubikey: candidates = ["/opt/homebrew/var/run/yubikey-agent.sock", "/usr/local/var/run/yubikey-agent.sock"]
+        case .gpg: candidates = ["~/.gnupg/S.gpg-agent.ssh"]
+        }
+        let paths = candidates.map { ($0 as NSString).expandingTildeInPath }
+        guard let path = paths.first(where: exists) else {
+            throw SpotError.message("Could not find the \(title) SSH agent socket.")
         }
         return path
     }
@@ -126,6 +157,7 @@ private extension UInt8 {
 
 struct SSHPortForward: Identifiable {
     var id: UInt16 { localPort }
+    var pickerTitle: String { "localhost:\(localPort)" }
     let localPort: UInt16
     let localURL: URL
     let target: SSHForwardTarget

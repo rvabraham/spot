@@ -389,6 +389,7 @@ final class Workspace: ObservableObject {
     var openSettings: ((SettingsDestination) -> Void)?
     var openOnboarding: (() -> Void)?
     var openPairing: (() -> Void)?
+    var openServerChannel: (() -> Void)?
     var openNewWindow: (() -> Void)?
     var toggleQuickTerminal: (() -> Void)?
     var appUpdates: AppUpdates?
@@ -403,6 +404,7 @@ final class Workspace: ObservableObject {
         let body: String
         let open: () -> Void
         var actionTitle: String? = nil
+        var isError = false
     }
     weak var window: NSWindow?
     private var starting = false
@@ -697,6 +699,14 @@ final class Workspace: ObservableObject {
     private func connectHost(_ host: SSHRemoteHost, password: String?, background: Bool) {
         guard !modifying, currentSession != nil || startupRemoteHost == host.id else { return }
         let currentSession = self.currentSession
+        if host.isPaired && !remoteHosts.nativePairingJoinEnabled {
+            reconnectingHost = nil
+            remoteSignIn = nil
+            terminalNotice = TerminalNotice(title: "Couldn’t connect to \(host.title)",
+                body: "Couldn’t reach \(host.title). Check your network connection and the host’s address, and make sure Spot is running on the host, then retry.",
+                open: { [weak self] in self?.connectHost(host) }, actionTitle: "Try Again", isError: true)
+            return
+        }
         let resuming = reconnectingHost?.id == host.id
         guard currentRemoteHost != host.id || resuming else { return }
         remoteRetry = nil
@@ -720,7 +730,7 @@ final class Workspace: ObservableObject {
                 } else {
                     let endpoint = try SSHEndpoint(host.address)
                     transport = .ssh(try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password,
-                                                           agentSocket: agent.customSocket(agentSocket)) { [weak self] challenge, reply in
+                                                           agentSocket: agent.socket(agentSocket)) { [weak self] challenge, reply in
                         DispatchQueue.main.async {
                             guard let self else { reply(nil); return }
                             self.sshChallenge = challenge
@@ -1709,6 +1719,35 @@ final class Workspace: ObservableObject {
     func terminal(_ method: String, pane: String, args: [String: Any]) {
         guard let session = currentSession, tabs.contains(where: { $0.panes.contains { $0.id == pane } }) else { return }
         send("com.superlogical.terminal." + method, ["block_id": pane, "args": args], in: session)
+    }
+
+    func uploadPaste(from pasteboard: NSPasteboard, pane: String) -> Bool {
+        guard let session = currentSession, let host = currentRemoteHost,
+              tabs.contains(where: { $0.panes.contains { $0.id == pane } }),
+              (pasteboard.string(forType: .string) ?? "").isEmpty else { return false }
+        let files = PlatformRenderView.pasteFiles(from: pasteboard)
+        let sources: [TerminalUpload.Source]
+        if !files.isEmpty {
+            sources = files.map(TerminalUpload.Source.file)
+        } else if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            sources = [.image(png)]
+        } else {
+            return false
+        }
+        worker.async { [weak self, runtime] in
+            guard runtime.session == session, let control = runtime.control else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try TerminalUpload.send(sources, control: control, session: session, pane: pane)
+                } catch {
+                    DispatchQueue.main.async {
+                        guard let self, self.currentSession == session, self.currentRemoteHost == host else { return }
+                        self.showTransientNotice(TerminalNotice(title: "Upload Failed", body: error.localizedDescription, open: {}))
+                    }
+                }
+            }
+        }
+        return true
     }
 
     func loadTabHover(_ tab: WorkspaceTab, completion: @escaping ([TabHoverPane]) -> Void) {

@@ -167,6 +167,7 @@ struct SpotApp: App {
     @State private var firstRunOnboarding = SpotOnboarding.isRequested(in: ProcessInfo.processInfo.arguments)
     @State private var settingsDestination = SettingsDestination.general
     @State private var showPairing = false
+    @State private var showServerChannel = false
     @State private var aboutWorkspaceFrame: CGRect?
     @State private var additionalWindows: [UUID: Workspace] = [:]
     @State private var pendingSessionLink: String?
@@ -186,6 +187,11 @@ struct SpotApp: App {
         workspace.refreshLocalServerStatus()
         openWindow(id: "settings")
         showPairing = true
+    }
+
+    private func openServerChannel() {
+        showSettings(.server)
+        showServerChannel = true
     }
 
     private func openWorkspaceURL(_ url: URL) {
@@ -371,7 +377,8 @@ struct SpotApp: App {
                                      showSettings(.server)
                                  })
                              },
-                             showPairing: $showPairing, requestPairing: workspace.requestPairing,
+                             showPairing: $showPairing, showServerChannel: $showServerChannel,
+                             requestPairing: workspace.requestPairing,
                              pairingContext: workspace.pairingJoinContext,
                              connectPairedHost: { workspace.connectHost($0) })
                 .preferredColorScheme(appearance.colorScheme)
@@ -431,6 +438,7 @@ struct SpotApp: App {
                 target.appUpdates = appUpdates
                 target.openOnboarding = { openWindow(id: "onboarding") }
                 target.openPairing = openPairing
+                target.openServerChannel = openServerChannel
                 target.toggleQuickTerminal = toggleQuickTerminal
                 target.openNewWindow = { [weak target] in
                     guard let target else { return }
@@ -455,6 +463,7 @@ struct SpotApp: App {
             target.appUpdates = appUpdates
             target.openOnboarding = { openWindow(id: "onboarding") }
             target.openPairing = openPairing
+            target.openServerChannel = openServerChannel
             target.toggleQuickTerminal = toggleQuickTerminal
             target.deliverTerminalNotification = notifications.deliver
             target.removeTerminalNotifications = notifications.remove

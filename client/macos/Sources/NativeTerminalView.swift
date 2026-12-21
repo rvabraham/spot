@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import IOKit.hidsystem
 import Metal
 import QuartzCore
 import SwiftUI
@@ -139,6 +140,9 @@ struct NativeTerminalView: NSViewRepresentable {
             }
         }
         view.acceptsLocalPasteFiles = workspace.currentRemoteHost == nil
+        view.uploadPaste = workspace.currentRemoteHost == nil ? nil : { [weak workspace] pasteboard in
+            workspace?.uploadPaste(from: pasteboard, pane: pane.id) == true
+        }
         view.focus = { [weak workspace] in workspace?.focus(pane.id) }
         view.openRemoteLink = workspace.canForwardPort ? { [weak workspace] in workspace?.openRemoteLink($0) } : nil
         view.resize = { [weak workspace, weak pane] geometry in
@@ -153,23 +157,53 @@ struct NativeTerminalView: NSViewRepresentable {
 
 enum TerminalOptionKey: String, CaseIterable {
     static let preferenceKey = "Workspace.terminalOptionKeyBehavior"
-    case automatic
-    case sendsAlt = "sends-alt"
-    case specialKeys = "special-keys"
+    case automatic, composesCharacters = "composes-characters", sendsAlt = "sends-alt"
+    case leftSendsAlt = "left-sends-alt", rightSendsAlt = "right-sends-alt"
+
+    init?(rawValue: String) {
+        if rawValue == "special-keys" {
+            self = .composesCharacters
+        } else if let mode = Self.allCases.first(where: { $0.rawValue == rawValue }) {
+            self = mode
+        } else {
+            return nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .composesCharacters: "Composes Characters"
+        case .sendsAlt: "Sends Alt"
+        case .leftSendsAlt: "Left sends Alt"
+        case .rightSendsAlt: "Right sends Alt"
+        }
+    }
+
+    private static var keyboardLayout: String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let identifier = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(identifier).takeUnretainedValue() as String
+    }
 
     func text(for event: NSEvent) -> String? {
         let option = event.modifierFlags.contains(.option)
-        let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
-        let id = source.flatMap { TISGetInputSourceProperty($0, kTISPropertyInputSourceID) }
-            .map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String }
-        return text(characters: event.characters, option: option, layoutID: id,
-                    withoutOption: option ? event.characters(byApplyingModifiers: event.modifierFlags.subtracting(.option)) : nil)
+        return text(characters: event.characters, option: option,
+                    withoutOption: option ? event.characters(byApplyingModifiers: event.modifierFlags.subtracting(.option)) : nil,
+                    deviceModifiers: event.modifierFlags.rawValue,
+                    keyboardLayout: self == .automatic && option ? Self.keyboardLayout : nil)
     }
 
-    func text(characters: String?, option: Bool, layoutID: String? = nil, withoutOption: String?) -> String? {
-        let usLayout = ["com.apple.keylayout.US", "com.apple.keylayout.ABC"].contains(layoutID ?? "")
-        guard option, self == .sendsAlt || (self == .automatic && usLayout),
-              let withoutOption, !withoutOption.isEmpty else { return characters }
+    func text(characters: String?, option: Bool, withoutOption: String?, deviceModifiers: UInt = 0,
+              keyboardLayout: String? = nil) -> String? {
+        let sendsAlt = switch self {
+        case .automatic: keyboardLayout == "com.apple.keylayout.US" || keyboardLayout == "com.apple.keylayout.ABC"
+        case .composesCharacters: false
+        case .sendsAlt: true
+        case .leftSendsAlt: deviceModifiers & UInt(NX_DEVICELALTKEYMASK) != 0
+        case .rightSendsAlt: deviceModifiers & UInt(NX_DEVICERALTKEYMASK) != 0
+        }
+        guard sendsAlt, option, let withoutOption, !withoutOption.isEmpty else { return characters }
         return "\u{1b}" + withoutOption
     }
 }
@@ -228,6 +262,7 @@ final class PlatformRenderView: NSView {
     private var scrollRemainder: CGFloat = 0
     var input: ((String) -> Void)?
     var acceptsLocalPasteFiles = true
+    var uploadPaste: ((NSPasteboard) -> Bool)?
     var focus: (() -> Void)?
     var openRemoteLink: ((String) -> Void)?
     var copyOnSelection = false
@@ -588,8 +623,11 @@ final class PlatformRenderView: NSView {
 
     func paste(from pasteboard: NSPasteboard) {
         guard let input else { return }
-        Self.paste(from: pasteboard, acceptsLocalFiles: acceptsLocalPasteFiles,
-                   bracketed: surface?.bracketsPaste == true, in: window, input: input)
+        if !Self.paste(from: pasteboard, acceptsLocalFiles: acceptsLocalPasteFiles,
+                       bracketed: surface?.bracketsPaste == true, in: window, input: input),
+           !acceptsLocalPasteFiles {
+            _ = uploadPaste?(pasteboard)
+        }
     }
 
     @discardableResult
@@ -616,8 +654,7 @@ final class PlatformRenderView: NSView {
     static func pasteText(from pasteboard: NSPasteboard, acceptsLocalFiles: Bool) -> String? {
         if let text = pasteboard.string(forType: .string), !text.isEmpty { return text }
         guard acceptsLocalFiles else { return nil }
-        let files = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-                     as? [URL] ?? []).filter(\.isFileURL)
+        let files = pasteFiles(from: pasteboard)
         if !files.isEmpty { return files.map { quotedPath($0.path) }.joined(separator: " ") }
         guard let png = pasteboard.data(forType: .png), !png.isEmpty else { return nil }
         let templatePath = FileManager.default.temporaryDirectory.appendingPathComponent("spot-paste.XXXXXXXX").path
@@ -632,6 +669,11 @@ final class PlatformRenderView: NSView {
             try? FileManager.default.removeItem(at: directory)
             return nil
         }
+    }
+
+    static func pasteFiles(from pasteboard: NSPasteboard) -> [URL] {
+        (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+         as? [URL] ?? []).filter(\.isFileURL)
     }
 
     private static func quotedPath(_ path: String) -> String {

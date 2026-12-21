@@ -40,6 +40,9 @@ enum TerminalCharacterSpacingUnit: String, CaseIterable {
 
 struct TerminalFontOptions: Equatable {
     static let defaultFace = "Menlo-Regular"
+    static let pointSizes = 7...64
+    static let lineHeightAdjustments = 0...75
+    static let lineHeightStep = 5
 
     var ligatures = true
     var bold = true
@@ -52,6 +55,23 @@ struct TerminalFontOptions: Equatable {
     var fallbackFonts: [String] = []
     var baseItalic = false
     var weight = TerminalFontWeight.regular
+
+    static func installedFace(style: String, of name: String) -> String? {
+        guard !style.isEmpty, let family = NSFont(name: name, size: 12)?.familyName else { return nil }
+        for member in NSFontManager.shared.availableMembers(ofFontFamily: family) ?? [] {
+            guard member.count >= 2, let face = member[0] as? String, let label = member[1] as? String else { continue }
+            if [label, face].contains(where: { $0.caseInsensitiveCompare(style) == .orderedSame }) { return face }
+        }
+        return nil
+    }
+
+    static func reorderedFallbacks(_ fonts: [String], from index: Int, to target: Int) -> [String]? {
+        guard index != target, fonts.indices.contains(index), fonts.indices.contains(target) else { return nil }
+        var updated = fonts
+        let family = updated.remove(at: index)
+        updated.insert(family, at: target)
+        return updated
+    }
 
     func font(size: CGFloat, style: UInt16 = 0) -> NSFont {
         let name = switch style {
