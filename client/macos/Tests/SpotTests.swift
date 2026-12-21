@@ -467,6 +467,23 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .above), CGPoint(x: 16, y: 16))
     }
 
+    @MainActor
+    func testHorizontalToolbarHoverEntersAtEdgeAndStaysAcrossToolbar() {
+        let view = WorkspaceToolbarHoverView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        var changes: [Bool] = []
+        view.onChange = { changes.append($0) }
+        view.updateHover(CGPoint(x: 600, y: 395))
+        view.updateHover(CGPoint(x: 600, y: 416))
+        view.updateHover(CGPoint(x: 600, y: 395))
+        view.updateHover(CGPoint(x: 600, y: 370))
+        view.placement = .below
+        view.updateHover(CGPoint(x: 600, y: 4))
+        view.updateHover(CGPoint(x: 600, y: 25))
+        view.updateHover(nil)
+        XCTAssertEqual(changes, [true, false, true, false])
+        XCTAssertNil(view.hitTest(CGPoint(x: 600, y: 4)))
+    }
+
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let queue = try XCTUnwrap(device.makeCommandQueue())
