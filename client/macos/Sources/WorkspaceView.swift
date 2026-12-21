@@ -331,16 +331,7 @@ struct WorkspaceView: View {
                         workspace.sessionPicker = false
                         return nil
                     }
-                    if workspace.palette {
-                        guard let chord = ActionCatalog.chord(event),
-                              ShortcutPreferences.bindings(for: chord).contains(where: { $0.action == "client.palette.toggle" })
-                        else { return event }
-                        return workspace.perform("client.palette.toggle") ? nil : event
-                    }
-                    guard let chord = ActionCatalog.chord(event) else { return event }
-                    return ShortcutPreferences.bindings(for: chord).contains {
-                        workspace.perform($0.action, chord: $0.chord)
-                    } ? nil : event
+                    return workspace.performShortcut(event) ? nil : event
                 }
             }
         }

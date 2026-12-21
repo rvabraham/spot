@@ -4170,6 +4170,51 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testDefaultShortcutsDispatchWindowPaletteAndSidebarActions() throws {
+        final class Window: NSWindow {
+            var closes = 0
+            var fullscreenToggles = 0
+            override func performClose(_ sender: Any?) { closes += 1 }
+            override func toggleFullScreen(_ sender: Any?) { fullscreenToggles += 1 }
+        }
+        let suite = "SpotTests.ShortcutDispatch.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        func press(_ text: String, code: UInt16, flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: preferences)
+        }
+        XCTAssertFalse(try press("W", code: 13, flags: [.command, .shift]))
+        XCTAssertFalse(try press("f", code: 3, flags: [.command, .control]))
+
+        let window = Window(contentRect: CGRect(x: 0, y: 0, width: 640, height: 420),
+                            styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        workspace.window = window
+        XCTAssertTrue(try press("W", code: 13, flags: [.command, .shift]))
+        XCTAssertTrue(try press("f", code: 3, flags: [.command, .control]))
+        XCTAssertEqual(window.closes, 1)
+        XCTAssertEqual(window.fullscreenToggles, 1)
+
+        XCTAssertTrue(try press("P", code: 35, flags: [.command, .shift]))
+        XCTAssertTrue(workspace.palette)
+        XCTAssertFalse(try press("/", code: 44, flags: .command))
+        XCTAssertFalse(workspace.sidebar)
+        XCTAssertTrue(try press("P", code: 35, flags: [.command, .shift]))
+        XCTAssertFalse(workspace.palette)
+        XCTAssertTrue(try press("S", code: 1, flags: [.command, .shift]))
+        XCTAssertEqual(preferences.string(forKey: WorkspacePreference.toolbarPlacement), "left")
+        XCTAssertTrue(try press("/", code: 44, flags: .command))
+        XCTAssertTrue(workspace.sidebarFolded)
+        XCTAssertTrue(try press("f", code: 3, flags: [.command, .option]))
+        XCTAssertFalse(workspace.sidebarFolded)
+        XCTAssertEqual(workspace.tabFilterFocus, 1)
+    }
+
+    @MainActor
     func testSidebarFoldKeepsWindowWidthUnlessDisabled() throws {
         let suite = "SpotTests.Sidebar.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -276,6 +276,16 @@ extension Workspace {
     }
 
     @discardableResult
+    func performShortcut(_ event: NSEvent, preferences: UserDefaults = .standard) -> Bool {
+        guard let chord = ActionCatalog.chord(event) else { return false }
+        let bindings = ShortcutPreferences.bindings(for: chord, defaults: preferences)
+        if palette {
+            guard bindings.contains(where: { $0.action == "client.palette.toggle" }) else { return false }
+            return perform("client.palette.toggle", preferences: preferences)
+        }
+        return bindings.contains { perform($0.action, chord: $0.chord, preferences: preferences) }
+    }
+
     func perform(_ action: String, chord: String? = nil, value: String? = nil, pasteboard: NSPasteboard = .general,
                  preferences: UserDefaults = .standard) -> Bool {
         guard supports(action, chord: chord) else { return false }
