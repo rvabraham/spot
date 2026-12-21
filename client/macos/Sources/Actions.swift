@@ -720,9 +720,9 @@ private struct PalettePreference {
         },
         "client.setting.notifications.macos.terminal_notifications":
             toggle(NotificationPreference.terminalAlerts, initial: true, acceptsValue: true),
-        "client.setting.notifications.activity.system_notifications": toggle(NotificationPreference.activityAlerts, initial: true),
-        "client.setting.notifications.activity.dock_badge": toggle(NotificationPreference.badge, initial: true),
-        "client.setting.notifications.activity.sounds": toggle(NotificationPreference.sound, initial: true),
+        "client.setting.notifications.activity.system_notifications": toggle(NotificationPreference.activityAlerts, initial: true, acceptsValue: true),
+        "client.setting.notifications.activity.dock_badge": toggle(NotificationPreference.badge, initial: true, acceptsValue: true),
+        "client.setting.notifications.activity.sounds": toggle(NotificationPreference.sound, initial: true, acceptsValue: true),
         "client.setting.notifications.activity.tab_activity":
             toggle(WorkspacePreference.showsTabActivity, initial: WorkspacePreference.showsTabActivityDefault),
         "client.setting.notifications.activity.idle_in_activity":

@@ -24,6 +24,7 @@ struct SSHRemoteHost: Codable, Identifiable, Equatable {
     var icon: Icon?
 
     var displayIcon: Icon { icon ?? .globe }
+    var isPaired: Bool { address.scheme == "pair" }
 
     var title: String {
         if !name.isEmpty { return name }
@@ -90,6 +91,11 @@ final class RemoteHosts: ObservableObject {
 
     func save(_ draft: Draft) throws {
         let raw = draft.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: raw), let address = Self.pairedEndpoint(url) {
+            let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            try savePaired(address, name: name, id: draft.id, icon: draft.icon)
+            return
+        }
         guard var parts = URLComponents(string: raw),
               parts.scheme?.lowercased() == "ssh",
               let host = parts.host, !host.isEmpty, !host.hasPrefix("-"),
@@ -110,6 +116,34 @@ final class RemoteHosts: ObservableObject {
         }
         else { updated.append(hostRecord) }
         try store(updated)
+    }
+
+    static func pairedEndpoint(_ url: URL) -> URL? {
+        guard url.scheme == "pair", let host = url.host, host.utf8.count == 32,
+              host.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              url.absoluteString == "pair://\(host)" else { return nil }
+        return url
+    }
+
+    @discardableResult
+    func savePaired(_ endpoint: URL, name: String, id: UUID? = nil,
+                    icon: SSHRemoteHost.Icon? = nil) throws -> SSHRemoteHost {
+        guard let address = Self.pairedEndpoint(endpoint) else { throw SpotError.message("Invalid paired-device address.") }
+        var updated = hosts
+        let previous = updated.first { $0.address == address }
+        if let id, let previous, previous.id != id {
+            throw SpotError.message("This paired device already has a saved host.")
+        }
+        let record = SSHRemoteHost(id: id ?? previous?.id ?? UUID(), address: address,
+                                   name: name, icon: icon ?? previous?.icon)
+        if let index = updated.firstIndex(where: { $0.id == record.id }) {
+            if updated[index].address != address { failures[record.id] = nil }
+            updated[index] = record
+        } else {
+            updated.append(record)
+        }
+        try store(updated)
+        return record
     }
 
     private func store(_ updated: [SSHRemoteHost]) throws {
@@ -233,7 +267,7 @@ struct RemoteHostEditor: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local.")
+                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local, or a paired-device address.")
                     .font(.system(size: 11))
                     .foregroundStyle(error == nil ? footnoteColor : .red)
                     .padding(.leading, 10)

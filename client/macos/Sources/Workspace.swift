@@ -411,7 +411,7 @@ final class Workspace: ObservableObject {
     private var sharedRemoteHost: UUID?
     private var creatingLocalSession = false
     private(set) var startupRemoteHost: UUID?
-    private var modifying = false
+    @Published private(set) var modifying = false
     private var tabRefreshTask: DispatchWorkItem?
     private var sidebarRefreshTask: DispatchWorkItem?
     private var dirtySidebarSessions = Set<String>()
@@ -702,19 +702,28 @@ final class Workspace: ObservableObject {
         let agentSocket = preferences.string(forKey: SSHAgentChoice.socketPreferenceKey) ?? ""
         worker.async { [weak self, runtime, sshKnownHosts] in
             let result = Result {
-                let endpoint = try SSHEndpoint(host.address)
-                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password,
-                                                       agentSocket: agent.customSocket(agentSocket)) { [weak self] challenge, reply in
-                    DispatchQueue.main.async {
-                        guard let self else { reply(nil); return }
-                        self.sshChallenge = challenge
-                        self.sshReply = reply
-                        if background && !self.palette {
-                            self.sshChallengeNotice = true
-                        } else {
-                            self.palette = true
-                        }
+                let transport: RemoteTransport
+                if host.isPaired {
+                    guard let state = runtime.server?.pairingState else {
+                        throw SpotError.message("Start Spot Server to connect a paired device.")
                     }
+                    transport = .paired(try PairedRemoteTransport(
+                        helper: PairingInvitation.helper(in: runtime.bundle), state: state, endpoint: host.address))
+                } else {
+                    let endpoint = try SSHEndpoint(host.address)
+                    transport = .ssh(try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password,
+                                                           agentSocket: agent.customSocket(agentSocket)) { [weak self] challenge, reply in
+                        DispatchQueue.main.async {
+                            guard let self else { reply(nil); return }
+                            self.sshChallenge = challenge
+                            self.sshReply = reply
+                            if background && !self.palette {
+                                self.sshChallengeNotice = true
+                            } else {
+                                self.palette = true
+                            }
+                        }
+                    })
                 }
                 return try runtime.openRemote(transport, resuming: resuming ? currentSession : nil,
                                               onDisconnect: { [weak self] in
@@ -756,6 +765,10 @@ final class Workspace: ObservableObject {
                     self.reconnectFailures += 1
                     self.reconnectError = error.localizedDescription
                     self.scheduleRemoteRetry(host, password: password)
+                case let .failure(error) where resuming && host.isPaired:
+                    self.reconnectFailures += 1
+                    self.reconnectError = error.localizedDescription
+                    self.scheduleRemoteRetry(host, password: nil)
                 case let .failure(error):
                     self.remoteHosts.recordFailure(error.localizedDescription, for: host)
                     self.remoteSignIn = .failed(host, error.localizedDescription)
@@ -834,7 +847,10 @@ final class Workspace: ObservableObject {
         })
     }
 
-    var canForwardPort: Bool { currentRemoteHost != nil && reconnectingHost == nil && !modifying }
+    var canForwardPort: Bool {
+        remoteHosts.hosts.contains { $0.id == currentRemoteHost && !$0.isPaired } &&
+            reconnectingHost == nil && !modifying
+    }
 
     var forwardHostTitle: String {
         remoteHosts.hosts.first { $0.id == currentRemoteHost }?.title ?? "the remote host"
@@ -1758,7 +1774,7 @@ final class Workspace: ObservableObject {
         private var localControl: ControlConnection?
         private weak var sessionEventsControl: ControlConnection?
         private var localSession = ""
-        private var remote: SSHRemoteTransport?
+        private var remote: RemoteTransport?
 
         init(bundle: Bundle, serverRoot: URL?) {
             self.bundle = bundle
@@ -1854,11 +1870,11 @@ final class Workspace: ObservableObject {
             return try createSession(label: label)
         }
 
-        func windowSource() -> (server: LocalSpotServer?, remote: SSHRemoteTransport?, localSession: String) {
+        func windowSource() -> (server: LocalSpotServer?, remote: RemoteTransport?, localSession: String) {
             (server, remote, localSession.isEmpty ? session : localSession)
         }
 
-        func startAdditionalWindow(from source: (server: LocalSpotServer?, remote: SSHRemoteTransport?, localSession: String),
+        func startAdditionalWindow(from source: (server: LocalSpotServer?, remote: RemoteTransport?, localSession: String),
                                    sessionID: String?, remote: Bool, creatingLocalSession: Bool,
                                    onDisconnect: @escaping () -> Void,
                                    onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
@@ -1926,7 +1942,7 @@ final class Workspace: ObservableObject {
             return try createSession()
         }
 
-        func openRemote(_ transport: SSHRemoteTransport, resuming sessionID: String?,
+        func openRemote(_ transport: RemoteTransport, resuming sessionID: String?,
                         onDisconnect: @escaping () -> Void,
                         onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
             let next = try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
@@ -1967,12 +1983,12 @@ final class Workspace: ObservableObject {
         }
 
         func forwardPort(_ target: SSHForwardTarget) throws -> SSHPortForward {
-            guard let remote else { throw SpotError.message("No SSH connection.") }
+            guard case let .ssh(remote) = remote else { throw SpotError.message("No SSH connection.") }
             return try remote.forward(target)
         }
 
         func closePortForward(_ forward: SSHPortForward) throws {
-            guard let remote else { throw SpotError.message("No SSH connection.") }
+            guard case let .ssh(remote) = remote else { throw SpotError.message("No SSH connection.") }
             try remote.closeForward(forward)
         }
 

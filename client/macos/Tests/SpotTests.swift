@@ -233,6 +233,32 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPairedHostURLsAndPersistence() throws {
+        let suite = "SpotTests.pairing.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        let endpoint = try XCTUnwrap(URL(string: "pair://0123456789abcdef0123456789abcdef"))
+        XCTAssertEqual(RemoteHosts.pairedEndpoint(endpoint), endpoint)
+        for suffix in ["/", "?a=x", "#fragment", ":99"] {
+            XCTAssertNil(RemoteHosts.pairedEndpoint(try XCTUnwrap(URL(string: endpoint.absoluteString + suffix))))
+        }
+        let invitation = try XCTUnwrap(URL(string: "spot://pair?a=a%2Bb&t=token&n=Lab%20Mac"))
+        XCTAssertEqual(PairingInvitation.link(from: invitation), "rex://pair?a=a%2Bb&t=token&n=Lab%20Mac")
+        XCTAssertNil(PairingInvitation.link(from: endpoint))
+        let first = try hosts.savePaired(endpoint, name: "Lab")
+        let again = try hosts.savePaired(endpoint, name: "Lab Mac")
+        XCTAssertTrue(again.isPaired)
+        XCTAssertEqual(again.id, first.id)
+        XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, [again])
+    }
+
+    func testRevealedToolbarControlSizes() {
+        XCTAssertEqual(WorkspaceView.hoverControlSize(), CGSize(width: 36, height: 32))
+        XCTAssertEqual(WorkspaceView.hoverControlSize(compact: true), CGSize(width: 36, height: 30))
+    }
+
+    @MainActor
     func testLiveTerminalSchedulesMetalFramesOnAttachAndResize() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
@@ -3199,6 +3225,18 @@ final class SpotTests: HelperOwningTestCase {
             creditPaletteEffects(action)
         }
         let volume = "client.setting.notifications.activity.sound_volume"
+        for (suffix, key) in [("system_notifications", NotificationPreference.activityAlerts),
+                              ("dock_badge", NotificationPreference.badge),
+                              ("sounds", NotificationPreference.sound)] {
+            let action = "client.setting.notifications.activity.\(suffix)"
+            XCTAssertTrue(workspace.perform(action, value: "false", preferences: defaults))
+            XCTAssertTrue(workspace.perform(action, value: "false", preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+            XCTAssertFalse(workspace.perform(action, value: "invalid", preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+            XCTAssertTrue(workspace.perform(action, value: "true", preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, true)
+        }
         XCTAssertTrue(workspace.perform(volume, value: "reset", preferences: defaults))
         XCTAssertNil(defaults.object(forKey: NotificationPreference.volume))
         XCTAssertTrue(workspace.perform(volume, value: "increase 2", preferences: defaults))
