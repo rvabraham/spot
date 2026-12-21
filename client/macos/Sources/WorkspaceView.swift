@@ -920,14 +920,16 @@ struct WorkspaceView: View {
         let paneBackground = glassTint > 0
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
+        let compact = (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact"
         let titleInset: CGFloat = toolbarPlacement == .right && !fullScreen && workspace.tab?.tree.panes.first?.id == pane.id
-            ? 94 : 9
+            ? 94 : 14
         return VStack(alignment: .leading, spacing: 0) {
             if showsPaneHeaders || workspace.revealedPaneHeader == pane.id
                 || (paneHeaderVisibility == "onHover" && hoveredPane == pane.id) {
                 PaneHeader(pane: pane, tint: tintPaneHeader) {
                     HStack(spacing: 7) {
                         PaneTitle(pane: pane)
+                            .padding(.top, compact ? 0 : 6)
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) {
                                 workspace.focus(pane.id)
@@ -951,7 +953,7 @@ struct WorkspaceView: View {
                     }
                     .padding(.leading, titleInset)
                     .padding(.trailing, 9)
-                    .frame(height: Self.paneHeaderHeight(compact: (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact"))
+                    .frame(height: Self.paneHeaderHeight(compact: compact))
                     .contentShape(Rectangle())
                     .onTapGesture { workspace.focus(pane.id) }
                     .contextMenu {
