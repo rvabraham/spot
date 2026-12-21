@@ -666,6 +666,45 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testPaletteScrollActionsMoveTheTerminalViewport() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let pane = try XCTUnwrap(workspace.activePane)
+        let surface = try XCTUnwrap(pane.surface)
+        func text() -> String {
+            var result = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in result += cell }
+            return result
+        }
+        workspace.terminal("write", pane: pane.id, args: [
+            "data": "for i in {1..120}; do printf 'SCROLL_ROW_%03d\\n' \"$i\"; done\r"
+        ])
+        waitFor { text().contains("SCROLL_ROW_120") && !text().contains("SCROLL_ROW_001") }
+        let bottom = text()
+        XCTAssertTrue(workspace.perform("client.scroll.page_up"))
+        let previous = text()
+        XCTAssertNotEqual(previous, bottom)
+        XCTAssertFalse(previous.contains("SCROLL_ROW_120"))
+        XCTAssertTrue(workspace.perform("client.scroll.page_down"))
+        XCTAssertEqual(text(), bottom)
+        XCTAssertTrue(workspace.perform("client.scroll.top"))
+        XCTAssertTrue(text().contains("SCROLL_ROW_001"))
+        XCTAssertFalse(text().contains("SCROLL_ROW_120"))
+        XCTAssertTrue(workspace.perform("client.scroll.bottom"))
+        XCTAssertEqual(text(), bottom)
+        creditPaletteEffects("client.scroll.page_up", "client.scroll.page_down", "client.scroll.top", "client.scroll.bottom")
+    }
+
+    @MainActor
     func testActivityReceivesPrivateTerminalStatusAndClear() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

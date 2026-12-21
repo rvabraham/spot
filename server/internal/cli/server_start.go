@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 type serverStartOptions struct {
@@ -111,39 +111,14 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	defer cancel()
 	readStatus := func() (json.RawMessage, error) { return control.CallUnix(ctx, socket, "server.status", nil) }
 	raw, err := readStatus()
-	started := false
+	started := missingServerSocket(err)
 	if err != nil {
-		if !missingServerSocket(err) {
+		if !started {
 			return err
 		}
-		child, err := launchFixtureServer(socket, opts)
+		raw, err = startServerAndReadStatus(ctx, socket, opts)
 		if err != nil {
 			return err
-		}
-		done := make(chan error, 1)
-		go func() { done <- child.Wait() }()
-		tick := time.NewTicker(20 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case err = <-done:
-				return fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(serverLogPath(opts.stateDir, socket)))
-			case <-ctx.Done():
-				_ = child.Process.Kill()
-				return fmt.Errorf("starting the server: %w", ctx.Err())
-			case <-tick.C:
-				raw, err = readStatus()
-				if err != nil {
-					continue
-				}
-			}
-			var report statusReport
-			if err = json.Unmarshal(raw, &report); err != nil || report.PID != child.Process.Pid {
-				_ = child.Process.Kill()
-				return errors.New("starting the server: unexpected server PID")
-			}
-			started = true
-			break
 		}
 	}
 	if !started {
@@ -169,6 +144,37 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Spot server running at %s (pid %d)\n", address, report.PID)
 	return err
+}
+
+func startServerAndReadStatus(ctx context.Context, socket string, opts serverStartOptions) (json.RawMessage, error) {
+	child, err := launchFixtureServer(socket, opts)
+	if err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return nil, fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(serverLogPath(opts.stateDir, socket)))
+		case <-ctx.Done():
+			_ = child.Process.Kill()
+			return nil, fmt.Errorf("starting the server: %w", ctx.Err())
+		case <-tick.C:
+			raw, err := control.CallUnix(ctx, socket, "server.status", nil)
+			if err != nil {
+				continue
+			}
+			var report statusReport
+			if err := json.Unmarshal(raw, &report); err != nil || report.PID != child.Process.Pid {
+				_ = child.Process.Kill()
+				return nil, errors.New("starting the server: unexpected server PID")
+			}
+			return raw, nil
+		}
+	}
 }
 
 func launchFixtureServer(socket string, opts serverStartOptions) (*exec.Cmd, error) {

@@ -259,23 +259,19 @@ struct SpotSettingsView: View {
     @ViewBuilder private var detail: some View {
         switch destination {
         case .server:
-            section("Tailscale") {
-                card { row("Tailscale") { Text("Not configured").foregroundStyle(.secondary) } }
-            }
-            section("Server Version") {
-                card {
-                    row("Installed") {
-                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Bundled with Spot")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            section("Pair from Another Device") {
-                card { row("Set Up Required") { Text("No remote address").foregroundStyle(.secondary) } }
-            }
             card {
-                row("Spot Server") {
-                    Text(serverStatus == nil ? "Not connected" : "Running").foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Image(systemName: SettingsDestination.server.systemImage)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(iconColor(.server).gradient, in: Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Spot Server").font(.system(size: 13, weight: .semibold))
+                        Text(serverStatus == nil ? "Not connected" : "Running")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
                     Button("Server details") { showServerDetails.toggle() }
                         .disabled(serverStatus == nil)
                         .popover(isPresented: $showServerDetails) {
@@ -287,6 +283,31 @@ struct SpotSettingsView: View {
                             }
                         }
                 }
+                .frame(minHeight: 56)
+            }
+            section("Pair from Another Device") {
+                card {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Set Up Required").font(.system(size: 13, weight: .medium))
+                        Text("Sign in to Tailscale to get a remote address.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
+                }
+            }
+            section("Server Version") {
+                card {
+                    row("Installed") {
+                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Bundled with Spot")
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("Bundled with Spot.").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 8)
+                }
+            }
+            section("Tailscale") {
+                card { row("Tailscale") { Text("Not configured").foregroundStyle(.secondary) } }
             }
         case .general:
             card {
