@@ -16,6 +16,9 @@ struct DefaultShortcut: Decodable {
 
 enum ShortcutPreferences {
     static let key = "Workspace.shortcutOverrides"
+    static let recordable = ActionCatalog.shortcuts + [
+        DefaultShortcut(chord: "", action: "client.version.copy", evidence: "Recordable in Settings")
+    ]
 
     static func overrides(from data: Data?) -> [String: String] {
         guard let data else { return [:] }
@@ -27,7 +30,7 @@ enum ShortcutPreferences {
     }
 
     static func record(_ chord: String, for shortcut: DefaultShortcut, defaults: UserDefaults = .standard) -> Bool {
-        guard !ActionCatalog.shortcuts.contains(where: {
+        guard !recordable.contains(where: {
             $0.preferenceID != shortcut.preferenceID && self.chord(for: $0, defaults: defaults) == chord
         }) || chord == shortcut.chord else { return false }
         var overrides = overrides(from: defaults.data(forKey: key))
@@ -39,7 +42,8 @@ enum ShortcutPreferences {
 
     static func bindings(for chord: String, defaults: UserDefaults = .standard) -> [DefaultShortcut] {
         let overrides = overrides(from: defaults.data(forKey: key))
-        return ActionCatalog.shortcuts.filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
+        guard !chord.isEmpty else { return [] }
+        return recordable.filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
     }
 }
 

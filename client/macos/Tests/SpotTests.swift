@@ -178,6 +178,17 @@ final class SpotTests: XCTestCase {
         XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket(""))
     }
 
+    func testInitiallyUnboundShortcutCanBeRecordedAndDispatched() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shortcut = try XCTUnwrap(ShortcutPreferences.recordable.first { $0.action == "client.version.copy" })
+        XCTAssertTrue(ShortcutPreferences.chord(for: shortcut, defaults: defaults).isEmpty)
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "", defaults: defaults).isEmpty)
+        XCTAssertTrue(ShortcutPreferences.record("ctrl+shift+9", for: shortcut, defaults: defaults))
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).map(\.action), [shortcut.action])
+    }
+
     func testImportedThemeValidatesAndPersistsColors() throws {
         let data = Data(#"{"name":"Studio","background":0,"foreground":16777215,"palette":[0,1,2,3,4,5,6,7]}"#.utf8)
         let theme = try SettingsTheme.importing(data)

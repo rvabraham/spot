@@ -1156,12 +1156,12 @@ struct SpotSettingsView: View {
                             ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
                                 if index > 0 { rule }
                                 row(title) {
-                                    Button("Record Shortcut") {}
+                                Button("Record Shortcut") {}
                                         .buttonStyle(.plain)
                                         .frame(width: 160, height: 24)
                                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
                                         .disabled(true)
-                                        .accessibilityLabel("Record Shortcut for \(title)")
+                                        .accessibilityLabel("Record a shortcut for \(title)")
                                 }
                             }
                         }
@@ -1181,7 +1181,8 @@ struct SpotSettingsView: View {
                                     .frame(height: 1)
                             }
                             row(entry.title) {
-                                Button(ActionCatalog.display(ShortcutPreferences.chord(for: entry.binding))) {
+                                let chord = ShortcutPreferences.chord(for: entry.binding)
+                                Button(chord.isEmpty ? "Record Shortcut" : ActionCatalog.display(chord)) {
                                     recordingShortcut = entry.binding
                                 }
                                     .buttonStyle(.plain)
@@ -1189,7 +1190,8 @@ struct SpotSettingsView: View {
                                     .frame(width: 160, height: 24)
                                     .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
                                                 in: RoundedRectangle(cornerRadius: 5))
-                                    .accessibilityLabel("Change the shortcut for \(entry.title)")
+                                    .accessibilityLabel(chord.isEmpty ? "Record a shortcut for \(entry.title)" :
+                                        "Change the shortcut for \(entry.title)")
                             }
                         }
                     }
@@ -1353,7 +1355,7 @@ struct SpotSettingsView: View {
         let actions = Dictionary(uniqueKeysWithValues: ActionCatalog.actions.map { ($0.id, $0) })
         var names: [String] = []
         var groups: [String: [(title: String, binding: DefaultShortcut)]] = [:]
-        for shortcut in ActionCatalog.shortcuts {
+        for shortcut in ShortcutPreferences.recordable {
             guard let action = actions[shortcut.action],
                   shortcutSearch.isEmpty ||
                   "\(action.title) \(ShortcutPreferences.chord(for: shortcut))".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
