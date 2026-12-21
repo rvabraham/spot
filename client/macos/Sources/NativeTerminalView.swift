@@ -29,6 +29,8 @@ enum TerminalSelectionColor: String, CaseIterable {
     case theme = "Theme", cellForeground = "Cell Foreground", cellBackground = "Cell Background"
 
     static var choices: [(String, String)] { allCases.map { ($0.rawValue, $0.rawValue) } }
+    static let actionValues = ["theme": theme.rawValue, "cell_foreground": cellForeground.rawValue,
+                               "cell_background": cellBackground.rawValue]
 
     func resolve(theme: NSColor, foreground: NSColor, background: NSColor) -> NSColor {
         switch self {

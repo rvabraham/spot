@@ -806,6 +806,8 @@ struct SpotSettingsView: View {
     @State private var shortcutConflict = false
     @AppStorage(SSHAgentChoice.preferenceKey) private var sshAgent = SSHAgentChoice.system
     @AppStorage(SSHAgentChoice.socketPreferenceKey) private var sshAgentSocket = ""
+    @State private var sshAgentStatus: SSHAgentStatus?
+    @State private var sshAgentStatusRefresh = 0
     @State private var history: [SettingsDestination] = []
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
@@ -1646,6 +1648,18 @@ struct SpotSettingsView: View {
                             TextField("Socket path", text: $sshAgentSocket, prompt: Text("/path/to/agent.sock"))
                                 .labelsHidden().frame(width: 230)
                         }
+                    }
+                    rule
+                    row("SSH agent status") {
+                        Text(sshAgentStatus?.title ?? "Checking…").foregroundStyle(.secondary)
+                        Button("Check Again") { sshAgentStatusRefresh += 1 }
+                    }
+                    .task(id: "\(sshAgent.rawValue):\(sshAgent == .custom ? sshAgentSocket : ""):\(sshAgentStatusRefresh)") {
+                        sshAgentStatus = nil
+                        do { try await Task.sleep(for: .milliseconds(200)) }
+                        catch { return }
+                        let status = await sshAgent.status(sshAgentSocket)
+                        if !Task.isCancelled { sshAgentStatus = status }
                     }
                 }
             }
