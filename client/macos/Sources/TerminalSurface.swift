@@ -303,6 +303,20 @@ final class TerminalSurface {
                delta: Int(exactly: delta) ?? (delta < 0 ? -Int.max : Int.max))
     }
 
+    var bracketsPaste: Bool {
+        guard let terminal else { return false }
+        var mode = GhosttyTerminalModeConfig()
+        mode.mode = ghostty_mode_new(2004, false)
+        return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &mode) == GHOSTTY_SUCCESS && mode.value
+    }
+
+    var scrollbar: GhosttyTerminalScrollbar? {
+        guard let terminal else { return nil }
+        var scrollbar = GhosttyTerminalScrollbar()
+        return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &scrollbar) == GHOSTTY_SUCCESS
+            ? scrollbar : nil
+    }
+
     var hasSelection: Bool {
         guard let terminal else { return false }
         var selection = GhosttySelection()

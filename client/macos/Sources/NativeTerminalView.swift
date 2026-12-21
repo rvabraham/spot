@@ -137,6 +137,7 @@ struct NativeTerminalView: NSViewRepresentable {
                 view.input?($0)
             }
         }
+        view.acceptsLocalPasteFiles = workspace.currentRemoteHost == nil
         view.focus = { [weak workspace] in workspace?.focus(pane.id) }
         view.openRemoteLink = workspace.canForwardPort ? { [weak workspace] in workspace?.openRemoteLink($0) } : nil
         view.resize = { [weak workspace, weak pane] geometry in
@@ -186,6 +187,10 @@ enum TerminalCursorBlinkSpeed: String, CaseIterable {
 }
 
 final class PlatformRenderView: NSView {
+    private final class ScrollThumb: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
     static func cursorBlinkDelay(blinking: Bool, visible: Bool, speed: TerminalCursorBlinkSpeed = .normal) -> TimeInterval? {
         guard blinking else { return nil }
         return (visible ? 0.570 : 0.563) * speed.delayScale
@@ -220,6 +225,7 @@ final class PlatformRenderView: NSView {
     }
     private var scrollRemainder: CGFloat = 0
     var input: ((String) -> Void)?
+    var acceptsLocalPasteFiles = true
     var focus: (() -> Void)?
     var openRemoteLink: ((String) -> Void)?
     var copyOnSelection = false
@@ -247,6 +253,8 @@ final class PlatformRenderView: NSView {
     private var resizeUpdatePending = false
     private var cursorTimer: Timer?
     private var cursorBlinkVisible = true
+    private let scrollThumb = ScrollThumb()
+    private var hideScrollThumb: DispatchWorkItem?
 
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
@@ -346,6 +354,7 @@ final class PlatformRenderView: NSView {
 
     override func layout() {
         super.layout()
+        if !scrollThumb.isHidden, scrollThumb.superview != nil { updateScrollThumb() }
         requestRender()
         guard let geometry = gridGeometry else { return }
         DispatchQueue.main.async { [weak self] in self?.resize?(geometry) }
@@ -523,7 +532,33 @@ final class PlatformRenderView: NSView {
             scrollRemainder = 0
             delta = Int(event.scrollingDeltaY.rounded(.awayFromZero))
         }
-        if delta != 0 { surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, delta: -delta) }
+        guard delta != 0 else { return }
+        surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, delta: -delta)
+        updateScrollThumb()
+        hideScrollThumb?.cancel()
+        let hide = DispatchWorkItem { [weak self] in self?.scrollThumb.isHidden = true }
+        hideScrollThumb = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: hide)
+    }
+
+    private func updateScrollThumb() {
+        guard let scrollbar = surface?.scrollbar, scrollbar.total > scrollbar.len else {
+            scrollThumb.isHidden = true
+            return
+        }
+        if scrollThumb.superview == nil {
+            scrollThumb.wantsLayer = true
+            scrollThumb.layer?.cornerRadius = 3
+            addSubview(scrollThumb)
+        }
+        let trackHeight = max(0, bounds.height - 8)
+        let height = min(trackHeight, max(14, trackHeight * CGFloat(scrollbar.len) / CGFloat(scrollbar.total)))
+        let progress = CGFloat(scrollbar.offset) / CGFloat(scrollbar.total - scrollbar.len)
+        scrollThumb.frame = CGRect(x: bounds.maxX - 9, y: bounds.minY + 4 + (trackHeight - height) * progress,
+                                   width: 6, height: height)
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        scrollThumb.layer?.backgroundColor = NSColor(white: dark ? 1 : 0, alpha: 0.35).cgColor
+        scrollThumb.isHidden = false
     }
 
     override func keyDown(with event: NSEvent) {
@@ -545,7 +580,69 @@ final class PlatformRenderView: NSView {
     }
 
     @objc func paste(_ sender: Any?) {
-        if let text = NSPasteboard.general.string(forType: .string) { input?(text) }
+        paste(from: .general)
+    }
+
+    func paste(from pasteboard: NSPasteboard) {
+        guard let input else { return }
+        Self.paste(from: pasteboard, acceptsLocalFiles: acceptsLocalPasteFiles,
+                   bracketed: surface?.bracketsPaste == true, in: window, input: input)
+    }
+
+    @discardableResult
+    static func paste(from pasteboard: NSPasteboard, acceptsLocalFiles: Bool, bracketed: Bool,
+                      in window: NSWindow?, input: @escaping (String) -> Void) -> Bool {
+        guard let text = pasteText(from: pasteboard, acceptsLocalFiles: acceptsLocalFiles), !text.isEmpty,
+              let encoded = encodePaste(text, bracketed: bracketed) else { return false }
+        if !bracketed && text.utf8.contains(where: { $0 == 10 || $0 == 13 }) {
+            guard let window, window.attachedSheet == nil else { return false }
+            let alert = NSAlert()
+            alert.messageText = "Paste Multiple Lines?"
+            alert.informativeText = "Pasting this text may run commands in the terminal."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Paste")
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertSecondButtonReturn { input(encoded) }
+            }
+        } else {
+            input(encoded)
+        }
+        return true
+    }
+
+    static func pasteText(from pasteboard: NSPasteboard, acceptsLocalFiles: Bool) -> String? {
+        if let text = pasteboard.string(forType: .string), !text.isEmpty { return text }
+        guard acceptsLocalFiles else { return nil }
+        let files = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+                     as? [URL] ?? []).filter(\.isFileURL)
+        if !files.isEmpty { return files.map { quotedPath($0.path) }.joined(separator: " ") }
+        guard let png = pasteboard.data(forType: .png), !png.isEmpty else { return nil }
+        let templatePath = FileManager.default.temporaryDirectory.appendingPathComponent("spot-paste.XXXXXXXX").path
+        var template = Array(templatePath.utf8CString)
+        guard mkdtemp(&template) != nil else { return nil }
+        let directory = URL(fileURLWithPath: String(cString: template), isDirectory: true)
+        let image = directory.appendingPathComponent("Clipboard.png")
+        do {
+            try png.write(to: image)
+            return quotedPath(image.path)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            return nil
+        }
+    }
+
+    private static func quotedPath(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    static func encodePaste(_ text: String, bracketed: Bool) -> String? {
+        var bytes = text.utf8.map { CChar(bitPattern: $0) }
+        var output = [UInt8](repeating: 0, count: bytes.count + 12)
+        var length = 0
+        guard ghostty_paste_encode(&bytes, bytes.count, bracketed, &output, output.count, &length) == GHOSTTY_SUCCESS else {
+            return nil
+        }
+        return String(decoding: output.prefix(length), as: UTF8.self)
     }
 
     func clipboardTextForTerminal() -> String? {

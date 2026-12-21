@@ -281,6 +281,106 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testNativePasteReadsFileURLAndPNGWithoutPlainText() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let view = PlatformRenderView()
+        var input = [String]()
+        view.input = { input.append($0) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("Spot's file.txt")
+        let marker = "FILE_READ_\(UUID().uuidString.prefix(8))"
+        try Data((marker + "\n").utf8).write(to: file)
+        XCTAssertTrue(pasteboard.setString(file.absoluteString, forType: .fileURL))
+        view.paste(from: pasteboard)
+        XCTAssertEqual(input, ["'\(directory.path)/Spot'\\''s file.txt'"])
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        workspace.start()
+        let setupDeadline = Date().addingTimeInterval(8)
+        while workspace.activePane?.surface?.gridSize == nil, workspace.failure == nil, Date() < setupDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let pane = try XCTUnwrap(workspace.activePane)
+        let surface = try XCTUnwrap(pane.surface)
+        workspace.terminal("write", pane: pane.id, args: ["data": "cat -- \(try XCTUnwrap(input.first))\r"])
+        func visibleText() -> String {
+            var contents = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in contents += cell }
+            return contents
+        }
+        let readDeadline = Date().addingTimeInterval(8)
+        while !visibleText().contains(marker), workspace.failure == nil, Date() < readDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(visibleText().contains(marker))
+        pasteboard.clearContents()
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="))
+        XCTAssertTrue(pasteboard.setData(png, forType: .png))
+        view.paste(from: pasteboard)
+        let quoted = try XCTUnwrap(input.last)
+        XCTAssertTrue(quoted.hasPrefix("'") && quoted.hasSuffix("'"))
+        let image = URL(fileURLWithPath: String(quoted.dropFirst().dropLast()))
+        let temporary = image.deletingLastPathComponent()
+        guard temporary.lastPathComponent.hasPrefix("spot-paste.") else {
+            return XCTFail("Expected the PNG in a private paste directory")
+        }
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        XCTAssertEqual(try Data(contentsOf: image), png)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: temporary.path)[.posixPermissions] as? Int, 0o700)
+        view.acceptsLocalPasteFiles = false
+        view.paste(from: pasteboard)
+        XCTAssertEqual(input.count, 2)
+    }
+
+    @MainActor
+    func testNativePasteBracketsMultilineAndWheelShowsScrollThumb() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.activePane?.surface?.gridSize == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let surface = try XCTUnwrap(workspace.activePane?.surface)
+        try surface.append(Data((String(repeating: "history\r\n", count: 120) + "\u{1b}[?2004h").utf8))
+        let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        view.surface = surface
+        var input = [String]()
+        view.input = { input.append($0) }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertTrue(pasteboard.setString("one\ntwo", forType: .string))
+        view.paste(from: pasteboard)
+        XCTAssertEqual(input, ["\u{1b}[200~one\ntwo\u{1b}[201~"])
+        try surface.append(Data("\u{1b}[?2004l".utf8))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        window.orderFront(nil)
+        view.paste(from: pasteboard)
+        XCTAssertEqual(input.count, 1)
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+        XCTAssertEqual(input.count, 1)
+        view.paste(from: pasteboard)
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+        XCTAssertEqual(input.last, "one\rtwo")
+        let bottom = try XCTUnwrap(surface.scrollbar).offset
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                          wheel1: 15, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)))
+        view.scrollWheel(with: event)
+        let thumb = try XCTUnwrap(view.subviews.first)
+        XCTAssertFalse(thumb.isHidden)
+        let before = thumb.frame.minY
+        XCTAssertLessThan(try XCTUnwrap(surface.scrollbar).offset, bottom)
+        view.scrollWheel(with: event)
+        XCTAssertLessThan(thumb.frame.minY, before)
+    }
+
+    @MainActor
     func testNativeWindowSendsControlReturnAndNewlineToPTY() throws {
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
@@ -2250,8 +2350,17 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { workspace.tab?.tree.panes.map(\.id) == [pane] }
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        workspace.window = window
+        defer { window.close() }
+        window.orderFront(nil)
+        let surface = try XCTUnwrap(workspace.activePane?.surface)
+        try surface.append(Data("\u{1b}[?2004l".utf8))
         pasteboard.setString("printf '%s%s\\n' SPOT_ PASTE_MARKER\n", forType: .string)
         XCTAssertTrue(workspace.perform("pane.paste", pasteboard: pasteboard))
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
         waitFor {
             var text = ""
             workspace.activePane?.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
@@ -2976,6 +3085,7 @@ final class SpotTests: HelperOwningTestCase {
             ("client.setting.notifications.activity.system_notifications", NotificationPreference.activityAlerts, true),
             ("client.setting.notifications.activity.dock_badge", NotificationPreference.badge, true),
             ("client.setting.notifications.activity.sounds", NotificationPreference.sound, true),
+            ("client.setting.notifications.macos.terminal_notifications", NotificationPreference.terminalAlerts, true),
             ("client.setting.notifications.activity.tab_activity", WorkspacePreference.showsTabActivity, true),
             ("client.setting.notifications.activity.idle_in_activity", WorkspacePreference.showsIdleActivity, true),
             ("client.setting.interface.pane_padding.program_background", WorkspacePreference.tintsPanesWithProgramBackground, true),
@@ -2999,6 +3109,22 @@ final class SpotTests: HelperOwningTestCase {
             perform(action)
             XCTAssertEqual(defaults.object(forKey: key) as? Bool, initial, action)
         }
+        let terminalNotifications = "client.setting.notifications.macos.terminal_notifications"
+        XCTAssertTrue(workspace.perform(terminalNotifications, value: "false", preferences: defaults))
+        XCTAssertFalse(defaults.bool(forKey: NotificationPreference.terminalAlerts))
+        XCTAssertFalse(workspace.perform(terminalNotifications, value: "invalid", preferences: defaults))
+        XCTAssertFalse(defaults.bool(forKey: NotificationPreference.terminalAlerts))
+        XCTAssertTrue(workspace.perform(terminalNotifications, value: "true", preferences: defaults))
+        XCTAssertTrue(defaults.bool(forKey: NotificationPreference.terminalAlerts))
+        let placement = "client.setting.notifications.overview.position"
+        perform(placement)
+        XCTAssertEqual(defaults.string(forKey: NotificationPreference.position), NoticePosition.bottomLeft.rawValue)
+        XCTAssertTrue(workspace.perform(placement, value: "bottom_right", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: NotificationPreference.position), NoticePosition.bottomRight.rawValue)
+        XCTAssertFalse(workspace.perform(placement, value: "middle", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: NotificationPreference.position), NoticePosition.bottomRight.rawValue)
+        perform(placement)
+        XCTAssertEqual(defaults.string(forKey: NotificationPreference.position), NoticePosition.topLeft.rawValue)
         for (action, key, values) in [
             ("client.setting.interface.appearance.scheme", "Workspace.appearance", ["light", "dark", "system"]),
             ("client.setting.interface.appearance.style", WorkspacePreference.interfaceStyle, ["blendTheme", ""]),
