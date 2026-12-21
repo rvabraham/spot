@@ -766,7 +766,7 @@ final class SpotTests: XCTestCase {
                 for page in SettingsDestination.allCases {
                     let content = SpotSettingsView(destination: .constant(page), appearance: .constant(appearance),
                                                    fontSize: .constant(12), remoteHosts: RemoteHosts(defaults: defaults),
-                                                   serverStatus: status)
+                                                   serverStatus: status, updateServerChannel: { _ in })
                         .defaultAppStorage(defaults)
                         .environment(\.colorScheme, scheme)
                         .frame(width: 740, height: 520)

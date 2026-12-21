@@ -354,6 +354,9 @@ struct SpotSettingsView: View {
     @State private var confirmBundledServer = false
     @State private var confirmStopServer = false
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
+    @State private var showServerChannel = false
+    @State private var pendingServerChannel: ServerHelperCatalog.Channel?
+    @State private var submittedServerChannel: ServerHelperCatalog.Channel?
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -476,6 +479,42 @@ struct SpotSettingsView: View {
             Button("Stop Server", role: .destructive) { stopServer?() }
         } message: {
             Text("Stopping the server will stop running processes in all local sessions.")
+        }
+        .sheet(isPresented: $showServerChannel, onDismiss: {
+            confirmServerChannel = submittedServerChannel
+            pendingServerChannel = nil
+            submittedServerChannel = nil
+        }) {
+            VStack(spacing: 0) {
+                card {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Server Channel").font(.system(size: 13, weight: .medium))
+                            Text("Choose which server build to use.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("Server Channel", selection: $pendingServerChannel) {
+                            Text("Select…").tag(nil as ServerHelperCatalog.Channel?)
+                            ForEach(ServerHelperCatalog.Channel.allCases.reversed(), id: \.self) { channel in
+                                Text(channel.rawValue.capitalized).tag(Optional(channel))
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 98)
+                    }
+                    .frame(minHeight: 45)
+                }
+                .padding(20)
+                Divider()
+                Button("Done") {
+                    submittedServerChannel = pendingServerChannel
+                    showServerChannel = false
+                }
+                    .keyboardShortcut(.defaultAction)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(16)
+            }
+            .frame(width: 480)
         }
         .sheet(item: $hostEditor) { draft in
             RemoteHostEditor(draft: draft, save: remoteHosts.save)
@@ -716,15 +755,14 @@ struct SpotSettingsView: View {
                         Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
                             .font(.system(size: 13)).foregroundStyle(.secondary)
                         if updateServerChannel != nil {
-                            Menu("Server Channel", systemImage: "ellipsis.circle") {
-                                ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
-                                    Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
-                                }
+                            Button {
+                                showServerChannel = true
+                            } label: {
+                                Image(systemName: "info.circle").frame(width: 17, height: 17)
                             }
-                            .labelStyle(.iconOnly)
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
+                            .buttonStyle(.plain)
                             .accessibilityLabel("Server Channel")
+                            .help("Server Channel")
                             .confirmationDialog("Restart Spot Server?", isPresented: Binding(
                                 get: { confirmServerChannel != nil },
                                 set: { if !$0 { confirmServerChannel = nil } }
