@@ -456,6 +456,8 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.paneTopInset(placement: .left, fullScreen: false), 8)
         XCTAssertEqual(WorkspaceView.paneTopInset(placement: .right, fullScreen: false), 8)
         XCTAssertEqual(WorkspaceView.paneTopInset(placement: .below, fullScreen: true), 0)
+        XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .left), CGPoint(x: 18, y: 18))
+        XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .above), CGPoint(x: 16, y: 16))
     }
 
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {

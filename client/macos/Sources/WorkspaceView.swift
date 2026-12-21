@@ -59,7 +59,8 @@ struct WorkspaceView: View {
         .navigationTitle(workspace.windowTitle)
         .background {
             ZStack {
-                WorkspaceChrome(style: effectiveInterfaceStyle, workspace: workspace, windowTitle: workspace.windowTitle)
+                WorkspaceChrome(style: effectiveInterfaceStyle, workspace: workspace, windowTitle: workspace.windowTitle,
+                                trafficLightInset: isQuickTerminal || fullScreen ? nil : Self.trafficLightInset(placement: toolbarPlacement))
                 if customQuickTerminalStyle {
                     Color(nsColor: TerminalColors.background).opacity(1 - Double(quickTerminalTransparency) / 100)
                 } else if interfaceStyle == .glass {
@@ -311,6 +312,10 @@ struct WorkspaceView: View {
     static func paneTopInset(placement: WorkspaceToolbarPlacement, fullScreen: Bool) -> CGFloat {
         if placement.vertical { return 8 }
         return placement == .below && !fullScreen ? 28 : 0
+    }
+
+    static func trafficLightInset(placement: WorkspaceToolbarPlacement) -> CGPoint {
+        placement == .left ? CGPoint(x: 18, y: 18) : CGPoint(x: 16, y: 16)
     }
 
     private var showsToolbarWithoutHover: Bool {
@@ -1349,6 +1354,7 @@ private struct WorkspaceChrome: NSViewRepresentable {
     let style: SettingsInterfaceStyle
     let workspace: Workspace
     let windowTitle: String
+    let trafficLightInset: CGPoint?
 
     func makeNSView(context: Context) -> WorkspaceChromeView {
         let view = WorkspaceChromeView()
@@ -1360,11 +1366,15 @@ private struct WorkspaceChrome: NSViewRepresentable {
     func updateNSView(_ view: WorkspaceChromeView, context: Context) {
         view.style = style
         view.windowTitle = windowTitle
+        view.trafficLightInset = trafficLightInset
     }
 }
 
 final class WorkspaceChromeView: NSVisualEffectView {
     weak var workspace: Workspace?
+    var trafficLightInset: CGPoint? {
+        didSet { positionTrafficLights() }
+    }
     var windowTitle: String? {
         didSet { updateWindowTitle() }
     }
@@ -1377,6 +1387,27 @@ final class WorkspaceChromeView: NSVisualEffectView {
         workspace?.window = window
         applyStyle()
         updateWindowTitle()
+        positionTrafficLights()
+    }
+
+    override func layout() {
+        super.layout()
+        positionTrafficLights()
+    }
+
+    private func positionTrafficLights() {
+        guard let window, let trafficLightInset, !window.styleMask.contains(.fullScreen),
+              let content = window.contentView else { return }
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for (index, type) in buttons.enumerated() {
+            guard let button = window.standardWindowButton(type), let parent = button.superview else { continue }
+            let x = content.bounds.minX + trafficLightInset.x + 23 * CGFloat(index)
+            let y = content.isFlipped ? content.bounds.minY + trafficLightInset.y :
+                content.bounds.maxY - trafficLightInset.y - button.frame.height
+            let point = content.convert(NSPoint(x: x, y: y), to: parent)
+            let origin = NSPoint(x: point.x, y: point.y - (content.isFlipped == parent.isFlipped ? 0 : button.frame.height))
+            if button.frame.origin != origin { button.setFrameOrigin(origin) }
+        }
     }
 
     private func updateWindowTitle() {
