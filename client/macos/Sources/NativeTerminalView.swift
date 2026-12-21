@@ -214,7 +214,7 @@ final class PlatformRenderView: NSView {
     func resetCursorBlink() {
         updateCursorTimer(blinking: false)
         updateCursorTimer(blinking: cursorShouldBlink)
-        invalidateFrame()
+        requestRender()
     }
 
     override func viewDidChangeBackingProperties() {
