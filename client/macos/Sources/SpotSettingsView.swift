@@ -2617,6 +2617,7 @@ struct SpotSettingsView: View {
                             .accessibilityHidden(true)
                             TextField(spacingLabel, value: spacing, format: .number)
                                 .labelsHidden().textFieldStyle(.plain).frame(width: 28)
+                                .accessibilityLabel(spacingLabel)
                             Stepper(spacingLabel, value: spacing, in: characterSpacingUnit.range)
                                 .labelsHidden().controlSize(.mini)
                         }
