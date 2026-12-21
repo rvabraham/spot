@@ -146,6 +146,42 @@ struct AboutWindowAnchor: NSViewRepresentable {
     }
 }
 
+private struct PanePaddingColorPicker: NSViewRepresentable {
+    @Binding var extendsColors: Bool
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 13)
+        button.addItems(withTitles: ["Automatic", "Always"])
+        button.setAccessibilityLabel("Fill with program colors")
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.select(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.extendsColors = $extendsColors
+        button.selectItem(at: extendsColors ? 1 : 0)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(extendsColors: $extendsColors)
+    }
+
+    final class Coordinator: NSObject {
+        var extendsColors: Binding<Bool>
+
+        init(extendsColors: Binding<Bool>) {
+            self.extendsColors = extendsColors
+        }
+
+        @objc func select(_ sender: NSPopUpButton) {
+            extendsColors.wrappedValue = sender.indexOfSelectedItem == 1
+        }
+    }
+}
+
 private struct SettingsWindowTitle: NSViewRepresentable {
     let destination: SettingsDestination
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2287,8 +2323,13 @@ struct SpotSettingsView: View {
                     ), range: 0...40, symbol: "arrow.up.and.down")
                 }
                 rule
-                menu("Fill with program colors", $paddingColor, [("Automatic", ""), ("Always", "extend-always")],
-                     subtitle: "Extends background colors into the padding area.", borderless: true)
+                row("Fill with program colors", subtitle: "Extends background colors into the padding area.") {
+                    PanePaddingColorPicker(extendsColors: Binding(
+                        get: { paddingColor == "extend-always" },
+                        set: { paddingColor = $0 ? "extend-always" : "" }
+                    ))
+                    .frame(width: 110, height: 24)
+                }
                 rule
                 toggleRow("Include pane header", value: $tintPaneHeader,
                           subtitle: "Extends the background color into the pane headers.", controlSize: .mini)
