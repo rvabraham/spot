@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"strings"
 )
 
 type RemoteUnsupportedError struct {
@@ -21,12 +22,12 @@ func (e *RemoteUnsupportedError) Error() string {
 	if os == "" {
 		os = "an operating system that did not identify itself"
 	}
-	return fmt.Sprintf("%s runs %s. Setting up a Spot server over ssh works only on Linux so far. Nothing was changed", e.Host, os)
+	return fmt.Sprintf("This remote Spot operation is not supported on %s (%s). Nothing was changed", e.Host, os)
 }
 
 type HostInfo struct {
-	OS                                  string
-	UID                                 int
+	OS                                    string
+	UID                                   int
 	User, Sudo, Spot, UserSpot, Systemctl string
 }
 
@@ -118,15 +119,17 @@ func confirm(options RemoteOptions, action, host string) error {
 	return nil
 }
 
-func discoverLinux(ctx context.Context, runner RemoteRunner, host string) (HostInfo, error) {
+func discoverRemote(ctx context.Context, runner RemoteRunner, host string) (HostInfo, error) {
 	info, err := runner.Discover(ctx, host)
 	if err != nil {
 		return info, err
 	}
-	if info.OS != "Linux" && info.OS != "linux" {
+	switch strings.ToLower(info.OS) {
+	case "linux", "darwin":
+		return info, nil
+	default:
 		return info, &RemoteUnsupportedError{Host: host, OS: info.OS}
 	}
-	return info, nil
 }
 
 func ApplyRemote(ctx context.Context, runner RemoteRunner, host string, options RemoteOptions) (RemoteResult, error) {
@@ -135,7 +138,7 @@ func ApplyRemote(ctx context.Context, runner RemoteRunner, host string, options 
 	if err != nil {
 		return result, err
 	}
-	info, err := discoverLinux(ctx, remote.runner, host)
+	info, err := discoverRemote(ctx, remote.runner, host)
 	if err != nil {
 		return result, err
 	}
@@ -178,6 +181,8 @@ func ApplyRemote(ctx context.Context, runner RemoteRunner, host string, options 
 func (r *remote) check(info HostInfo, method Method) error {
 	host := r.host
 	switch {
+	case method == Package && strings.EqualFold(info.OS, "darwin"):
+		return fmt.Errorf("installing the Spot package on %s is not supported on macOS. Leave out --package to install Spot for your account alone", host)
 	case method == Package && info.UID != 0 && info.Sudo == "":
 		return fmt.Errorf("installing the Spot package on %s needs sudo, and %s does not have it. Log in as root, or leave out --package to install Spot for your account alone", host, host)
 	case method == User && info.Spot == "/usr/bin/spot":
@@ -193,9 +198,12 @@ func RemoveRemote(ctx context.Context, runner RemoteRunner, host string, options
 	if err != nil {
 		return result, err
 	}
-	info, err := discoverLinux(ctx, remote.runner, host)
+	info, err := discoverRemote(ctx, remote.runner, host)
 	if err != nil {
 		return result, err
+	}
+	if !strings.EqualFold(info.OS, "linux") {
+		return result, &RemoteUnsupportedError{Host: host, OS: info.OS}
 	}
 	result.HostInfo = info
 	result.Executable = info.UserSpot

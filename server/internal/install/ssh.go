@@ -164,7 +164,7 @@ func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method,
 	if method == User && after.UserSpot != "" {
 		executable = after.UserSpot
 	}
-	return executable, nil, nil
+	return executable, json.RawMessage("{}"), nil
 }
 
 func installError(host string, err error, detail string) error {

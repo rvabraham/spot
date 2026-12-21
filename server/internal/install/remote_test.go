@@ -103,6 +103,27 @@ func TestRemoteRejectionDoesNotMutate(t *testing.T) {
 	}
 }
 
+func TestDarwinRemoteUserUpdate(t *testing.T) {
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "fixture") }))
+	defer web.Close()
+	runner := &fakeRemote{os: "Darwin", info: HostInfo{UserSpot: "/Users/test/.local/bin/spot"}}
+	result, err := ApplyRemote(context.Background(), runner, "fixture", RemoteOptions{
+		Channel: "preview", ScriptURL: web.URL,
+		Ask: func(prompt string) (bool, error) { runner.steps = append(runner.steps, prompt); return true, nil },
+	})
+	if err != nil || result.Method != User || result.Server == nil || result.Server.HostID != "fixture" {
+		t.Fatalf("apply = %+v, %v", result, err)
+	}
+	if !slices.Equal(runner.steps, []string{"discover", "Update Spot on fixture?", "user", "preview", "fixture", "verify"}) {
+		t.Fatal(runner.steps)
+	}
+	runner.steps = nil
+	_, err = ApplyRemote(context.Background(), runner, "fixture", RemoteOptions{Package: true})
+	if err == nil || !strings.Contains(err.Error(), "not supported on macOS") || !slices.Equal(runner.steps, []string{"discover"}) {
+		t.Fatal(err, runner.steps)
+	}
+}
+
 func TestSSHHostProbeParsing(t *testing.T) {
 	host, err := parseHostInfo([]byte("banner\nos=Linux\nuid=1000\nuser=test\nspot=/bin/spot\nuser_spot=/home/test/.local/bin/spot\n"))
 	if err != nil || host.OS != "Linux" || host.UID != 1000 || host.Spot != "/bin/spot" || host.UserSpot != "/home/test/.local/bin/spot" {
