@@ -302,13 +302,14 @@ private struct RemoteHostReorderAccessibility: NSViewRepresentable {
 
     func updateNSView(_ view: RemoteHostReorderHandle, context: Context) {
         view.setAccessibilityLabel(title)
-        view.setAccessibilityCustomActions([("Move Up", moveUp), ("Move Down", moveDown)].compactMap { name, move in
+        let actions = [("Move Up", moveUp), ("Move Down", moveDown)].compactMap { name, move -> NSAccessibilityCustomAction? in
             guard let move else { return nil }
-            return NSAccessibilityCustomAction(name: name) { _ in
+            return NSAccessibilityCustomAction(name: name, handler: {
                 move()
                 return true
-            }
-        })
+            })
+        }
+        view.setAccessibilityCustomActions(actions)
     }
 }
 
