@@ -536,23 +536,25 @@ struct PaletteInput {
 
     private static func adjustableNumber(_ key: String, _ range: ClosedRange<Int>, step: Int = 1,
                                          initial: Double, offset: Double = 0, integerOnly: Bool = false,
-                                         prompt: String = "Enter a number, increase <steps>, decrease <steps>, or reset") -> Self {
-        Self(prompt: prompt) { text, _ in
+                                         prompt: String = "Enter a number, increase <steps>, decrease <steps>, or reset",
+                                         scale: Double = 1,
+                                         baseline: ((UserDefaults) -> Double)? = nil) -> Self {
+        Self(prompt: prompt, usingPreferences: { text, _, _ in
             let words = text.lowercased().split(whereSeparator: \.isWhitespace)
             if words == ["reset"] { return { $0.removeObject(forKey: key) } }
             let clamp: (Double) -> Double = { min(Double(range.upperBound), max(Double(range.lowerBound), $0)) }
             if words.count == 1, let value = Double(words[0]), value.isFinite {
                 guard !integerOnly || Int(words[0]) != nil else { return nil }
-                return { $0.set(clamp(value) + offset, forKey: key) }
+                return { $0.set(clamp(value * scale) / scale + offset, forKey: key) }
             }
             guard words.count == 2, let steps = Int(words[1]), steps >= 0,
                   words[0] == "increase" || words[0] == "decrease" else { return nil }
             let delta = Double(steps) * Double(step) * (words[0] == "increase" ? 1 : -1)
             return { defaults in
-                let current = defaults.object(forKey: key) as? Double ?? initial
-                defaults.set(clamp(current - offset + delta) + offset, forKey: key)
+                let current = baseline?(defaults) ?? defaults.object(forKey: key) as? Double ?? initial
+                defaults.set(clamp((current - offset) * scale + delta) / scale + offset, forKey: key)
             }
-        }
+        })
     }
 
     private static func theme(_ key: String, _ themes: [SettingsTheme]) -> Self {
@@ -624,6 +626,11 @@ struct PaletteInput {
             run: { $0.appUpdates?.setChannel($1) }),
         "pane.go_to_directory": terminalPath(prompt: "Enter a directory path", changeDirectory: true),
         "pane.insert_path": terminalPath(prompt: "Enter a path to insert", changeDirectory: false),
+        "client.setting.interface.window.sidebar_text_size": adjustableNumber(WorkspacePreference.sidebarTextSize,
+            SidebarTypography.range, initial: 13, baseline: {
+                SidebarTypography.pointSize($0.double(forKey: WorkspacePreference.sidebarTextSize),
+                                            system: SidebarTypography.systemPointSize($0))
+            }),
         "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),
         "client.setting.interface.pane_padding.vertical": number(WorkspacePreference.paddingY, 0...40),
         "client.setting.terminal.typography.size": adjustableNumber("Workspace.terminalFontPointSize",
@@ -657,6 +664,9 @@ struct PaletteInput {
         "client.setting.interface.tabs.count": setting(WorkspacePreference.tabIconCount, prompt: "Enter an icon count (0–5)") {
             Int($0).map { min(5, max(0, $0)) }
         },
+        "client.setting.interface.active_panes.active_border_opacity":
+            adjustableNumber(WorkspacePreference.paneBorderOpacity, 0...100, step: 5, initial: 1,
+                             prompt: "Enter an opacity from 0 to 1, increase <steps>, decrease <steps>, or reset", scale: 100),
         "client.setting.interface.inactive_panes.content_opacity": number(WorkspacePreference.inactiveContent, 0...1),
         "client.setting.interface.inactive_panes.surface_opacity": number(WorkspacePreference.inactiveSurface, 0...1),
         "client.setting.terminal.advanced_fonts.fallback_fonts":
@@ -871,7 +881,11 @@ private struct PalettePreference {
             defaults.set(!hover, forKey: WorkspacePreference.showsPaneHeaders)
         },
         "client.setting.interface.pane_padding.color": cycle(WorkspacePreference.terminalPaddingColor, ["", "extend-always"]),
-        "client.setting.interface.active_panes.active_border": toggle(WorkspacePreference.paneBorder, initial: false),
+        "client.setting.interface.active_panes.active_border": toggle(WorkspacePreference.paneBorder, initial: false, acceptsValue: true),
+        "client.setting.interface.active_panes.active_border_color":
+            select(WorkspacePreference.paneBorderColor, PaneHighlightColor.allCases.map(\.rawValue)),
+        "client.setting.interface.active_panes.active_border_animation":
+            select(WorkspacePreference.paneBorderTransition, PaneHighlightTransition.allCases.map(\.rawValue)),
         "client.setting.interface.splits_focus.autobalance": toggle("Workspace.balancesSplitsOnCreation", initial: true),
         "client.setting.themes.light.extended_palette": toggle("Workspace.lightUsesExtendedThemePalette", initial: true),
         "client.setting.themes.dark.extended_palette": toggle("Workspace.darkUsesExtendedThemePalette", initial: true),

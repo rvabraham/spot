@@ -4170,6 +4170,41 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testSidebarTypographyAndActivePaneHighlightPalettePreferences() throws {
+        let suite = "SpotTests.Interface.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let sidebar = "client.setting.interface.window.sidebar_text_size"
+        let highlight = "client.setting.interface.active_panes.active_border"
+        defaults.set(3, forKey: "NSTableViewDefaultSizeMode")
+        XCTAssertEqual(SidebarTypography.systemPointSize(defaults), 15)
+        XCTAssertTrue(workspace.perform(sidebar, value: "increase 1", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: WorkspacePreference.sidebarTextSize), 16)
+        XCTAssertTrue(workspace.perform(sidebar, value: "13", preferences: defaults))
+        XCTAssertEqual(SidebarTypography.pointSize(defaults.double(forKey: WorkspacePreference.sidebarTextSize), system: 15), 13)
+        XCTAssertTrue(workspace.perform(sidebar, value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: WorkspacePreference.sidebarTextSize))
+        XCTAssertEqual(SidebarTypography.pointSize(0, system: 15), 15)
+        XCTAssertTrue(workspace.perform(highlight, value: "true", preferences: defaults))
+        XCTAssertTrue(defaults.bool(forKey: WorkspacePreference.paneBorder))
+        XCTAssertTrue(workspace.perform(highlight + "_color", value: "blue", preferences: defaults))
+        XCTAssertFalse(workspace.perform(highlight + "_color", value: "orange", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.paneBorderColor), "blue")
+        XCTAssertTrue(workspace.perform(highlight + "_animation", value: "move", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.paneBorderTransition), "move")
+        XCTAssertTrue(workspace.perform(highlight + "_animation", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.paneBorderTransition), "off")
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "0.55", preferences: defaults))
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "increase 1", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: WorkspacePreference.paneBorderOpacity), 0.6, accuracy: 0.0001)
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "decrease 100", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: WorkspacePreference.paneBorderOpacity), 0)
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: WorkspacePreference.paneBorderOpacity))
+    }
+
+    @MainActor
     func testPaletteSettingValuesSetAndClampPersistedPreferences() throws {
         let suite = "SpotTests.Palette.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
