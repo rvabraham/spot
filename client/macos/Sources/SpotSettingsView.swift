@@ -2411,19 +2411,40 @@ struct SpotSettingsView: View {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], borderless: true)
                 rule
                 row("Pane style", minHeight: 40) {
-                    Picker("Pane style", selection: $quickDensity) {
-                        Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("")
-                        Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
+                    HStack(spacing: 1) {
+                        quickDensityOption("Comfortable", icon: "rectangle.grid.2x2", value: "", width: 116)
+                        quickDensityOption("Compact", icon: "rectangle.split.2x2", value: "compact", width: 95)
                     }
-                    .labelsHidden().pickerStyle(.segmented)
-                    .frame(width: 212)
+                    .background(.primary.opacity(0.05), in: Capsule())
                     .disabled(quickStyle != "custom")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Pane style")
                 }
                 rule
                 percent("Transparency", Binding(get: { Double(quickTransparency) / 100 },
                                                  set: { quickTransparency = Int(($0 * 100).rounded()) }))
             }
         }
+    }
+
+    private func quickDensityOption(_ title: String, icon: String, value: String, width: CGFloat) -> some View {
+        let selected = quickDensity == value
+        let enabled = quickStyle == "custom"
+        return Button {
+            quickDensity = value
+        } label: {
+            Label(title, systemImage: icon)
+                .foregroundStyle(.primary.opacity(enabled ? 1 : selected ? 0.32 : 0.18))
+                .frame(width: width, height: 28)
+                .background {
+                    if selected {
+                        Capsule().fill(Color.accentColor.opacity(enabled ? 0.65 : 0.24))
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func quickTerminalSize(_ stored: Binding<Int>, default fallback: Int) -> Binding<Double> {
