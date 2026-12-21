@@ -150,7 +150,8 @@ struct RemoteHostEditor: View {
             HStack(spacing: 18) {
                 Image(systemName: "globe").font(.system(size: 26)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .bold))
+                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text("Save an SSH address to connect from this Mac.")
                         .font(.system(size: 13)).foregroundStyle(footnoteColor)
                 }
@@ -160,18 +161,20 @@ struct RemoteHostEditor: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Text("Host Details").font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.leading, 10)
                 VStack(spacing: 0) {
                     field("URL") {
                         TextField("Host URL", text: $draft.address, prompt: Text("ssh://you@studio.local"))
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain)
+                            .accessibilityLabel("Host URL")
                             .focused($urlFocused)
                     }
                     Divider()
                     field("Name") {
                         TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
+                            .textFieldStyle(.plain)
+                            .accessibilityLabel("Host name")
                     }
                     Divider()
                     field("Icon") {
@@ -180,13 +183,15 @@ struct RemoteHostEditor: View {
                     }
                 }
                 .padding(.horizontal, 10)
+                .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 Text(error ?? "Enter an SSH login, such as ssh://you@studio.local.")
                     .font(.system(size: 11))
                     .foregroundStyle(error == nil ? footnoteColor : .red)
                     .padding(.leading, 10)
             }
-            .padding(20)
+            .padding([.horizontal, .top], 20)
+            .padding(.bottom, 16)
             Divider()
             HStack(spacing: 8) {
                 Spacer()
@@ -221,9 +226,10 @@ struct RemoteHostEditor: View {
     }
 
     private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 13) {
             Text(title).frame(width: 64, alignment: .leading)
             content()
+                .padding(.trailing, 5)
         }
         .font(.system(size: 13))
         .frame(height: 38)

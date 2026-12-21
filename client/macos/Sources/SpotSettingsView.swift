@@ -1159,6 +1159,7 @@ struct SpotSettingsView: View {
                             Text(status).font(.caption).foregroundStyle(.secondary).help(status)
                         }
                     }
+                    .accessibilityElement(children: .combine)
                     Spacer()
                     if let appUpdates {
                         appUpdateActions(appUpdates)
@@ -1196,6 +1197,7 @@ struct SpotSettingsView: View {
                                     .offset(x: 13, y: 28)
                                     .accessibilityHidden(true)
                             }
+                            .accessibilityElement(children: .contain)
                             VStack(alignment: .leading, spacing: 10) {
                                 appIconHeading("Alternates")
                                 HStack(spacing: 8) {
@@ -1205,15 +1207,17 @@ struct SpotSettingsView: View {
                                 }
                             }
                             .padding(.trailing, 10)
+                            .accessibilityElement(children: .contain)
                         }
                         .padding(5)
                         .padding(.bottom, 3)
+                        .offset(y: 2)
                     }
                     .scrollIndicators(.hidden)
                     .frame(height: 121)
                     rule
                     menu("Show app icon", $appIconVisibility, AppIconVisibility.allCases.map { ($0.rawValue, $0.rawValue) },
-                         roundIndicator: true)
+                         roundIndicator: true, popupTitlePadding: 48)
                         .help("With Menu bar only, the Dock icon is hidden only while all Spot windows are closed.")
                 }
             }
@@ -1337,13 +1341,17 @@ struct SpotSettingsView: View {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
                             settingsControlHeading("Color scheme")
+                                .accessibilityAddTraits(.isHeader)
                             HStack(alignment: .top, spacing: 13) {
                                 ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
                             }
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Color scheme")
                         Divider().frame(height: 106).padding(.leading, 2)
                         VStack(alignment: .leading, spacing: 8) {
                             settingsControlHeading("Interface style")
+                                .accessibilityAddTraits(.isHeader)
                             HStack(alignment: .top, spacing: 13) {
                                 appearanceOption("Classic", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
@@ -1360,6 +1368,8 @@ struct SpotSettingsView: View {
                                 }
                             }
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Interface style")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 5)
@@ -1838,7 +1848,7 @@ struct SpotSettingsView: View {
             appIcon = icon
             icon.apply()
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 7) {
                 HStack(spacing: 8) {
                     if icon == .system {
                         appIconPreview(.system)
@@ -1852,13 +1862,7 @@ struct SpotSettingsView: View {
                 .background {
                     previewBackdrop(radius: 14)
                 }
-                .overlay {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 16)
-                            .strokeBorder(Color.accentColor, lineWidth: 2)
-                            .padding(-4)
-                    }
-                }
+                .overlay { selectionOutline(selected, radius: 16, tint: .accentColor) }
                 Group {
                     if icon == .system {
                         let name = Text("Spot").fontWeight(.semibold).foregroundStyle(.primary)
@@ -1923,13 +1927,14 @@ struct SpotSettingsView: View {
     }
 
     private func appUpdateSettings(_ updates: AppUpdates) -> some View {
-        row("Update Channel", subtitle: updates.channel.detail) {
+        row("Update Channel", subtitle: updates.channel.detail, minHeight: 44, prominentSubtitle: true) {
             Picker("Update Channel", selection: Binding(get: { updates.channel }, set: { _ = updates.setChannel($0) })) {
                 ForEach(AppUpdates.Channel.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .labelsHidden().disabled(!updates.canChangeChannel)
+            .labelsHidden().frame(width: 96).disabled(!updates.canChangeChannel)
             Button { appUpdateAutomationVisible = true } label: {
                 Image(systemName: "info.circle").frame(width: 17, height: 17)
+                    .contentShape(Rectangle())
             }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Automatic Updates")
@@ -2091,15 +2096,11 @@ struct SpotSettingsView: View {
     private func appearanceOption<Preview: View>(_ title: String, selected: Bool, action: @escaping () -> Void,
                                                   @ViewBuilder preview: () -> Preview) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 preview()
                     .frame(width: 76, height: 60)
                     .background { previewBackdrop(radius: 12) }
-                    .overlay {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 15).strokeBorder(.blue, lineWidth: 2).padding(-4)
-                        }
-                    }
+                    .overlay { selectionOutline(selected, radius: 15, tint: .blue) }
                 Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
@@ -2239,20 +2240,19 @@ struct SpotSettingsView: View {
             card {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 8) {
-                        ForEach(Array(choices.enumerated()), id: \.element.id) { index, theme in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(index == 0 ? "Default" : index == 1 ? "Built-in" : " ")
-                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                                    .accessibilityAddTraits(.isHeader)
-                                    .accessibilityHidden(index > 1)
-                                themeButton(theme, selection: selection)
-                            }
-                            if index == 0 {
-                                Divider().frame(height: 44).padding(.horizontal, 4).padding(.top, 34)
+                        if let defaultTheme = choices.first {
+                            themeGroup("Default") { themeButton(defaultTheme, selection: selection) }
+                            Divider().frame(height: 44).padding(.horizontal, 4).padding(.top, 36)
+                            themeGroup("Built-in") {
+                                HStack(spacing: 8) {
+                                    ForEach(choices.dropFirst()) { theme in
+                                        themeButton(theme, selection: selection)
+                                    }
+                                }
                             }
                         }
                     }
-                    .padding(.top, 13).padding(.bottom, 9).padding(.horizontal, 5)
+                    .padding(.top, 11).padding(.bottom, 9).padding(.horizontal, 5)
                 }
                 .scrollIndicators(.hidden)
                 rule
@@ -2274,6 +2274,15 @@ struct SpotSettingsView: View {
             .accessibilityLabel(dark ? "New Dark Theme" : "New Light Theme")
             .padding(.trailing, 10)
         }
+    }
+
+    private func themeGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
+        .accessibilityElement(children: .contain)
     }
 
     private func createTheme() {
@@ -2352,11 +2361,7 @@ struct SpotSettingsView: View {
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    if selected {
-                        RoundedRectangle(cornerRadius: 15)
-                            .strokeBorder(Color.accentColor, lineWidth: 2)
-                            .padding(-4)
-                    }
+                    selectionOutline(selected, radius: 15, tint: .accentColor)
                 }
                 Text(theme.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
@@ -2366,6 +2371,17 @@ struct SpotSettingsView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.name) theme")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color) -> some View {
+        Canvas { context, size in
+            guard selected else { return }
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: -3, dy: -3)
+            context.stroke(Path(roundedRect: rect, cornerRadius: radius - 1), with: .color(tint), lineWidth: 2)
+        }
+        .padding(-4)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 
     private func typographyControl<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -2850,15 +2866,17 @@ struct SpotSettingsView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, 6)
+                .padding(.trailing, 4)
             }
             Button { hostEditor = .init(host) } label: {
                 Image(systemName: "info.circle").font(.system(size: 18)).foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Edit \(host.title)")
+            .accessibilityLabel("Host Details")
         }
         .padding(.leading, 28)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(host.title)
         .frame(height: 51)
     }
 
