@@ -26,6 +26,7 @@ type PendingBlock struct {
 	BlockID apitypes.BlockID
 	session *Session
 	record  BlockRecord
+	factory BlockFactory
 	done    chan struct{}
 	cancel  context.CancelFunc
 	block   *Block
@@ -46,7 +47,7 @@ func (b *Block) neverStarts() bool {
 	return b.impl == nil && s.creators[b.creatorName] == nil
 }
 
-func (s *Session) registerPending(record BlockRecord) (*PendingBlock, error) {
+func (s *Session) registerPending(record BlockRecord, factory BlockFactory) (*PendingBlock, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state != 0 {
@@ -55,7 +56,7 @@ func (s *Session) registerPending(record BlockRecord) (*PendingBlock, error) {
 	if s.blocks[record.BlockID] != nil || s.pendingBlocks[record.BlockID] != nil {
 		return nil, validationErrorf("duplicate block %s", record.BlockID)
 	}
-	p := &PendingBlock{BlockID: record.BlockID, session: s, record: record, done: make(chan struct{})}
+	p := &PendingBlock{BlockID: record.BlockID, session: s, record: record, factory: factory, done: make(chan struct{})}
 	s.pendingBlocks[p.BlockID] = p
 	return p, nil
 }
@@ -70,7 +71,7 @@ func (p *PendingBlock) Start(ctx context.Context) (*Block, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	p.cancel = cancel
 	s.mu.Unlock()
-	block, err := s.registerBlock(ctx, p.record)
+	block, err := s.registerBlock(ctx, p.record, p.factory)
 	cancel()
 	s.mu.Lock()
 	if s.pendingBlocks[p.BlockID] == p {

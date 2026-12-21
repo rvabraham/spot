@@ -967,6 +967,72 @@ func TestRunAndSplitWait(t *testing.T) {
 	}
 }
 
+func TestRunWaitOnHost(t *testing.T) {
+	dir, err := os.MkdirTemp("", "spot-remote-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "guest.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	authorize := func(*http.Request) bool { return true }
+	guest, guestHandler, err := control.NewSessionControlRevision(authorize, control.PreviewRevision, control.TerminalCreator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guest.Close()
+	guestServer := &http.Server{Handler: guestHandler}
+	defer guestServer.Close()
+	go guestServer.Serve(listener)
+
+	local, handler, err := control.NewSessionControlRevision(authorize, control.PreviewRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run := func(args ...string) (string, string, error) {
+		var out, diagnostics bytes.Buffer
+		app := App{IO: IO{Stdout: &out, Stderr: &diagnostics}}
+		err := app.Run(ctx, "spot", append([]string{"-S", server.URL, "--autostart=false"}, args...))
+		return out.String(), diagnostics.String(), err
+	}
+	for _, args := range [][]string{
+		{"hosts", "add", "Guest", filepath.Join(dir, "missing.sock"), "unix://" + socket},
+		{"api", "call", "session.create", `{"label":"fixture"}`},
+	} {
+		if out, diagnostics, err := run(args...); err != nil {
+			t.Fatal(args, out, diagnostics, err)
+		}
+	}
+	for _, command := range []string{"printf remote > marker; exit 23", "exit 23"} {
+		out, diagnostics, err := run("run", "--wait", "--host", "Guest", "-s", "fixture", "--shell=none",
+			"--cwd", dir, "--", "/bin/sh", "-c", command)
+		if ExitStatus(err) != 23 || diagnostics != "Error: exit status 23\n" || !strings.HasPrefix(out, "block:") {
+			t.Fatalf("remote run: %q %q %v", out, diagnostics, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "marker")); err != nil || string(got) != "remote" {
+		t.Fatalf("marker: %q %v", got, err)
+	}
+	var listing struct {
+		Sessions []struct {
+			Label string `json:"label"`
+		} `json:"sessions"`
+	}
+	raw, err := control.CallUnix(ctx, socket, "session.list", nil)
+	if err != nil || json.Unmarshal(raw, &listing) != nil || len(listing.Sessions) != 1 || listing.Sessions[0].Label != "fixture (remote)" {
+		t.Fatalf("remote session: %s %v", raw, err)
+	}
+}
+
 func TestWaitChildExitStatus(t *testing.T) {
 	for _, c := range []struct {
 		payload string

@@ -25,6 +25,7 @@ type Block struct {
 	creatorName string
 	flavor      string
 	hostID      string
+	host        string
 	owner       string
 	claims      []blockClaim
 	state       blockState

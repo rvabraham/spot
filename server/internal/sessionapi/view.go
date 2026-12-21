@@ -14,6 +14,7 @@ type BlockView struct {
 	Creator   string            `json:"creator_name,omitempty"`
 	Flavor    string            `json:"flavor,omitempty"`
 	HostID    string            `json:"host_id,omitempty"`
+	Host      string            `json:"host,omitempty"`
 	Owner     string            `json:"owner,omitempty"`
 	Placement string            `json:"placement,omitempty"`
 	WindowID  apitypes.WindowID `json:"window_id,omitzero"`
@@ -71,7 +72,7 @@ func View(r session.Record, presentation ...BlockPresentation) ViewResult {
 	out := ViewResult{Revision: r.ViewRevision, ID: r.SessionID, Label: r.Label, Active: r.ActiveWindowID}
 	blocks := make(map[apitypes.BlockID]BlockView, len(r.Blocks))
 	for _, b := range r.Blocks {
-		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Owner: b.Owner}
+		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Host: b.Host, Owner: b.Owner}
 		for _, present := range presentation {
 			present(&item)
 		}
@@ -137,7 +138,7 @@ func ListBlocks(r session.Record, presentation ...BlockPresentation) []BlockView
 	out := make([]BlockView, 0, len(r.Blocks))
 	for _, b := range r.Blocks {
 		at := placed[b.BlockID]
-		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Owner: b.Owner, WindowID: at.window, Placement: "detached"}
+		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Host: b.Host, Owner: b.Owner, WindowID: at.window, Placement: "detached"}
 		if !item.WindowID.IsZero() {
 			item.Placement = "placed"
 		}

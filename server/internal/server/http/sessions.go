@@ -35,6 +35,7 @@ type SessionControl struct {
 	stop          func()
 	data          dataTickets
 	hosts         fixtureHosts
+	remote        remoteSessions
 	fixture       fixtureState
 	events        *server.EventBus
 	config        configState
@@ -250,6 +251,12 @@ func inSession[T interface{ target() apitypes.SessionID }](s *SessionControl, f 
 	})
 }
 
+func inSessionWithRemoteBlocks[T interface{ target() apitypes.SessionID }](s *SessionControl, f func(context.Context, *session.Session, T) (any, error)) Method {
+	return inSession(s, func(ctx context.Context, sess *session.Session, args T) (any, error) {
+		return f(sessionapi.WithRemoteBlockCreator(ctx, s.createRemoteBlock), sess, args)
+	})
+}
+
 func revision[T interface{ target() apitypes.SessionID }](s *SessionControl, f func(*session.Session, T) (uint64, error)) Method {
 	return inSession(s, func(_ context.Context, sess *session.Session, args T) (any, error) {
 		rev, err := f(sess, args)
@@ -305,6 +312,7 @@ func (s *SessionControl) create(ctx context.Context, args createSessionArgs) (an
 		sessionTarget
 		Initial []newWindowResult `json:"initial_windows,omitempty"`
 	}{sessionTarget: sessionTarget{sess.ID()}}
+	ctx = sessionapi.WithRemoteBlockCreator(ctx, s.createRemoteBlock)
 	for _, spec := range args.Initial {
 		window, err := sessionapi.NewWindow(ctx, sess, spec)
 		if err != nil {
@@ -471,9 +479,9 @@ func (s *SessionControl) methods() map[string]Method {
 		}) (uint64, error) {
 			return sessionapi.SwapBlocks(sess, args.BlockID, args.Other)
 		}),
-		"session.new_block":  inSession(s, newDetachedBlock),
-		"session.new_window": inSession(s, newWindow),
-		"session.new_split":  inSession(s, newSplit),
+		"session.new_block":  inSessionWithRemoteBlocks(s, newDetachedBlock),
+		"session.new_window": inSessionWithRemoteBlocks(s, newWindow),
+		"session.new_split":  inSessionWithRemoteBlocks(s, newSplit),
 	}
 }
 

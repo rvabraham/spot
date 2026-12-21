@@ -83,12 +83,21 @@ type BlockSpec struct {
 	Options json.RawMessage `json:"options"`
 }
 
+type remoteBlockKey struct{}
+
+func WithRemoteBlockCreator(ctx context.Context, create func(context.Context, *session.Session, BlockSpec) (*session.Block, error)) context.Context {
+	return context.WithValue(ctx, remoteBlockKey{}, create)
+}
+
 func (b BlockSpec) Create(ctx context.Context, sess *session.Session) (*session.Block, error) {
-	if b.Host != "" {
-		return nil, errors.New("the host has not been reached")
-	}
 	if err := ValidateNewBlock(session.BlockCreateReq{Flavor: b.Flavor, Label: b.Label, Options: b.Options}); err != nil {
 		return nil, err
+	}
+	if b.Host != "" {
+		if create, ok := ctx.Value(remoteBlockKey{}).(func(context.Context, *session.Session, BlockSpec) (*session.Block, error)); ok {
+			return create(ctx, sess, b)
+		}
+		return nil, errors.New("the host has not been reached")
 	}
 	options := []session.BlockOption{session.WithBlockLabel(b.Label)}
 	if b.Options != nil {

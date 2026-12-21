@@ -111,6 +111,8 @@ func sessionLoop(ctx context.Context, s *Session, actions <-chan sessionAction) 
 
 func (s *Session) ID() apitypes.SessionID { return s.id }
 
+func (s *Session) Done() <-chan struct{} { return s.closed }
+
 func (s *Session) Label() apitypes.Label {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

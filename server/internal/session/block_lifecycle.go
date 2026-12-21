@@ -65,21 +65,28 @@ func (s *Session) NewBlock(ctx context.Context, flavor string, options ...BlockO
 
 // ? The fixture creator consumes a record rather than a native SDK registration request.
 func (s *Session) RegisterBlock(ctx context.Context, record BlockRecord) (*Block, error) {
+	return s.register(ctx, record, nil)
+}
+
+func (s *Session) RegisterRemoteBlock(ctx context.Context, record BlockRecord, factory BlockFactory) (*Block, error) {
+	if record.Host == "" || factory == nil {
+		return nil, validationErrorf("remote block requires a host and factory")
+	}
+	return s.register(ctx, record, factory)
+}
+
+func (s *Session) register(ctx context.Context, record BlockRecord, factory BlockFactory) (*Block, error) {
 	if record.BlockID.IsZero() {
 		return nil, validationErrorf("block_id is required")
 	}
-	return s.register(ctx, record)
-}
-
-func (s *Session) register(ctx context.Context, record BlockRecord) (*Block, error) {
-	pending, err := s.registerPending(record)
+	pending, err := s.registerPending(record, factory)
 	if err != nil {
 		return nil, err
 	}
 	return pending.Start(ctx)
 }
 
-func (s *Session) registerBlock(ctx context.Context, record BlockRecord) (*Block, error) {
+func (s *Session) registerBlock(ctx context.Context, record BlockRecord, factory BlockFactory) (*Block, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -88,10 +95,14 @@ func (s *Session) registerBlock(ctx context.Context, record BlockRecord) (*Block
 		s.mu.Unlock()
 		return nil, ErrSessionClosing
 	}
-	creator := s.creators[record.CreatorName]
-	if creator == nil {
-		s.mu.Unlock()
-		return nil, &BlockUnavailableError{BlockID: record.BlockID, Flavor: record.Flavor}
+	var restore BlockFactory
+	if factory == nil {
+		creator := s.creators[record.CreatorName]
+		if creator == nil || record.Host != "" {
+			s.mu.Unlock()
+			return nil, &BlockUnavailableError{BlockID: record.BlockID, Flavor: record.Flavor}
+		}
+		factory, restore = creator.factory, creator.restore
 	}
 	if err := s.blockLimiter.acquire(); err != nil {
 		s.mu.Unlock()
@@ -116,11 +127,11 @@ func (s *Session) registerBlock(ctx context.Context, record BlockRecord) (*Block
 		}
 	}
 	if err == nil {
-		if len(payload) != 0 && creator.restore != nil {
-			impl, err = restoreFromCreator(blockCtx, creator.restore, record)
+		if len(payload) != 0 && restore != nil {
+			impl, err = restoreFromCreator(blockCtx, restore, record)
 		} else {
 			record.Snapshot = nil
-			impl, err = restoreFromCreator(blockCtx, creator.factory, record)
+			impl, err = restoreFromCreator(blockCtx, factory, record)
 			if err == nil && len(payload) != 0 {
 				if restorer, ok := impl.(BlockSnapshotRestorer); ok {
 					err = restorer.RestoreSnapshot(blockCtx, bytes.NewReader(payload))
@@ -157,7 +168,7 @@ func (s *Session) registerBlock(ctx context.Context, record BlockRecord) (*Block
 	}
 	block := &Block{
 		session: s, id: record.BlockID, label: record.Label, creatorName: record.CreatorName,
-		flavor: record.Flavor, hostID: record.HostID, options: append(json.RawMessage(nil), record.Options...),
+		flavor: record.Flavor, hostID: record.HostID, host: record.Host, options: append(json.RawMessage(nil), record.Options...),
 		impl: impl, ctx: blockCtx, cancel: cancel, attached: true,
 	}
 	s.mu.Lock()
