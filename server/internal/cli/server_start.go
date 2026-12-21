@@ -131,12 +131,16 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		if !missingServerSocket(err) {
 			return err
 		}
-		child, err := launchFixtureServer(local, opts)
+		pid, done, stop, err := startDetachedServer(ctx, local, opts)
 		if err != nil {
 			return err
 		}
-		done := make(chan error, 1)
-		go func() { done <- child.Wait() }()
+		startSucceeded := false
+		defer func() {
+			if !startSucceeded {
+				stop()
+			}
+		}()
 		tick := time.NewTicker(20 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -144,7 +148,6 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 			case err = <-done:
 				return fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(endpointLogPath(opts.stateDir, local)))
 			case <-ctx.Done():
-				_ = child.Process.Kill()
 				return fmt.Errorf("starting the server: %w", ctx.Err())
 			case <-tick.C:
 				raw, err = readStatus()
@@ -153,10 +156,10 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 				}
 			}
 			var report statusReport
-			if err = json.Unmarshal(raw, &report); err != nil || report.PID != child.Process.Pid {
-				_ = child.Process.Kill()
+			if err = json.Unmarshal(raw, &report); err != nil || report.PID <= 0 || report.PID != pid() {
 				return errors.New("starting the server: unexpected server PID")
 			}
+			startSucceeded = true
 			started = true
 			break
 		}
@@ -186,10 +189,10 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	return err
 }
 
-func launchFixtureServer(local localendpoint.Endpoint, opts serverStartOptions) (*exec.Cmd, error) {
+func detachedServerCommand(local localendpoint.Endpoint, opts serverStartOptions) (*exec.Cmd, string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	args := []string{"server", "run", "--listen", local.String(), "--state-dir", opts.stateDir,
 		"--restore=" + strconv.FormatBool(opts.restore), "--log-format", opts.format.String()}
@@ -208,10 +211,11 @@ func launchFixtureServer(local localendpoint.Endpoint, opts serverStartOptions) 
 	args = opts.listeners.appendArgs(args)
 	args = append(args, "--log-max-size", opts.logMax.String())
 	child := exec.Command(exe, args...)
-	if err := detachFixtureServer(child); err != nil {
-		return nil, err
+	if runtime.GOOS == "darwin" {
+		child.Env = []string{"PATH=" + os.Getenv("PATH")}
+	} else {
+		child.Env = os.Environ()
 	}
-	child.Env = os.Environ()
 	if opts.config != "" {
 		child.Args = append(child.Args, "--config", opts.config)
 	}
@@ -228,19 +232,35 @@ func launchFixtureServer(local localendpoint.Endpoint, opts serverStartOptions) 
 	}
 	logPath := endpointLogPath(opts.stateDir, local)
 	if err := os.Mkdir(filepath.Dir(logPath), 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
+		return nil, "", err
 	}
 	if err := requirePrivateDirectory(filepath.Dir(logPath)); err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	return child, logPath, nil
+}
+
+func startDetachedServer(ctx context.Context, local localendpoint.Endpoint, opts serverStartOptions) (func() int, <-chan error, func(), error) {
+	child, logPath, err := detachedServerCommand(local, opts)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	log, err := openDetachedServerLog(logPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer log.Close()
+	if runtime.GOOS == "darwin" {
+		return startLaunchdServer(ctx, local.String(), child.Args, child.Env, logPath)
+	}
+	if err := detachFixtureServer(child); err != nil {
+		return nil, nil, nil, err
+	}
 	child.Stdout, child.Stderr = log, log
 	if err := child.Start(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	return child, nil
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	return func() int { return child.Process.Pid }, done, func() { _ = child.Process.Kill() }, nil
 }
