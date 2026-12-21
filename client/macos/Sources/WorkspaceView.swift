@@ -22,6 +22,7 @@ struct WorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(WorkspacePreference.tabIconCount) private var tabIconCount = 3
     @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
     @AppStorage(ActivityNotificationEvent.working.key(.tabs)) private var showsWorking = true
     @AppStorage(ActivityNotificationEvent.blocked.key(.tabs)) private var showsBlocked = true
@@ -460,7 +461,7 @@ struct WorkspaceView: View {
                     HStack(spacing: 0) {
                         ForEach(workspace.tabs) { tab in tabButton(tab, width: 242, inline: true) }
                     }
-                    .background(.primary.opacity(scheme == .dark ? 0.085 : 0.05), in: Capsule())
+                    .background(.primary.opacity(scheme != .dark ? 0.05 : effectiveInterfaceStyle == .glass ? 0.085 : 0.09), in: Capsule())
                 }
                 .padding(.leading, 3)
                 .scrollIndicators(.hidden)
@@ -706,8 +707,10 @@ struct WorkspaceView: View {
 
     private func tabSelectionButton(_ tab: WorkspaceTab, width: CGFloat, inline: Bool) -> some View {
         Button { workspace.select(tab.id) } label: {
-            HStack(spacing: 8) {
-                if let pane = tab.panes.first(where: { $0.id == tab.focus }) ?? tab.panes.first {
+            HStack(spacing: inline ? 10 : 8) {
+                if inline {
+                    horizontalTabIcons(tab)
+                } else if let pane = tab.panes.first(where: { $0.id == tab.focus }) ?? tab.panes.first {
                     ProgramIcon(pane: pane, badge: true)
                 }
                 Text(tab.title)
@@ -795,11 +798,35 @@ struct WorkspaceView: View {
         }
     }
 
+    static func horizontalTabIconIDs(_ paneIDs: [String], focused: String, limit: Int) -> [String] {
+        let ordered = paneIDs.contains(focused) ? [focused] + paneIDs.filter { $0 != focused } : paneIDs
+        return Array(ordered.prefix(min(5, max(0, limit))))
+    }
+
+    @ViewBuilder private func horizontalTabIcons(_ tab: WorkspaceTab) -> some View {
+        let panes = tab.panes
+        let ids = Self.horizontalTabIconIDs(panes.map(\.id), focused: tab.focus, limit: tabIconCount)
+        if !ids.isEmpty {
+            let step: CGFloat = 5
+            ZStack(alignment: .leading) {
+                ForEach(Array(ids.enumerated().reversed()), id: \.element) { index, id in
+                    if let pane = panes.first(where: { $0.id == id }) {
+                        ProgramIcon(pane: pane, badge: true)
+                            .background(.background, in: RoundedRectangle(cornerRadius: 4))
+                            .offset(x: CGFloat(index) * step)
+                    }
+                }
+            }
+            .frame(width: 20 + CGFloat(ids.count - 1) * step, alignment: .leading)
+            .accessibilityHidden(true)
+        }
+    }
+
     private func selectedTabFill(inline: Bool) -> AnyShapeStyle {
         if inline, !customQuickTerminalStyle {
             if scheme != .dark { return AnyShapeStyle(Color.white.opacity(0.72)) }
             if effectiveInterfaceStyle == .glass { return AnyShapeStyle(Color.black.opacity(0.33)) }
-            return AnyShapeStyle(Color.white.opacity(0.07))
+            return AnyShapeStyle(Color.white.opacity(0.075))
         }
         guard effectiveInterfaceStyle == .glass, !customQuickTerminalStyle else {
             return AnyShapeStyle(.background)
