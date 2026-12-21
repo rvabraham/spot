@@ -146,6 +146,33 @@ struct AboutWindowAnchor: NSViewRepresentable {
     }
 }
 
+private struct NotificationDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack {
+                    configuration.label
+                    Spacer(minLength: 8)
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
+    }
+}
+
 private struct PanePaddingColorPicker: NSViewRepresentable {
     @Binding var extendsColors: Bool
 
@@ -1592,21 +1619,22 @@ struct SpotSettingsView: View {
                             }
                             .padding(.bottom, 8)
                         } label: {
-                            Label {
+                            HStack(spacing: 12) {
+                                Image(systemName: notificationIcon(for: event))
+                                    .font(.system(size: 10)).foregroundStyle(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(notificationColor(for: event).gradient, in: Circle())
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(event.rawValue.capitalized).font(.system(size: 13))
                                     Text(notificationChannels(for: event).map(\.rawValue).joined(separator: ", "))
                                         .font(.system(size: 11)).foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
-                            } icon: {
-                                Image(systemName: notificationIcon(for: event))
-                                    .font(.system(size: 12)).foregroundStyle(.white)
-                                    .frame(width: 24, height: 24)
-                                    .background(notificationColor(for: event), in: Circle())
                             }
-                            .frame(minHeight: 44)
+                            .padding(.leading, 2)
                         }
+                        .disclosureGroupStyle(NotificationDisclosureStyle())
                     }
                     rule
                     toggleRow("Include idle processes in activity", value: $showsIdle)
