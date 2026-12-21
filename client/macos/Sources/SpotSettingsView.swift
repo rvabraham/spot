@@ -261,6 +261,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
     @State private var fallbackFonts: [String] = []
     @AppStorage(WorkspacePreference.paneBorder) private var activePaneBorder = false
+    @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.inactiveContent) private var inactiveContent = 0.7
     @AppStorage(WorkspacePreference.inactiveSurface) private var inactiveSurface = 0.7
     @AppStorage("Workspace.balancesSplitsOnCreation") private var autobalance = true
@@ -465,6 +466,13 @@ struct SpotSettingsView: View {
                         Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Bundled with Spot")
                             .foregroundStyle(.secondary)
                     }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(serverUpdateMessage ?? "Bundled with Spot.").foregroundStyle(.secondary)
+                        Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
+                    }
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 8)
                     if useBundledServer != nil {
                         rule
                         row("Bundled with Spot") {
@@ -472,9 +480,6 @@ struct SpotSettingsView: View {
                                 .disabled(serverStatus == nil)
                         }
                     }
-                    Text(serverUpdateMessage ?? "Bundled with Spot.").font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 8)
                 }
             }
             section("Tailscale") {
@@ -487,12 +492,12 @@ struct SpotSettingsView: View {
                         .resizable().frame(width: 32, height: 32)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Spot").font(.system(size: 13, weight: .semibold))
-                        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                            Text("Version \(version)").font(.system(size: 11)).foregroundStyle(.secondary)
-                        }
+                        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                        Text(version.map { "Spot \($0)" } ?? "Spot").font(.system(size: 13, weight: .semibold))
                     }
                     Spacer()
+                    Link("Releases", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
+                        .font(.system(size: 13))
                 }
                 .frame(minHeight: 56)
             }
@@ -502,8 +507,8 @@ struct SpotSettingsView: View {
                     VStack(spacing: 8) {
                         Image(systemName: "globe").font(.title2).foregroundStyle(.secondary)
                         Text("No Remote Hosts").font(.headline)
-                        Text("Add an SSH address to use its sessions in every window.")
-                            .font(.callout).foregroundStyle(.secondary)
+                        Text("Add an SSH address\nto use its sessions in Spot.")
+                            .font(.system(size: 13)).multilineTextAlignment(.center).foregroundStyle(.secondary)
                         Button("Add Remote Host…") { hostEditor = .init() }
                     }
                     .frame(maxWidth: .infinity)
@@ -525,6 +530,15 @@ struct SpotSettingsView: View {
                         rule
                     }
                     row("") { Button("Add Remote Host…") { hostEditor = .init() } }
+                }
+            }
+            section("SSH") {
+                card {
+                    row("SSH agent") { Text("System").foregroundStyle(.secondary) }
+                    Text("SSH uses the keys available to your system agent.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 8)
                 }
             }
         case .appearance:
@@ -558,6 +572,7 @@ struct SpotSettingsView: View {
                             set: { interfaceStyle = .glassStyle(tinted: $0) }
                         ))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .disabled(!interfaceStyle.isGlass)
                     }
                 }
             }
@@ -574,28 +589,22 @@ struct SpotSettingsView: View {
                     settingsLink("Customize tabs", to: .customizeTabs)
                 }
             }
-            section("Padding") {
+            section("Panes") {
                 card {
-                    row("Padding X") { Stepper("\(Int(paddingX)) pt", value: $paddingX, in: 0...40) }
-                    rule
-                    row("Padding Y") { Stepper("\(Int(paddingY)) pt", value: $paddingY, in: 0...40) }
-                    rule
-                    row("Fill with program colors") {
-                        Picker("Fill with program colors", selection: $paddingColor) {
-                            Text("Automatic").tag("")
-                            Text("Always").tag("extend-always")
+                    row("Pane style") {
+                        Picker("Pane style", selection: $paneDensity) {
+                            Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("comfortable")
+                            Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
                         }
-                        .labelsHidden().frame(width: 134)
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
                     rule
-                    toggleRow("Include pane header", value: $tintPaneHeader)
+                    settingsLink("Customize panes", to: .customizePanes)
                 }
             }
-            section("Customize") {
+            section("Quick Terminal") {
                 card {
-                    settingsLink("Panes", to: .customizePanes)
-                    rule
-                    settingsLink("Quick Terminal", to: .customizeQuickTerminal)
+                    settingsLink("Customize Quick Terminal", to: .customizeQuickTerminal)
                 }
             }
         case .themes:
@@ -606,9 +615,19 @@ struct SpotSettingsView: View {
         case .fontSize:
             section("Typography") {
                 card {
-                    row("Terminal font") { Text(NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular).familyName ?? "") }
+                    row("Terminal font") {
+                        Text(NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular).familyName ?? "")
+                            .monospaced()
+                    }
                     rule
-                    row("Font size") { Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32) }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Font size").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                        Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32)
+                            .fixedSize()
+                            .accessibilityLabel("Font size")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
                     terminalPreview
                         .padding(.bottom, 6)
                 }
@@ -691,7 +710,7 @@ struct SpotSettingsView: View {
                 }
             }
         case .notifications:
-            section("Program Activity") {
+            section("Program Activity", subtitle: "How status from processes and agents is handled") {
                 card {
                     toggleRow("Show activity in tabs", value: $showsInTabs)
                     rule
@@ -851,12 +870,14 @@ struct SpotSettingsView: View {
                     HStack {
                         Text("Aa").font(.system(size: 19, weight: .semibold))
                         Spacer()
-                        Image(systemName: "terminal.fill")
-                        Image(systemName: "rectangle.portrait.fill").foregroundStyle(Color(nsColor: SettingsTheme.color(theme.palette[4])))
+                        Image(systemName: "terminal.fill").font(.system(size: 16))
+                        Image(systemName: "rectangle.portrait.fill").font(.system(size: 15))
+                            .foregroundStyle(Color(nsColor: SettingsTheme.color(theme.palette[4])))
                     }
                     HStack(spacing: -2) {
                         ForEach(theme.palette, id: \.self) { rgb in
-                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
+                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 13, height: 13)
+                                .overlay { Circle().strokeBorder(Color(nsColor: SettingsTheme.color(theme.background)), lineWidth: 1) }
                         }
                     }
                 }
@@ -1105,10 +1126,16 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.system(size: 13, weight: .semibold))
-                .padding(.leading, 10).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, 10)
             content()
         }
     }
