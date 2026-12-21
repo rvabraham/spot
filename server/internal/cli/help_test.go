@@ -31,6 +31,14 @@ func TestInteractivePairInvite(t *testing.T) {
 	}
 }
 
+func TestPairingInterrupted(t *testing.T) {
+	var out bytes.Buffer
+	err := writePairingInterrupted(&out)
+	if ExitStatus(err) != 130 || err.Error() != "interrupted" || out.String() != "\nStopped. The link no longer works.\n" {
+		t.Fatalf("interruption: %q (%v)", out.String(), err)
+	}
+}
+
 func TestNetworkingGlobalFlags(t *testing.T) {
 	for _, tc := range []struct {
 		mode string

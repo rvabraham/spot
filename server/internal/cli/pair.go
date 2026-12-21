@@ -138,7 +138,7 @@ func (t *endpoint) pairCall(cmd *cobra.Command, operation string, input any) (js
 	return t.callAPIMethod(cmd, "", "server.pairing."+operation, payload)
 }
 
-func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool) error {
+func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool) (err error) {
 	raw, err := t.pairCall(cmd, "open", server.ServerPairingOpenInput{Name: name})
 	if err != nil {
 		return err
@@ -160,6 +160,9 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), t.timeout)
 		defer cancel()
 		_, _ = t.invokeAPI(ctx, "", "server.pairing.close", nil)
+		if errors.Is(err, context.Canceled) {
+			err = writePairingInterrupted(cmd.OutOrStdout())
+		}
 	}()
 	qr, err := renderQRCode(invite.Link, colorEnabled(t.color, t.env, cmd.OutOrStdout()))
 	if err != nil {
@@ -205,6 +208,11 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 		}
 	}
 	return nil
+}
+
+func writePairingInterrupted(out io.Writer) error {
+	_, _ = fmt.Fprint(out, "\nStopped. The link no longer works.\n")
+	return withExitStatus(130, errors.New("interrupted"))
 }
 
 func writeInteractivePairInvite(out io.Writer, qr string, invite server.ServerPairingOpenOutput) error {
