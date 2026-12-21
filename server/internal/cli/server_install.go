@@ -7,8 +7,8 @@ import (
 	"io"
 	"runtime"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/internal/install"
+	"github.com/spf13/cobra"
 )
 
 type serverInstallOptions struct {
@@ -26,7 +26,10 @@ func serverInstallFlags(cmd *cobra.Command, opts *serverInstallOptions) {
 func (t *endpoint) newServerInstallCommand() *cobra.Command {
 	var opts serverInstallOptions
 	cmd := &cobra.Command{Use: "install [ssh://[USER@]HOST[:PORT]] [-- SERVER-FLAG...]", Args: serverInstallArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		operands, _, _ := splitInstallArgs(cmd, args)
+		operands, _, serverArgs := splitInstallArgs(cmd, args)
+		if serverArgs {
+			return errors.New("configure Spot's systemd service with a drop-in instead of server flags after --")
+		}
 		return t.serverInstall(cmd, operands, opts)
 	}}
 	serverInstallFlags(cmd, &opts)
@@ -50,11 +53,20 @@ func (t *endpoint) serverInstall(cmd *cobra.Command, operands []string, opts ser
 		if err := remoteOnlyFlag(cmd, "label", "channel", "package"); err != nil {
 			return err
 		}
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		if runtime.GOOS != "linux" {
+			return &install.UnsupportedError{OS: runtime.GOOS}
+		}
+		report, err := install.InstallSystemdUser(cmd.Context(), opts.user)
+		if err != nil {
+			return err
+		}
+		if opts.jsonOutput {
+			return writeServerInstallJSON(cmd.OutOrStdout(), report)
+		}
+		return renderServerInstall(cmd.OutOrStdout(), report)
 	}
-	if opts.user || cmd.Flags().Changed("label") {
-		// ? The remote installer does not expose service-lifetime or host-registration controls.
-		return errors.New("fixture server install over SSH does not support --user or --label")
+	if cmd.Flags().Changed("label") {
+		return errors.New("fixture server install over SSH does not support --label")
 	}
 	switch opts.channel {
 	case "", "stable", "preview", "snapshot":
@@ -75,7 +87,17 @@ func remoteOnlyFlag(cmd *cobra.Command, flags ...string) error {
 
 func (t *endpoint) serverUninstall(cmd *cobra.Command, operands []string, opts serverInstallOptions) error {
 	if len(operands) == 0 {
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		if runtime.GOOS != "linux" {
+			return &install.UnsupportedError{OS: runtime.GOOS}
+		}
+		report, err := install.RemoveSystemdUser(cmd.Context())
+		if err != nil {
+			return err
+		}
+		if opts.jsonOutput {
+			return writeServerInstallJSON(cmd.OutOrStdout(), report)
+		}
+		return renderServerUninstall(cmd.OutOrStdout(), report)
 	}
 	return t.serverUninstallSSH(cmd, operands[0], opts)
 }
@@ -100,6 +122,16 @@ func renderServerInstall(out io.Writer, result install.Result) error {
 	}
 	for _, path := range result.Written {
 		if _, err := fmt.Fprintf(out, "Wrote %s\n", path); err != nil {
+			return err
+		}
+	}
+	if result.Socket == "started" {
+		if _, err := fmt.Fprintln(out, "spot.socket is listening; the server starts on the first connection."); err != nil {
+			return err
+		}
+	}
+	if result.Linger != "" {
+		if _, err := fmt.Fprintf(out, "Lingering: %s %s\n", result.Linger, result.LingerReason); err != nil {
 			return err
 		}
 	}

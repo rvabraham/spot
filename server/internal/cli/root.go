@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -34,8 +35,13 @@ func (a *App) newRootCommand() *cobra.Command {
 	root.PersistentFlags().BoolVar(&target.autostartEnabled, "autostart", true, "allow starting a missing local server")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		a.resolveAutostart(cmd, &target)
-		if runtime.GOOS == "windows" && !cmd.Flags().Changed("server") {
+		if !cmd.Flags().Changed("server") && (runtime.GOOS == "windows" || runtime.GOOS == "linux") {
 			target.server = a.WorldEnv.Getenv("SPOT_SERVER")
+			if target.server == "" && runtime.GOOS == "linux" {
+				if dir := a.WorldEnv.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(dir) {
+					target.server = "unix://" + filepath.Join(dir, "spot", "server.sock")
+				}
+			}
 		}
 	}
 	clients := target.newClientCommand()

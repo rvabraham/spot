@@ -15,12 +15,13 @@ import (
 	"github.com/rvabraham/spot/server/internal/sshtunnel"
 )
 
-const hostProbe = `printf "os=%s\n" "$(uname -s)"; printf "uid=%s\n" "$(id -u)"; printf "user=%s\n" "$(id -un)"; printf "sudo=%s\n" "$(command -v sudo)"; printf "spot=%s\n" "$(command -v spot)"; printf "systemctl=%s\n" "$(command -v systemctl)"; u="$HOME/.local/bin/spot"; [ -x "$u" ] && printf "user_spot=%s\n" "$u"; true`
+const hostProbe = `printf "os=%s\n" "$(uname -s)"; printf "uid=%s\n" "$(id -u)"; printf "user=%s\n" "$(id -un)"; printf "sudo=%s\n" "$(command -v sudo)"; if [ -x /usr/bin/spot ]; then printf 'spot=/usr/bin/spot\n'; else printf "spot=%s\n" "$(command -v spot)"; fi; printf "systemctl=%s\n" "$(command -v systemctl)"; u="$HOME/.local/bin/spot"; [ -x "$u" ] && printf "user_spot=%s\n" "$u"; true`
 
 type SSHRunner struct {
 	SSHPath        string
 	Options        []string
 	ReleaseBaseURL string
+	SessionOnly    bool
 	Verify         func(context.Context, string, string, bool) (*RemoteServer, error)
 }
 
@@ -168,7 +169,15 @@ func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method,
 	if method == User && after.UserSpot != "" {
 		executable = after.UserSpot
 	}
-	return executable, nil, nil
+	if !path.IsAbs(executable) {
+		return "", nil, errors.New("installer did not return an absolute executable path")
+	}
+	args = []string{executable, "server", "install", "--json"}
+	if r.SessionOnly {
+		args = append(args, "--user")
+	}
+	report, err := r.run(ctx, host, nil, log, args...)
+	return executable, report, err
 }
 
 func installError(host string, err error, detail string) error {
@@ -190,7 +199,7 @@ func (r SSHRunner) CheckServer(ctx context.Context, host, executable string, aut
 	if r.Verify != nil {
 		return r.Verify(ctx, host, executable, autostart)
 	}
-	cmd, err := r.serverCommand(host, executable, autostart)
+	cmd, err := r.serverCommand(host, executable)
 	if err != nil {
 		return nil, err
 	}
@@ -208,19 +217,14 @@ func (r SSHRunner) CheckServer(ctx context.Context, host, executable string, aut
 	return &status, nil
 }
 
-func (r SSHRunner) serverCommand(host, executable string, autostart bool) (sshtunnel.Command, error) {
+func (r SSHRunner) serverCommand(host, executable string) (sshtunnel.Command, error) {
 	if !path.IsAbs(executable) {
 		return sshtunnel.Command{}, errors.New("absolute Spot executable path required")
 	}
 	const verify = `set -eu
-state=${XDG_STATE_HOME:-"$HOME/.local/state"}/spot
-socket=unix://$state/run/server.sock
-if [ "$2" = true ]; then
-    (umask 077; mkdir -p "$state/run")
-    exec "$1" -S "$socket" server start --state-dir "$state" --json
-fi
-exec "$1" -S "$socket" server status --autostart=false --json`
-	return r.command(host, "sh", "-c", verify, "spot-verify", executable, strconv.FormatBool(autostart)), nil
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+exec "$1" -S "unix://$runtime/spot/server.sock" server status --autostart=false --json`
+	return r.command(host, "sh", "-c", verify, "spot-verify", executable), nil
 }
 
 func (r SSHRunner) Remove(ctx context.Context, host string, info HostInfo, log io.Writer) (json.RawMessage, error) {

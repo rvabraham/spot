@@ -1,0 +1,18 @@
+[Unit]
+Description=Spot Personal Server
+
+[Service]
+Type=notify
+ExecStart=@SPOT_EXECUTABLE@ server run --listen unix://%t/spot/server.sock --restore --state-dir %S/spot --log-format text
+RuntimeDirectory=spot
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=spot
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+Delegate=yes
+
+[Install]
+WantedBy=default.target

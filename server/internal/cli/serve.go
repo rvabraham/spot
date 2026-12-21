@@ -224,6 +224,16 @@ func requirePrivateDirectory(path string) error {
 	return nil
 }
 
+func requireSocketDirectory(path string, mode os.FileMode) error {
+	if mode&0060 != 0 {
+		info, err := os.Stat(path)
+		if err == nil && info.IsDir() && info.Mode().Perm() == 0750 {
+			return nil
+		}
+	}
+	return requirePrivateDirectory(path)
+}
+
 // ? Foreground-only Unix fixture with JSON state, no plugin discovery.
 type serverLimits struct {
 	sessions, blocks, windows, panes uint
@@ -251,7 +261,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			return err
 		}
 	} else {
-		if err := requirePrivateDirectory(filepath.Dir(socket)); err != nil {
+		if err := requireSocketDirectory(filepath.Dir(socket), mode); err != nil {
 			return err
 		}
 	}
@@ -259,6 +269,13 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		if err := requirePrivateDirectory(stateDir); err != nil {
 			return err
 		}
+	}
+	listener, err := endpoint.ActivatedListener()
+	if err != nil {
+		return err
+	}
+	if listener != nil {
+		defer listener.Close()
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -357,14 +374,16 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			return err
 		}
 	}
-	listener, err := endpoint.Listen(mode)
-	if err != nil {
-		return err
+	if listener == nil {
+		listener, err = endpoint.Listen(mode)
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		removeSocket = endpoint.Network == "unix"
 	}
-	defer listener.Close()
 	if unix, ok := listener.(*net.UnixListener); ok {
 		unix.SetUnlinkOnClose(false)
-		removeSocket = true
 	}
 	listeners := []net.Listener{listener}
 	for _, endpoint := range listen.extra {
@@ -402,6 +421,9 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	served := make(chan error, len(listeners))
 	for _, ln := range listeners {
 		go func() { served <- server.Serve(ln) }()
+	}
+	if err := localendpoint.NotifyReady(); err != nil {
+		return err
 	}
 	select {
 	case err := <-served:

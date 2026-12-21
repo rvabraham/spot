@@ -157,10 +157,10 @@ func TestSSHRunnerStatusAndRemoteFailure(t *testing.T) {
 	script := `#!/bin/sh
 for arg; do cmd=$arg; done
 case "$cmd" in
-  "'sh' '-c' "*"'spot-verify' '/bin/spot' 'false'")
+  "'sh' '-c' "*"'spot-verify' '/bin/spot'")
     case "$cmd" in *'server status --autostart=false --json'*) printf '{"host_id":"fixture"}';; *) exit 22;; esac;;
-  "'sh' '-c' "*"'spot-verify' '/bin/spot' 'true'")
-    case "$cmd" in *'server start --state-dir'*) printf 'unexpected command\n' >&2; exit 23;; *) exit 22;; esac;;
+  "'sh' '-c' "*"'spot-verify' '/bin/other-spot'")
+    case "$cmd" in *'/spot/server.sock'*'server status --autostart=false --json'*) printf 'unexpected command\n' >&2; exit 23;; *) exit 22;; esac;;
   *) printf 'unexpected command\n' >&2; exit 23;;
 esac
 `
@@ -172,7 +172,7 @@ esac
 	if err != nil || s.HostID != "fixture" {
 		t.Fatalf("%+v %v", s, err)
 	}
-	_, err = r.CheckServer(context.Background(), "fixture", "/bin/spot", true)
+	_, err = r.CheckServer(context.Background(), "fixture", "/bin/other-spot", true)
 	var remote *sshtunnel.RemoteError
 	if !errors.As(err, &remote) || remote.ExitCode != 23 || len(remote.Stderr) != 1 || remote.Stderr[0] != "unexpected command" {
 		t.Fatal(err)
@@ -215,6 +215,7 @@ case "$cmd" in
       exit 23
     fi;;
   "'sh' '-c' "*uname*) printf 'os=Linux\nuid=1000\nspot=/opt/spot\n';;
+  "'/opt/spot' 'server' 'install' '--json'") printf '{"socket":"listening"}';;
   "'rm' '-f' '--' '/tmp/staged fixture'") rm "$INSTALL_FIXTURE_DIR/staged";;
   *) exit 24;;
 esac
@@ -223,7 +224,7 @@ esac
 				t.Fatal(err)
 			}
 			r := SSHRunner{SSHPath: file}
-			exe, _, err := r.Install(context.Background(), "fixture", HostInfo{UID: 1000, Sudo: "/usr/bin/sudo"}, Package, "preview", []byte("script"), nil)
+			exe, report, err := r.Install(context.Background(), "fixture", HostInfo{UID: 1000, Sudo: "/usr/bin/sudo"}, Package, "preview", []byte("script"), nil)
 			if fail {
 				var remote *sshtunnel.RemoteError
 				if !errors.As(err, &remote) || remote.ExitCode != 23 || !strings.Contains(err.Error(), "installation failed") {
@@ -232,8 +233,8 @@ esac
 				if !strings.Contains(err.Error(), "the Spot installer failed on fixture with exit status 23") {
 					t.Fatal(err)
 				}
-			} else if err != nil || exe != "/opt/spot" {
-				t.Fatal(exe, err)
+			} else if err != nil || exe != "/opt/spot" || string(report) != `{"socket":"listening"}` {
+				t.Fatal(exe, string(report), err)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "staged")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("staging file not removed: %v", err)
