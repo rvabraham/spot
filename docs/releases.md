@@ -58,6 +58,21 @@ The Serve socket checks its Unix peer and confirms the forwarded user with
 LocalAPI; it is not a Funnel backend. Direct binding requires a kernel
 interface on this build.
 
+For an HTTP Serve listener inside the tailnet, run
+`tailscale serve --bg --http=8995 unix:/absolute/socket`. Serve forwards
+user identity for user-owned nodes, not tagged nodes. For tagged clients,
+use the direct listener with a tag grant; neither the former owner's login
+nor Headscale's synthetic `tagged-devices` login matches a tagged client.
+
+Lab check: with tailscaled 1.106.6 and Headscale, a Serve 404 was a host
+lookup mismatch, not a backend or certificate failure. The profile's
+MagicDNS name was `alder`, while the generated Serve config used
+`alder.tail.lab.test:8995`. Serve normalized `Host: alder` to
+`alder.alder`; adding `alder.alder:8995` to the local Serve config's
+`Web` map with the same handler reached the backend. Headscale 0.29.8
+also made tagged peers resolvable through LocalAPI `whois` in this lab;
+confirm that lookup before debugging direct tag grants.
+
 ## macOS verification
 
 The Rex 1.0.1 DMG's helper CLI documents local `server install` as
