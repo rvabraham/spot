@@ -84,5 +84,9 @@ func (a *App) Run(ctx context.Context, program string, args []string) error {
 	root.SetOut(a.IO.Stdout)
 	root.SetErr(a.IO.Stderr)
 	root.SetArgs(append([]string{}, ProgramArgs(program, args)...))
-	return root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
+	if cmd != nil && networkHelp[cmd.CommandPath()] != "" && err != nil {
+		return renderNetworkCommandError(cmd, err)
+	}
+	return err
 }

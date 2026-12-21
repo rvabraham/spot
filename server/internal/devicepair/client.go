@@ -85,11 +85,14 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 	if err := results.Decode(&first); err != nil || first.Code == "" {
 		return Peer{}, errors.New("the pairing server did not send a code")
 	}
-	if err := progress(name, first.Code); err != nil {
+	if err := progress(label, first.Code); err != nil {
 		return Peer{}, err
 	}
-	if err := results.Decode(&last); err != nil || last.Accepted == nil || !*last.Accepted {
+	if err := results.Decode(&last); err != nil || last.Accepted == nil {
 		return Peer{}, errors.New("the device was not accepted")
+	}
+	if !*last.Accepted {
+		return Peer{}, errors.New("the server's owner did not allow this device")
 	}
 	if err := writePrivate(peerPath(root, label), &peerFile{label, address, p.key}); err != nil {
 		return Peer{}, err

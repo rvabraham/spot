@@ -37,6 +37,7 @@ func (t *endpoint) newServerTailscaleCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "tailscale", Short: "Manage the server's Tailscale node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
 	cmd.AddCommand(t.newServerTailscaleOnCommand(), t.newServerTailscaleOffCommand(), t.newServerTailscaleLoginCommand(), t.newServerTailscaleLogoutCommand(), t.newServerTailscaleRenameCommand())
 	cmd.AddCommand(t.newServerTailscalePairCommand())
+	addNetworkUsageErrors(cmd)
 	return cmd
 }
 

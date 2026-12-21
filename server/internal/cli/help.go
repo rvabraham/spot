@@ -14,6 +14,10 @@ import (
 // ? The clean CLI uses plain headings rather than native color styling.
 func (t *endpoint) renderHelp(cmd *cobra.Command) {
 	out := cmd.OutOrStdout()
+	if help := networkHelp[cmd.CommandPath()]; help != "" {
+		fmt.Fprintln(out, help)
+		return
+	}
 	if description := strings.TrimSpace(cmd.Long); description != "" {
 		fmt.Fprintln(out, description)
 	} else if cmd.Short != "" {

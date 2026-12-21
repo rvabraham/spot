@@ -21,7 +21,7 @@ import (
 func (t *endpoint) newPairCommand() *cobra.Command {
 	var name string
 	var noWait, asJSON bool
-	cmd := &cobra.Command{Use: "pair [LINK]", Short: "Pair a device so it can reach a server magically.", Args: cobra.MaximumNArgs(1),
+	cmd := &cobra.Command{Use: "pair [LINK]", Short: "Pair a device so it can reach a server magically.", Args: validatePairArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				return joinPairedServer(cmd, args[0], name)
@@ -50,7 +50,15 @@ func (t *endpoint) newPairCommand() *cobra.Command {
 		child.Flags().BoolVar(&jsonOutput, "json", false, "output the pairing status as JSON")
 		cmd.AddCommand(child)
 	}
+	addNetworkUsageErrors(cmd)
 	return cmd
+}
+
+func validatePairArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 1 && !strings.HasPrefix(args[0], "spot://") {
+		return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+	}
+	return cobra.MaximumNArgs(1)(cmd, args)
 }
 
 func (t *endpoint) pairEndpoint() endpoint {
@@ -105,16 +113,18 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 	if err := json.Unmarshal(raw, &invite); err != nil {
 		return err
 	}
+	stdin, ok := cmd.InOrStdin().(*os.File)
+	if noWait || !ok || !(systemWorldEnv{}).IsTerminal(stdin) {
+		cmdPrefix := t.networkInvocation()
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Run this on the other device:\n\n  spot pair %s\n\nThe link pairs one device, and works until %s.\nWhen the device asks, see its code with '%s pair list', and answer with '%s pair confirm CODE' or '%s pair reject CODE'.\n", shellQuote(invite.Link), invite.Pairing.OpenUntil.Local().Format("15:04"), cmdPrefix, cmdPrefix, cmdPrefix)
+		return err
+	}
 	qr, err := renderQRCode(invite.Link)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Scan this code with Spot on another device, or run:\n\n%s\n  spot pair %s\n", qr, invite.Link); err != nil {
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Scan this code with Spot on another device, or run:\n\n%s\n  spot pair %s\n", qr, shellQuote(invite.Link)); err != nil {
 		return err
-	}
-	stdin, ok := cmd.InOrStdin().(*os.File)
-	if noWait || !ok || !(systemWorldEnv{}).IsTerminal(stdin) {
-		return nil
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), t.timeout)
@@ -186,19 +196,36 @@ func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSO
 			}
 			return renderAPIJSON(out, raw, true)
 		}
+		if _, err := fmt.Fprintf(out, "pairing: %s\n", status.State); err != nil {
+			return err
+		}
+		if !status.OpenUntil.IsZero() {
+			if _, err := fmt.Fprintf(out, "  link works until: %s\n", status.OpenUntil.Local().Format("15:04")); err != nil {
+				return err
+			}
+		}
 		if status.Request.DeviceID != "" {
-			if _, err := fmt.Fprintf(out, "Device waiting to pair: %s\nCode: %s\n", status.Request.Name, status.Request.Code); err != nil {
+			if _, err := fmt.Fprintf(out, "  waiting: %q with code %s, ID %s\n", status.Request.Name, status.Request.Code, status.Request.DeviceID); err != nil {
 				return err
 			}
 		}
 		if len(status.Devices) == 0 {
-			_, err = fmt.Fprintln(out, "No paired devices.")
+			_, err = fmt.Fprintf(out, "\nNo devices are paired. Pair one with: %s pair\n", t.networkInvocation())
 			return err
 		}
 		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "NAME\tID\tCONNECTED")
+		fmt.Fprintln(w, "\nNAME\tID\tPAIRED\tCONNECTED")
 		for _, device := range status.Devices {
-			fmt.Fprintf(w, "%s\t%.8s\t%t\n", device.Name, device.ID, device.Connected)
+			connected := "no"
+			if device.Connected {
+				connected = "yes"
+			}
+			age := time.Since(device.PairedAt).Truncate(time.Minute)
+			paired := "just now"
+			if age > 0 {
+				paired = strings.TrimSuffix(age.String(), "0s") + " ago"
+			}
+			fmt.Fprintf(w, "%s\t%.12s\t%s\t%s\n", device.Name, device.ID, paired, connected)
 		}
 		return w.Flush()
 	}

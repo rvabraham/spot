@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"github.com/skip2/go-qrcode"
 	"github.com/spf13/cobra"
@@ -24,7 +25,7 @@ func (t *endpoint) newServerTailscalePairCommand() *cobra.Command {
 		if err := json.Unmarshal(raw, &report); err != nil {
 			return err
 		}
-		address, err := pairingURL(report.Tailscale)
+		address, err := pairingURL(report.Tailscale, t.networkInvocation())
 		if err != nil {
 			return err
 		}
@@ -38,14 +39,14 @@ func (t *endpoint) newServerTailscalePairCommand() *cobra.Command {
 }
 
 // ? Shared-server diagnostics are not available in the fixture.
-func pairingURL(status tailscaleStatus) (string, error) {
+func pairingURL(status tailscaleStatus, invocation string) (string, error) {
 	switch status.State {
 	case "":
 		return "", errors.New("this server does not support Tailscale")
 	case "disabled":
-		return "", errors.New("tailscale is off (turn it on with 'spot server tailscale on')")
+		return "", fmt.Errorf("tailscale is off (turn it on with '%s server tailscale on')", invocation)
 	case "needs_login":
-		return "", errors.New("tailscale needs you to sign in (run 'spot server tailscale login')")
+		return "", fmt.Errorf("tailscale needs you to sign in (run '%s server tailscale login')", invocation)
 	case "needs_machine_approval":
 		return "", errors.New("tailscale is waiting for this device to be approved in the admin console")
 	}
@@ -63,6 +64,17 @@ func writePairingJSON(out io.Writer, address string) error {
 	return json.NewEncoder(out).Encode(struct {
 		URL string `json:"url"`
 	}{address})
+}
+
+func (t *endpoint) networkInvocation() string {
+	if t.server == "" {
+		return "spot"
+	}
+	server := t.server
+	if strings.ContainsAny(server, " \t\n'") {
+		server = shellQuote(server)
+	}
+	return "spot -S " + server
 }
 
 func writePairing(out io.Writer, address string) error {

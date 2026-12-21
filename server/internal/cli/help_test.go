@@ -2,10 +2,28 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestNetworkCommandDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"server", "tailscale", "--json"}, "Error: unknown flag: --json\n\nUsage:\n  spot server tailscale [command] [flags]\n\nRun \"spot server tailscale --help\" for more information.\n"},
+		{[]string{"pair", "https://example.invalid"}, "Error: unknown command \"https://example.invalid\" for \"spot pair\"\n\nUsage:\n  spot pair [LINK] [flags]\n\nRun \"spot pair --help\" for more information.\n"},
+	} {
+		var stderr bytes.Buffer
+		app := App{IO: IO{Stderr: &stderr}}
+		err := app.Run(context.Background(), "spot", tc.args)
+		if ExitStatus(err) != 2 || stderr.String() != tc.want {
+			t.Fatalf("%v: exit %d, stderr %q; want exit 2, stderr %q", tc.args, ExitStatus(err), stderr.String(), tc.want)
+		}
+	}
+}
 
 func TestCommandHelp(t *testing.T) {
 	for _, tc := range []struct {
