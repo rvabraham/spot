@@ -245,6 +245,8 @@ extension Workspace {
             return openServerChannel != nil
         case "client.window.new":
             return openNewWindow != nil && currentSession != nil
+        case "client.window.close", "client.window.fullscreen.toggle":
+            return window != nil
         case "client.quick_terminal.toggle":
             return toggleQuickTerminal != nil
         case "client.update.check":
@@ -255,8 +257,7 @@ extension Workspace {
             return appUpdates?.canInstall == true
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
              "client.debug.copy",
-             "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
-             "client.window.fullscreen.toggle":
+             "client.font.increase", "client.font.decrease", "client.font.reset":
             return true
         case "pane.send_key":
             return activePane != nil && chord.flatMap { Self.terminalKeys[$0] } != nil
@@ -347,10 +348,11 @@ extension Workspace {
             }
         case "client.tab.rename":
             if let tab { beginTabRename(tab, inline: false) }
-        case "client.tab.mute":
-            if let tab { toggleTabMute(tab.id) }
-        case "client.tab.unread":
-            if let tab { markTabUnread(tab.id) }
+        case "client.tab.mute", "client.tab.unread":
+            let enabled = value.flatMap(Bool.init)
+            guard let tab, value == nil || enabled != nil else { return false }
+            if action == "client.tab.mute" { toggleTabMute(tab.id, muted: enabled) }
+            else { markTabUnread(tab.id, unread: enabled ?? !unreadTabs.contains(tab.id)) }
         case "pane.rename":
             if let activePane { beginPaneRename(activePane) }
         case "pane.copy_id":

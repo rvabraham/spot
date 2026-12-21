@@ -3038,12 +3038,15 @@ final class SpotTests: HelperOwningTestCase {
             XCTAssertNil(additional.failure)
             XCTAssertTrue(predicate())
         }
+        XCTAssertFalse(primary.supports("client.window.new"))
+        XCTAssertFalse(primary.perform("client.window.new"))
         primary.start()
         waitFor { primary.currentSession != nil }
         let original = try XCTUnwrap(primary.currentSession)
         XCTAssertTrue(primary.perform("session.new"))
         waitFor { primary.currentSession != original && primary.sessions.count == 2 }
         let selected = try XCTUnwrap(primary.currentSession)
+        XCTAssertFalse(primary.supports("client.window.new"))
         primary.openNewWindow = { additional.start(sharingLocalServerWith: primary) }
         defer { primary.openNewWindow = nil }
         XCTAssertTrue(primary.perform("client.window.new"))
@@ -3057,6 +3060,66 @@ final class SpotTests: HelperOwningTestCase {
         additional.refreshLocalServerStatus()
         waitFor { primary.localServerStatus != nil && additional.localServerStatus != nil }
         XCTAssertEqual(primary.localServerStatus?.pid, additional.localServerStatus?.pid)
+        creditPaletteEffects("client.window.new")
+    }
+
+    @MainActor
+    func testWindowPaletteActionsDispatchToTheAttachedWindow() {
+        class Window: NSWindow {
+            var closeCount = 0
+            var fullScreenCount = 0
+            override func performClose(_ sender: Any?) { closeCount += 1 }
+            override func toggleFullScreen(_ sender: Any?) { fullScreenCount += 1 }
+        }
+        let workspace = Workspace()
+        let close = "client.window.close"
+        let fullScreen = "client.window.fullscreen.toggle"
+        XCTAssertFalse(workspace.perform(close))
+        XCTAssertFalse(workspace.perform(fullScreen))
+        let window = Window(contentRect: CGRect(x: 0, y: 0, width: 320, height: 200),
+                            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        workspace.window = window
+        XCTAssertTrue(workspace.perform(fullScreen))
+        XCTAssertTrue(workspace.perform(close))
+        XCTAssertEqual(window.fullScreenCount, 1)
+        XCTAssertEqual(window.closeCount, 1)
+        creditPaletteEffects(close, fullScreen)
+    }
+
+    @MainActor
+    func testTabMuteAndUnreadPaletteActionsToggleAndSetTheSelectedTab() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        let mute = "client.tab.mute"
+        let unread = "client.tab.unread"
+        XCTAssertFalse(workspace.perform(mute))
+        XCTAssertFalse(workspace.perform(unread))
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.tab == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let tab = try XCTUnwrap(workspace.tab?.id)
+        XCTAssertTrue(workspace.perform(mute))
+        XCTAssertTrue(workspace.mutedTabs.contains(tab))
+        XCTAssertFalse(workspace.perform(mute, value: "invalid"))
+        XCTAssertTrue(workspace.mutedTabs.contains(tab))
+        XCTAssertTrue(workspace.perform(mute, value: "true"))
+        XCTAssertTrue(workspace.mutedTabs.contains(tab))
+        XCTAssertTrue(workspace.perform(mute, value: "false"))
+        XCTAssertFalse(workspace.mutedTabs.contains(tab))
+        XCTAssertTrue(workspace.perform(unread))
+        XCTAssertTrue(workspace.unreadTabs.contains(tab))
+        XCTAssertFalse(workspace.perform(unread, value: "invalid"))
+        XCTAssertTrue(workspace.unreadTabs.contains(tab))
+        XCTAssertTrue(workspace.perform(unread))
+        XCTAssertFalse(workspace.unreadTabs.contains(tab))
+        XCTAssertTrue(workspace.perform(unread, value: "true"))
+        XCTAssertTrue(workspace.unreadTabs.contains(tab))
+        XCTAssertTrue(workspace.perform(unread, value: "false"))
+        XCTAssertFalse(workspace.unreadTabs.contains(tab))
+        creditPaletteEffects(mute, unread)
     }
 
     @MainActor

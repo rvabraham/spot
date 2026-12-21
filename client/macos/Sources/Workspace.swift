@@ -1478,14 +1478,15 @@ final class Workspace: ObservableObject {
         send("session.focus_window", ["window_id": id])
     }
 
-    func toggleTabMute(_ id: String) {
+    func toggleTabMute(_ id: String, muted: Bool? = nil) {
         guard tabs.contains(where: { $0.id == id }) else { return }
-        if mutedTabs.remove(id) == nil { mutedTabs.insert(id) }
+        if muted ?? !mutedTabs.contains(id) { mutedTabs.insert(id) }
+        else { mutedTabs.remove(id) }
     }
 
-    func markTabUnread(_ id: String) {
+    func markTabUnread(_ id: String, unread: Bool = true) {
         guard let currentSession, tabs.contains(where: { $0.id == id }) else { return }
-        unreadTabSessions[id] = currentSession
+        unreadTabSessions[id] = unread ? currentSession : nil
     }
 
     func focus(_ id: String) {
