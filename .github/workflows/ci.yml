@@ -11,6 +11,8 @@ permissions:
 jobs:
   server:
     if: ${{ github.event.repository.private == false }}
+    # Windows is paused; report failures without blocking CI.
+    continue-on-error: ${{ matrix.runner == 'windows-2025' }}
     strategy:
       fail-fast: false
       matrix:
