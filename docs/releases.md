@@ -68,19 +68,25 @@ directory on PATH. `--tarball` installs into `/usr/local/bin`. Running as
 root defaults to a supported native package manager, with tarball fallback;
 `--package` requires a native package manager rather than falling back.
 The script downloads versioned assets rather than adding a native repository.
-Spot packages replace the executable but do not implicitly stop a running
-server or enable boot services. If a server is running, stop it deliberately
-before starting the other version; stopping ends sessions.
+Like Rex, Spot's Linux packages ship system and personal units but leave them
+disabled on first install. Select `sudo systemctl enable --now spot.service`
+for the shared server, or `sudo systemctl enable --now spot.socket` to start
+it on demand. Package upgrades and downgrades restart an already-running
+shared service without changing enablement or starting a stopped service.
+They don't restart personal services; use `systemctl --user restart
+spot.service` when ready to switch the running personal server. The package
+does not ship a multi-account login service.
 
 Remote installation downloads the installer on the initiating machine and
 runs it on the Linux host. `--package` stages the script for noninteractive
-sudo; the default sends it over stdin for a per-user install. It starts or
-checks the remote user's server from the installed path and uses
-`unix://${XDG_STATE_HOME:-$HOME/.local/state}/spot/run/server.sock` with
-that state directory's owner-only permissions. Use the socket explicitly
-with `spot -S` for manual status/stop commands. With a mirror, set
-`SPOT_RELEASE_BASE_URL` to its root on the initiating machine; both
-machines must be able to reach it.
+sudo; the default sends it over stdin for a per-user install. Both methods
+then enable `spot.socket` in the remote user's systemd manager and verify
+that the server answers on `$XDG_RUNTIME_DIR/spot/server.sock`. The socket
+starts the personal server on the first connection. The installer requests
+lingering so the socket is available after logout and at boot; pass `--user`
+to skip that request. A working systemd user manager is required. With a
+mirror, set `SPOT_RELEASE_BASE_URL` to its root on the initiating machine;
+both machines must be able to reach it.
 
 `spot version --json` identifies the installed build; `server.status` and
 `server.version` identify the currently running build. The existing
@@ -99,7 +105,7 @@ or version is explicit.
   Each generated tree covers one version on one channel. Publish package
   files before updating the indexes. GitHub Releases asset names are flat
   and cannot directly serve native nested repository URLs.
-- **AUR:** publish the generated `aur/PKGBUILD` and `makepkg --printsrcinfo`
+- **AUR:** publish the generated `aur/` files and `makepkg --printsrcinfo`
   output if an AUR package is desired. The generated `spot-bin` conflicts
   with the native `spot` package.
 - **Nix:** run the versioned flake, e.g.
@@ -108,7 +114,10 @@ or version is explicit.
 - **FreeBSD:** install the package via `pkg add`; for a native catalog, place
   it in a web tree and run FreeBSD's `pkg repo` with a separately provisioned
   signing key. The assembled Linux repository bundle does not contain a
-  FreeBSD catalog. The FreeBSD build does not support Kitty file or
+  FreeBSD catalog. Like Rex, the package leaves its rc service disabled on
+  first install and does not restart it on upgrades. To enable it, run
+  `sysrc spot_enable=YES` and `service spot start`. Restart it explicitly
+  after an upgrade. The FreeBSD build does not support Kitty file or
   shared-memory image transfers; the macOS cross-build does not support
   shared-memory image transfers.
 - **Windows:** use the MSI or ZIP directly. The generated WinGet manifest
@@ -125,8 +134,10 @@ out of band. For native repositories, use
 `packaging/repositories.py ... --gpg-key KEY` for signed APT/RPM/Arch indexes
 and signed Arch packages; sign RPMs independently before indexing when
 requiring RPM package signatures. The CI outputs do not have production
-signatures. Windows Authenticode and Apple signing/notarization need their
-own credentials and provisioning.
+signatures. Zypper's noninteractive install rejects unsigned RPMs; sign
+them and provision the trusted public key before installing on openSUSE.
+Windows Authenticode and Apple signing/notarization need their own
+credentials and provisioning.
 
 ## Sparkle
 

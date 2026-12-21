@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from appcast import SPARKLE, appcast, verify
-from build import index, msi_version
+from build import arch_hooks, index, msi_version, systemd_files
 from manifests import manifests
 
 
@@ -47,8 +47,8 @@ class ReleaseTest(unittest.TestCase):
             installed = home / ".local/bin/spot"
             for channel, version in (("stable", "1.0.0"), ("preview", "1.1.0-preview.1"), ("stable", "1.0.0")):
                 result = subprocess.run([*command, "--channel", channel], env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(subprocess.check_output([installed], text=True).strip(), version)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(subprocess.check_output([installed], text=True).strip(), version)
             (root / "v1.1.0-preview.1/spot-linux-amd64.tar.gz").write_text("tampered")
             result = subprocess.run([*command, "--channel", "preview"], env=env, capture_output=True, text=True)
             self.assertIn("SHA-256 mismatch", result.stderr)
@@ -71,6 +71,17 @@ class ReleaseTest(unittest.TestCase):
             for arch in ("x64", "arm64"):
                 self.assertIn(f"Architecture: {arch}\n", installer.read_text())
             self.assertEqual(msi_version(release["version"]), "1.2.14")
+
+    def test_systemd_package_units_and_hooks(self):
+        files = systemd_files()
+        self.assertIn("ExecStart=/usr/bin/spot", files["usr/lib/systemd/user/spot.service"])
+        self.assertIn("ListenStream=%t/spot/server.sock", files["usr/lib/systemd/user/spot.socket"])
+        self.assertIn("User=spot", files["usr/lib/systemd/system/spot.service"])
+        hooks = arch_hooks()
+        self.assertIn("try-restart spot.service", hooks)
+        self.assertNotIn("try-restart spot.socket", hooks)
+        self.assertNotIn("systemctl --user", hooks)
+        subprocess.run(["sh", "-n"], input=hooks, text=True, check=True)
 
     def test_appcast_signature(self):
         with tempfile.TemporaryDirectory() as tmp:

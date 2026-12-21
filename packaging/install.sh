@@ -93,7 +93,13 @@ if [ -n "${SPOT_RELEASE_KEYRING:-}" ]; then
     gpgv --keyring "$SPOT_RELEASE_KEYRING" "$stage/checksums.sig" "$stage/checksums" ||
         die "cannot verify checksum signature"
 fi
-sha=$(awk -v asset="$asset" '$2 == asset {print $1}' "$stage/checksums")
+sha=
+while read -r sum file; do
+    if [ "$file" = "$asset" ]; then
+        [ -z "$sha" ] || die "duplicate checksum for $asset"
+        sha=$sum
+    fi
+done < "$stage/checksums"
 printf '%s\n' "$sha" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || die "missing or invalid checksum for $asset"
 get "$root/$asset" "$stage/$asset" || die "cannot download $asset"
 if has sha256sum; then actual=$(sha256sum "$stage/$asset"); actual=${actual%% *}

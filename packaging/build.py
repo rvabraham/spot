@@ -17,6 +17,8 @@ HOST = "https://github.com/rvabraham/spot"
 RELEASE = HOST + "/releases/download"
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(preview|snapshot)\.(0|[1-9]\d*))?", re.ASCII)
 DESCRIPTION = "Spot terminal multiplexer server and CLI"
+SYSTEMD = ROOT / "packaging/systemd"
+PERSONAL = ROOT / "server/internal/install"
 
 
 def run(*args, **kwargs):
@@ -53,6 +55,31 @@ def add_alias(archive, dirname, group="root"):
     archive.addfile(member)
 
 
+def systemd_files():
+    return {
+        "usr/lib/systemd/system/spot.service": (SYSTEMD / "spot.service").read_text(),
+        "usr/lib/systemd/system/spot.socket": (SYSTEMD / "spot.socket").read_text(),
+        "usr/lib/systemd/user/spot.service": (PERSONAL / "personal.service").read_text().replace(
+            "@SPOT_EXECUTABLE@", "/usr/bin/spot"),
+        "usr/lib/systemd/user/spot.socket": (PERSONAL / "personal.socket").read_text(),
+        "usr/lib/sysusers.d/spot.conf": (SYSTEMD / "sysusers.conf").read_text(),
+        "usr/lib/tmpfiles.d/spot.conf": (SYSTEMD / "tmpfiles.conf").read_text(),
+    }
+
+
+def shell_function(name, file):
+    return f"{name}() {{\n" + (SYSTEMD / file).read_text() + "}\n"
+
+
+def arch_hooks():
+    return (
+        shell_function("_spot_configure", "postinstall.sh")
+        + "post_install() { _spot_configure install; }\n"
+        + "post_upgrade() { _spot_configure upgrade; }\n"
+        + shell_function("pre_remove", "preremove.sh")
+    )
+
+
 def deb(out, binary, arch, version, stage):
     root = stage / "deb"
     (root / "DEBIAN").mkdir(parents=True)
@@ -63,15 +90,40 @@ def deb(out, binary, arch, version, stage):
     )
     shutil.copy2(binary, root / "usr/bin/spot")
     (root / "usr/bin/spot-open").symlink_to("spot")
+    for name, contents in systemd_files().items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+    scripts = {
+        "postinst": shell_function("configure_spot", "postinstall.sh") + (
+            'if [ "$1" = configure ]; then\n'
+            '    if [ -n "${2:-}" ]; then configure_spot upgrade; else configure_spot install; fi\n'
+            'fi\n'
+        ),
+        "prerm": shell_function("remove_spot", "preremove.sh") + (
+            'if [ "$1" = remove ]; then remove_spot; fi\n'
+        ),
+        "postrm": 'if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi\n',
+    }
+    for name, contents in scripts.items():
+        script = root / "DEBIAN" / name
+        script.write_text("#!/bin/sh\n" + contents)
+        script.chmod(0o755)
     run("dpkg-deb", "--root-owner-group", "--build", root, out)
 
 
 def rpm(out, binary, arch, version, stage):
     target = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
     num, _, pre = version.partition("~")
+    units = stage / "systemd"
+    for name, contents in systemd_files().items():
+        path = units / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
     run(
         "rpmbuild", "-bb", "--target", target, "--define", f"_topdir {stage / 'rpm'}",
         "--define", f"spot_binary {binary}", "--define", f"spot_version {num}",
+        "--define", f"spot_units {units}", "--define", f"spot_hooks {SYSTEMD}",
         "--define", f"spot_release {'0.' + pre if pre else '1'}", ROOT / "packaging/spot.spec",
     )
     shutil.copy2(next((stage / "rpm/RPMS").rglob("*.rpm")), out)
@@ -87,16 +139,20 @@ def archpkg(out, binary, arch, version, stage):
         ))
         add_binary(archive, binary, "usr/bin/spot")
         add_alias(archive, "usr/bin")
+        add_text(archive, ".INSTALL", arch_hooks())
+        for name, contents in systemd_files().items():
+            add_text(archive, name, contents)
     run("zstd", "-q", "-f", package, "-o", out)
 
 
 def freebsd(out, binary, arch, version, stage):
     abi, cpu = {"amd64": ("amd64", "x86:64"), "arm64": ("aarch64", "aarch64:64")}[arch]
+    rc = ROOT / "packaging/freebsd/spot"
     manifest = dict(
         name="spot", origin="sysutils/spot", version=version, comment=DESCRIPTION,
         desc=DESCRIPTION, maintainer=HOST + "/issues", www=HOST, prefix="/usr/local",
         abi=f"FreeBSD:1[4-9]:{abi}", arch=f"freebsd:1[4-9]:{cpu}",
-        flatsize=binary.stat().st_size, categories=["sysutils"],
+        flatsize=binary.stat().st_size + rc.stat().st_size, categories=["sysutils"],
     )
     package = stage / "freebsd.tar"
     with tarfile.open(package, "w", format=tarfile.PAX_FORMAT) as archive:
@@ -106,10 +162,16 @@ def freebsd(out, binary, arch, version, stage):
             "/usr/local/bin/spot": dict(**owner, perm="0755", sum="1$" + digest(binary)),
             "/usr/local/bin/spot-open": dict(**owner, perm="0777", symlink_target="spot",
                                             sum="1$" + hashlib.sha256(b"spot").hexdigest()),
+            "/usr/local/etc/rc.d/spot": dict(**owner, perm="0755", sum="1$" + digest(rc)),
+        }
+        manifest["scripts"] = {
+            hook: rc.with_name(hook + ".sh").read_text()
+            for hook in ("pre-install", "post-install", "pre-deinstall")
         }
         add_text(archive, "+MANIFEST", json.dumps(manifest))
         add_binary(archive, binary, "usr/local/bin/spot", group="wheel")
         add_alias(archive, "usr/local/bin", group="wheel")
+        add_binary(archive, rc, "usr/local/etc/rc.d/spot", group="wheel")
     run("zstd", "-q", "-f", package, "-o", out)
 
 

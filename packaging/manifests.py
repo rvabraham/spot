@@ -5,7 +5,7 @@ import shutil
 import tarfile
 from pathlib import Path
 
-from build import HOST, DESCRIPTION
+from build import HOST, DESCRIPTION, arch_hooks, digest, systemd_files
 
 BREW = '''class Spot < Formula
   desc "Spot terminal multiplexer server and CLI"
@@ -84,14 +84,26 @@ def manifests(release, output):
     linux = [get("linux", arch, "tar.gz") for arch in ("amd64", "arm64")]
     if all(linux):
         sources = [f"spot-linux-{a['arch']}.tar.gz::{a['downloadUrl']}" for a in linux]
-        write(output / "aur/PKGBUILD", (
+        aur = output / "aur"
+        write(aur / "spot.install", arch_hooks())
+        units = {}
+        for name, data in systemd_files().items():
+            source = name.removeprefix("usr/lib/").replace("/", "-")
+            write(aur / source, data)
+            units[source] = name
+        unit_sources = " ".join(f"'{name}'" for name in units)
+        unit_checksums = " ".join(f"'{digest(aur / name)}'" for name in units)
+        unit_install = "".join(f'  install -Dm644 "$srcdir/{source}" "$pkgdir/{name}"\n' for source, name in units.items())
+        write(aur / "PKGBUILD", (
             f"pkgname=spot-bin\npkgver={version.replace('-', '.')}\npkgrel=1\n"
             f"pkgdesc='{DESCRIPTION}'\nurl='{HOST}'\nlicense=('custom')\n"
             "arch=('x86_64' 'aarch64')\nprovides=('spot')\nconflicts=('spot')\noptions=('!debug' '!strip')\n"
+            f"install=spot.install\nsource=({unit_sources})\nsha256sums=({unit_checksums})\n"
             f"source_x86_64=('{sources[0]}')\nsha256sums_x86_64=('{linux[0]['sha256']}')\n"
             f"source_aarch64=('{sources[1]}')\nsha256sums_aarch64=('{linux[1]['sha256']}')\n"
             'package() {\n  install -Dm755 "$srcdir/spot" "$pkgdir/usr/bin/spot"\n'
-            '  ln -s spot "$pkgdir/usr/bin/spot-open"\n}\n'
+            '  ln -s spot "$pkgdir/usr/bin/spot-open"\n'
+            + unit_install + "}\n"
         ))
 
     scoop = {}
