@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -8,6 +10,8 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+
+	control "github.com/rvabraham/spot/server/internal/server/http"
 )
 
 func TestMacOSDevicePolicyMerge(t *testing.T) {
@@ -111,5 +115,28 @@ func TestMacOSDevicePolicyStatus(t *testing.T) {
 	if !got.Managed || got.Anonymous.Allowed || got.Anonymous.Store != path ||
 		len(got.Stores) != 1 || got.Stores[0].State != "valid" || got.Stores[0].Policy != nil {
 		t.Fatalf("unexpected managed status: %+v", got)
+	}
+}
+
+func TestMacOSDevicePolicyIsOnlyIncludedInDetailedStatus(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS device policy")
+	}
+	policy := parseDevicePolicy([]byte(`{"version":1,"allow_anonymous":false}`), nil)
+	handler := control.Control{Methods: map[string]control.Method{
+		"server.status": func(context.Context, json.RawMessage) (any, error) {
+			return map[string]any{"pid": 1}, nil
+		},
+	}}
+	installPolicyStatus(&handler, policy, nil)
+	for _, args := range []json.RawMessage{nil, json.RawMessage("{}"), macOSStatusDetails} {
+		value, err := handler.Methods["server.status"](context.Background(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, present := value.(map[string]any)["device_policy"]
+		if present != (string(args) == string(macOSStatusDetails)) {
+			t.Fatalf("unexpected policy presence for %q: %v", args, present)
+		}
 	}
 }

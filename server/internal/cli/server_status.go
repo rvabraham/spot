@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -9,8 +11,12 @@ import (
 	"strings"
 	"time"
 
+	wire "github.com/rvabraham/spot/server/internal/netapi/control"
+	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/spf13/cobra"
 )
+
+var macOSStatusDetails = json.RawMessage(`{"local_details":true}`)
 
 type serverListener struct {
 	Endpoint  string   `json:"endpoint"`
@@ -63,7 +69,15 @@ func (t *endpoint) serverStatus(cmd *cobra.Command, asJSON bool) error {
 }
 
 func (t *endpoint) readServerStatus(cmd *cobra.Command) (json.RawMessage, error) {
-	raw, err := t.callAPIMethod(cmd, "", "server.status", nil)
+	var raw json.RawMessage
+	var err error
+	if runtime.GOOS == "darwin" && strings.HasPrefix(t.server, "unix://") {
+		ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
+		defer cancel()
+		raw, err = t.readMacOSServerStatus(ctx)
+	} else {
+		raw, err = t.callAPIMethod(cmd, "", "server.status", nil)
+	}
 	if runtime.GOOS == "darwin" && macOSServerNotRunning(err) {
 		return nil, fmt.Errorf("Error: spot server is not running\nconnecting to Spot server %s: %w", t.server, err)
 	}
@@ -71,6 +85,67 @@ func (t *endpoint) readServerStatus(cmd *cobra.Command) (json.RawMessage, error)
 		return nil, t.statusUserUnitError(err)
 	}
 	return relayedJSON(raw, err)
+}
+
+func (t *endpoint) readMacOSServerStatus(ctx context.Context) (json.RawMessage, error) {
+	client, err := t.openControl(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	raw, err := callMacOSStatus(ctx, client)
+	if err != nil {
+		return nil, err
+	}
+	var status map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return nil, err
+	}
+	if status == nil {
+		return nil, errors.New("missing server status")
+	}
+	for _, detail := range []struct{ method, from, to string }{
+		{"server.version", "rex_version", "rex_version"},
+		{"server.whoami", "principal", "you"},
+	} {
+		data, err := client.Call(ctx, detail.method, nil)
+		if err != nil {
+			return nil, err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return nil, err
+		}
+		if value, ok := fields[detail.from]; ok {
+			status[detail.to] = value
+		}
+	}
+	local, err := resolveLocalEndpoint(t.server)
+	if err != nil {
+		return nil, err
+	}
+	status["endpoint"], _ = json.Marshal(local.String())
+	if _, ok := status["log_path"]; !ok {
+		if _, log, err := macOSServerPaths(local, ""); err == nil {
+			status["log_path"], _ = json.Marshal(log)
+		}
+	}
+	if _, ok := status["device_policy"]; !ok && client.HasFeature("device_policy") {
+		status["device_policy"], err = json.Marshal(currentDevicePolicy().serverReport())
+		if err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(status)
+}
+
+func callMacOSStatus(ctx context.Context, client *control.ControlClient) (json.RawMessage, error) {
+	raw, err := client.Call(ctx, "server.status", macOSStatusDetails)
+	var response *wire.ResponseError
+	if errors.As(err, &response) && response.Code == "bad_request" {
+		return client.Call(ctx, "server.status", nil)
+	}
+	return raw, err
 }
 
 func relayedJSON(raw json.RawMessage, err error) (json.RawMessage, error) {

@@ -19,7 +19,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/rvabraham/spot/server/blocks/terminal"
 	"github.com/rvabraham/spot/server/internal/buildversion"
 	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/loginbroker"
@@ -234,18 +233,14 @@ type fixtureClients struct {
 }
 
 func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
-	methods["server.status"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) {
+	methods["server.status"] = decodeMethod(func(_ context.Context, in struct {
+		LocalDetails bool `json:"local_details"`
+	}) (any, error) {
 		status := s.fixtureStatus()
 		if runtime.GOOS == "darwin" {
-			if listeners, _ := status["listeners"].([]fixtureListener); len(listeners) != 0 {
-				status["endpoint"] = listeners[0].Endpoint
-			}
-			if path := os.Getenv("SPOT_SERVER_LOG_PATH"); path != "" {
+			delete(status, "rex_version")
+			if path := os.Getenv("SPOT_SERVER_LOG_PATH"); in.LocalDetails && path != "" {
 				status["log_path"] = path
-			}
-			status["you"] = principalFor(ctx)
-			if s.apiRevision == PreviewRevision {
-				status["terminal_snapshots"] = terminal.SnapshotsAvailable
 			}
 		}
 		return status, nil
