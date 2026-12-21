@@ -1175,13 +1175,14 @@ struct SpotSettingsView: View {
             }
             section("Cursor") {
                 card {
+                    cursorPreview
                     row("Cursor style") {
                         Picker("Cursor style", selection: $cursorShape) {
                             ForEach(TerminalCursorShape.allCases, id: \.self) { shape in
                                 Text(shape.rawValue.capitalized).tag(shape)
                             }
                         }
-                        .labelsHidden().frame(width: 120)
+                        .labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 209)
                     }
                     rule
                     toggleRow("Force style", value: $forceCursorShape)
@@ -1617,6 +1618,23 @@ struct SpotSettingsView: View {
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8).background(sidebarColor, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var cursorPreview: some View {
+        HStack(spacing: 1) {
+            Text("~/spot ❯").padding(.trailing, 5)
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(width: cursorShape == .bar ? 2 : 8, height: cursorShape == .underline ? 2 : 14)
+        }
+        .font(.system(size: fontSize, design: .monospaced))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .background(sidebarColor, in: RoundedRectangle(cornerRadius: 7))
+        .padding(.top, 5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cursor preview: the selected cursor at a terminal prompt")
     }
 
     private var advancedFontSettings: some View {
