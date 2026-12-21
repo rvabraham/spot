@@ -31,6 +31,7 @@ type serverStartOptions struct {
 	limits        serverLimits
 	listeners     serverListeners
 	logMax        logSize
+	backends      serverBackendFlags
 }
 
 func defaultServerStartOptions() serverStartOptions {
@@ -46,7 +47,6 @@ func (t *endpoint) newServerStartCommand() *cobra.Command {
 	return cmd
 }
 
-// ? Only flags supported by the detached Unix fixture are registered.
 func addServerStartFlags(cmd *cobra.Command, opts *serverStartOptions) {
 	cmd.Flags().StringVar(&opts.stateDir, "state-dir", "", "store persistent server state below DIR")
 	cmd.Flags().StringVar(&opts.config, "config", "", "read configuration from PATH")
@@ -59,6 +59,7 @@ func addServerStartFlags(cmd *cobra.Command, opts *serverStartOptions) {
 	socketModeFlag(cmd, &opts.mode)
 	addServerLimitFlags(cmd, &opts.limits)
 	addServerListenerFlags(cmd, &opts.listeners)
+	opts.backends.addFlags(cmd)
 	cmd.Flags().Var(&opts.logMax, "log-max-size", "maximum detached log size (0 disables)")
 }
 
@@ -91,6 +92,9 @@ func writeUnappliedEnvWarning(out io.Writer, env []string) error {
 
 // ? The fixture does not delegate to service managers or discover a default socket.
 func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) error {
+	if err := opts.backends.validate(cmd, true); err != nil {
+		return err
+	}
 	if opts.elevated {
 		if runtime.GOOS != "windows" {
 			return errors.New("--elevated is for Windows only. A Spot server here always runs with the rights of the user who starts it")
@@ -123,6 +127,9 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	started := false
 	if err != nil {
 		if !missingServerSocket(err) {
+			return err
+		}
+		if err := opts.backends.checkAvailable(cmd); err != nil {
 			return err
 		}
 		child, err := launchFixtureServer(socket, opts)

@@ -138,6 +138,16 @@ def workflows(client, server, root, flags=(), preview=False):
         probe("server-status-empty", ("server", "status", "--json"), member("session_count", 0))
         probe("server-start-elevated-linux", ("server", "start", "--elevated"),
               lambda p: "--elevated is for Windows only" in p.stderr, code=1)
+        for subcommand in ("run", "start"):
+            probe(f"server-{subcommand}-tailscale-tag-requires-node",
+                  ("server", subcommand, "--tailscale-advertise-tag", "tag:test"),
+                  lambda p: "--tailscale-advertise-tag requires --tailscale" in p.stderr, code=2)
+            probe(f"server-{subcommand}-tailscale-bad-control-url",
+                  ("server", subcommand, "--tailscale-control-url", "invalid"),
+                  lambda p: "scheme must be http or https" in p.stderr, code=2)
+        probe("server-start-tailscale-no-stdin",
+              ("server", "start", "--tailscale", "--tailscale-auth-key-file", "-"),
+              lambda p: "stdin) is not supported for a detached start" in p.stderr, code=2)
         probe("api-call-status", ("api", "call", "server.status"), member("session_count", 0))
         probe("api-describe-status", ("api", "describe", "server.status"), has("server.status"))
         probe("api-list-quiet", ("api", "list", "-q"), has("server.status\n"))

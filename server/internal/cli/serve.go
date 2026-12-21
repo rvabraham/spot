@@ -42,11 +42,18 @@ type serverRunOptions struct {
 	exitEmpty        bool
 	logMax           logSize
 	apiRevision      int
+	backends         serverBackendFlags
 }
 
 func newServerRunCommand() *cobra.Command {
 	opts := serverRunOptions{mode: 0600}
 	cmd := &cobra.Command{Use: "run", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if err := opts.backends.validate(cmd, false); err != nil {
+			return err
+		}
+		if err := opts.backends.checkAvailable(cmd); err != nil {
+			return err
+		}
 		if opts.apiRevision != control.Revision && opts.apiRevision != control.PreviewRevision {
 			return fmt.Errorf("unsupported control API revision %d", opts.apiRevision)
 		}
@@ -60,6 +67,7 @@ func newServerRunCommand() *cobra.Command {
 	socketModeFlag(cmd, &opts.mode)
 	addServerLimitFlags(cmd, &opts.limits)
 	addServerListenerFlags(cmd, &opts.listeners)
+	opts.backends.addFlags(cmd)
 	cmd.Flags().BoolVar(&opts.exitEmpty, "exit-empty", false, "stop after the last session and client leave")
 	cmd.Flags().Var(&opts.logMax, "log-max-size", "maximum size of a regular stderr log (0 disables)")
 	cmd.Flags().BoolVar(&opts.filesystem, "fixture-filesystem", false, "enable filesystem transfers with the server user's file permissions")
