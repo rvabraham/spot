@@ -84,7 +84,11 @@ func (t *endpoint) checkDevicePolicy(cmd *cobra.Command, local policyReport) *po
 		result.Problems = append(result.Problems, "the running server does not support device policy")
 		return result
 	}
-	raw, err = client.Call(ctx, "server.status", nil)
+	if runtime.GOOS == "darwin" {
+		raw, err = callMacOSStatus(ctx, client)
+	} else {
+		raw, err = client.Call(ctx, "server.status", nil)
+	}
 	var status struct {
 		Policy *devicePolicy `json:"device_policy"`
 	}
@@ -95,7 +99,7 @@ func (t *endpoint) checkDevicePolicy(cmd *cobra.Command, local policyReport) *po
 		result.Problems = append(result.Problems, err.Error())
 		return result
 	}
-	if local.Managed || runtime.GOOS == "darwin" {
+	if local.Managed || status.Policy != nil && runtime.GOOS == "darwin" {
 		expected := local.serverReport()
 		result.Applies = reflect.DeepEqual(status.Policy, &expected)
 	} else {
@@ -200,6 +204,14 @@ func installPolicyStatus(handler *control.Control, policy policyReport, disabled
 		result, err := status(ctx, args)
 		if err != nil {
 			return nil, err
+		}
+		if runtime.GOOS == "darwin" {
+			var options struct {
+				LocalDetails bool `json:"local_details"`
+			}
+			if len(args) == 0 || json.Unmarshal(args, &options) != nil || !options.LocalDetails {
+				return result, nil
+			}
 		}
 		report := result.(map[string]any)
 		report["device_policy"] = struct {

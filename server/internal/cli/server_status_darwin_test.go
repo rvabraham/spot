@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/url"
 	"os"
@@ -64,5 +65,22 @@ func TestDarwinServerStatusUsesDefaultSocket(t *testing.T) {
 	endpoint := (&url.URL{Scheme: "unix", Path: socket}).String()
 	if err := app.Run(ctx, "spot", args); err != nil || !strings.Contains(out.String(), "endpoint: "+endpoint) {
 		t.Fatalf("status with an existing default server: %v, %q", err, out.String())
+	}
+	out.Reset()
+	if err := app.Run(ctx, "spot", append(args, "--json")); err != nil {
+		t.Fatal(err)
+	}
+	var report map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"endpoint", "log_path", "rex_version", "you", "device_policy"} {
+		if report[key] == nil {
+			t.Errorf("CLI status omitted %q", key)
+		}
+	}
+	out.Reset()
+	if err := app.Run(ctx, "spot", []string{"-S", endpoint, "server", "device-policy", "--check"}); err != nil {
+		t.Fatalf("check running server policy: %v, %q", err, out.String())
 	}
 }
