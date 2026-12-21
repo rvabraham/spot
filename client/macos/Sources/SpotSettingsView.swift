@@ -995,6 +995,7 @@ struct SpotSettingsView: View {
                         }
                         Spacer()
                         Button("Set Up…", systemImage: "qrcode", action: openTailscaleSetup)
+                            .buttonStyle(.borderedProminent)
                             .buttonBorderShape(.capsule)
                             .accessibilityLabel("Set up Tailscale to pair a device")
                     }
@@ -1049,8 +1050,7 @@ struct SpotSettingsView: View {
                                 .font(.system(size: 13, weight: .semibold))
                             Text(tailscaleStatus?.isRunning == true
                                  ? tailscaleStatus?.address ?? "This Mac is on your tailnet."
-                                 : tailscaleCLI == nil ? "Tailscale is unavailable on this server."
-                                 : "Connect this Mac to your tailnet.")
+                                 : "Sign in to connect this Mac to your tailnet.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)
@@ -1061,6 +1061,7 @@ struct SpotSettingsView: View {
                                 .disabled(tailscaleBusy)
                         } else {
                             Button("Sign In", action: openTailscaleSetup)
+                                .buttonStyle(.borderedProminent)
                                 .buttonBorderShape(.capsule)
                                 .accessibilityLabel("Sign in to Tailscale")
                         }
@@ -1310,7 +1311,7 @@ struct SpotSettingsView: View {
                             get: { interfaceStyle.tintsWithTheme },
                             set: { interfaceStyle = .glassStyle(tinted: $0) }
                         ))
-                        .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint)
                         .disabled(!interfaceStyle.isGlass)
                     }
                 }
@@ -1319,7 +1320,7 @@ struct SpotSettingsView: View {
                 card {
                     row("Toolbar layout", minHeight: 44) {
                         settingsSegments("Toolbar layout", selection: $toolbarPlacement,
-                                         options: WorkspaceToolbarPlacement.allCases) {
+                                         options: [(.above, 79), (.left, 64), (.right, 72), (.below, 77)]) {
                             Label($0.rawValue.capitalized, systemImage: toolbarPlacementSymbol($0))
                         }
                     }
@@ -1333,7 +1334,7 @@ struct SpotSettingsView: View {
             section("Panes") {
                 card {
                     row("Pane style", minHeight: 44) {
-                        settingsSegments("Pane style", selection: $paneDensity, options: ["comfortable", "compact"]) {
+                        settingsSegments("Pane style", selection: $paneDensity, options: [("comfortable", 116), ("compact", 95)]) {
                             Label($0.capitalized, systemImage: $0 == "compact" ? "rectangle.split.2x2" : "rectangle.grid.2x2")
                         }
                     }
@@ -1381,15 +1382,12 @@ struct SpotSettingsView: View {
             section("Animation") {
                 card {
                     row("Animation Style") {
-                        Picker("Animation Style", selection: Binding(
+                        settingsSegments("Animation style", selection: Binding(
                             get: { animationStyle.effective(reduceMotion: reduceMotion) },
                             set: { animationStyle = $0 }
-                        )) {
-                            ForEach(WorkspaceAnimationStyle.allCases, id: \.self) { style in
-                                Text(style.rawValue.capitalized).tag(style)
-                            }
+                        ), options: [(.snappy, 62), (.natural, 61), (.off, 36)]) { style in
+                            Text(style.rawValue.capitalized)
                         }
-                        .labelsHidden().pickerStyle(.segmented).frame(width: 163)
                         .disabled(reduceMotion)
                     }
                     if reduceMotion {
@@ -1624,8 +1622,8 @@ struct SpotSettingsView: View {
                                 GridRow {
                                     ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
                                         Button { noticePosition = position } label: {
-                                            RoundedRectangle(cornerRadius: 5)
-                                                .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.12))
+                                            Capsule()
+                                                .fill(noticePosition == position ? settingsControlTint : Color.primary.opacity(0.045))
                                                 .overlay {
                                                     if noticePosition == position {
                                                         Image(systemName: "checkmark")
@@ -1645,8 +1643,8 @@ struct SpotSettingsView: View {
                             }
                         }
                         .frame(width: 112)
-                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
+                        .background(Color(nsColor: .controlBackgroundColor).opacity(0.52), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Notification position")
                     }
@@ -1669,10 +1667,11 @@ struct SpotSettingsView: View {
                                 Image(systemName: "speaker.fill").frame(width: 9)
                             }
                             .accessibilityLabel("Volume Lower")
-                            Slider(value: $notificationVolume, in: 0...1)
+                            Slider(value: $notificationVolume, in: 0...1, step: 0.125)
                                 .accessibilityLabel("Sound volume")
                                 .help("Sets how loud the blocked, error, and done sounds play.")
                                 .frame(width: 158)
+                                .tint(settingsControlTint)
                             Button { notificationVolume = min(1, notificationVolume + 0.1) } label: {
                                 Image(systemName: "speaker.wave.2.fill").frame(width: 18)
                             }
@@ -1728,7 +1727,7 @@ struct SpotSettingsView: View {
                         }
                         Spacer(minLength: 12)
                         Toggle("Developer Mode", isOn: $developerMode)
-                            .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                            .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint)
                     }
                     .frame(minHeight: 45)
                 }
@@ -1939,25 +1938,31 @@ struct SpotSettingsView: View {
     }
 
     private func settingsSegments<Value: Hashable, Label: View>(_ title: String, selection: Binding<Value>,
-                                                                  options: [Value],
+                                                                  options: [(Value, CGFloat)],
                                                                   @ViewBuilder label: @escaping (Value) -> Label) -> some View {
         HStack(spacing: 0) {
-            ForEach(options, id: \.self) { option in
+            ForEach(options.indices, id: \.self) { index in
+                let (option, width) = options[index]
                 let selected = selection.wrappedValue == option
                 Button {
                     selection.wrappedValue = option
                 } label: {
                     label(option)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
+                        .frame(width: width, height: 28)
                         .foregroundStyle(selected ? Color.white : .primary)
-                        .background(selected ? Color.accentColor : .clear, in: Capsule())
+                        .background(selected ? settingsControlTint : .clear, in: Capsule())
+                        .overlay(alignment: .trailing) {
+                            if !selected, index < options.count - 1, selection.wrappedValue != options[index + 1].0 {
+                                Rectangle().fill(.primary.opacity(0.15)).frame(width: 1, height: 13)
+                            }
+                        }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .padding(1)
         .background(.primary.opacity(0.07), in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
@@ -2140,7 +2145,7 @@ struct SpotSettingsView: View {
     }
 
     private func menu(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
-                      subtitle: String? = nil, borderless: Bool = false, roundIndicator: Bool = false) -> some View {
+                      subtitle: String? = nil, roundIndicator: Bool = false) -> some View {
         row(title, subtitle: subtitle) {
             let picker = Picker(title, selection: selection) {
                 ForEach(choices, id: \.1) { choice in
@@ -2152,8 +2157,6 @@ struct SpotSettingsView: View {
                 let text = choices.first { $0.1 == selection.wrappedValue }?.0 ?? title
                 let width = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width) + 50
                 roundPopUp(title, selection, choices, width: width)
-            } else if borderless {
-                picker.buttonStyle(.borderless)
             } else {
                 picker
             }
@@ -2282,7 +2285,7 @@ struct SpotSettingsView: View {
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
-                            .background(selected ? foreground : accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+                            .background(selected ? foreground : accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
                         RoundedRectangle(cornerRadius: 4)
                             .fill(accent)
                             .frame(width: 12, height: 22)
@@ -2295,7 +2298,7 @@ struct SpotSettingsView: View {
                     HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
-                                .overlay { Circle().strokeBorder(background, lineWidth: 0.75) }
+                                .overlay { Circle().strokeBorder(background, lineWidth: 1) }
                                 .zIndex(-Double(index))
                         }
                     }
@@ -2419,30 +2422,23 @@ struct SpotSettingsView: View {
                 }
                 rule
                 row("Ligatures") {
-                    Toggle("Ligatures", isOn: $ligatures).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    Toggle("Ligatures", isOn: $ligatures).labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint)
                 }
                 rule
-                row("Render bold and italic") {
-                    Picker("Render bold and italic", selection: Binding(
-                        get: { (bold ? 1 : 0) | (italic ? 2 : 0) },
-                        set: { bold = $0 & 1 != 0; italic = $0 & 2 != 0 }
-                    )) {
-                        Text("Both").tag(3)
-                        Text("Bold").tag(1)
-                        Text("Italic").tag(2)
-                        Text("Neither").tag(0)
-                    }.labelsHidden().fixedSize().buttonStyle(.borderless)
-                }
+                menu("Render bold and italic", Binding(
+                    get: { String((bold ? 1 : 0) | (italic ? 2 : 0)) },
+                    set: { if let flags = Int($0) { bold = flags & 1 != 0; italic = flags & 2 != 0 } }
+                ), [("Both", "3"), ("Bold", "1"), ("Italic", "2"), ("Neither", "0")], roundIndicator: true)
                 rule
-                menu("Bold face", $boldFace, [("Automatic (Bold)", ""), ("Regular", "Regular")], borderless: true)
+                menu("Bold face", $boldFace, [("Automatic (Bold)", ""), ("Regular", "Regular")], roundIndicator: true)
                 rule
-                menu("Italic face", $italicFace, [("Automatic (Italic)", ""), ("Regular", "Regular")], borderless: true)
+                menu("Italic face", $italicFace, [("Automatic (Italic)", ""), ("Regular", "Regular")], roundIndicator: true)
                 rule
-                menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")], borderless: true)
+                menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")], roundIndicator: true)
             }
             card {
                 row("Font smoothing") {
-                    Toggle("Font smoothing", isOn: $fontSmoothing).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    Toggle("Font smoothing", isOn: $fontSmoothing).labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint)
                 }
             }
             card {
@@ -2565,7 +2561,7 @@ struct SpotSettingsView: View {
                     subtitle: "Leave the quick terminal out of screen sharing, recordings, and screenshots.",
                     subtitleSpacing: 4) {
                     Toggle("Hide during screen sharing", isOn: $quickHideSharing)
-                        .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint)
                 }
             }
         }
@@ -2591,6 +2587,7 @@ struct SpotSettingsView: View {
                         quickDensityOption("Comfortable", icon: "rectangle.grid.2x2", value: "", width: 116)
                         quickDensityOption("Compact", icon: "rectangle.split.2x2", value: "compact", width: 95)
                     }
+                    .padding(1)
                     .background(.primary.opacity(0.05), in: Capsule())
                     .disabled(quickStyle != "custom")
                     .accessibilityElement(children: .contain)
@@ -2615,7 +2612,7 @@ struct SpotSettingsView: View {
                 .frame(width: width, height: 28)
                 .background {
                     if selected {
-                        Capsule().fill(Color.accentColor.opacity(enabled ? 0.65 : 0.34))
+                        Capsule().fill(settingsControlTint.opacity(enabled ? 1 : 0.43))
                     }
                 }
                 .contentShape(Capsule())
@@ -2740,7 +2737,7 @@ struct SpotSettingsView: View {
                         get: { integrationEnabled }, set: { enabled in
                             Task { await updateIntegration(enabled ? "setup" : "remove") }
                         }
-                    )).labelsHidden().toggleStyle(.switch).controlSize(.mini).disabled(integrationBusy)
+                    )).labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint).disabled(integrationBusy)
                 }
                 .frame(minHeight: 34)
                 .padding(.top, 6)
@@ -2881,11 +2878,13 @@ struct SpotSettingsView: View {
     }
 
     private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
-                           controlSize: ControlSize = .small, prominentSubtitle: Bool = false) -> some View {
+                           controlSize: ControlSize = .mini, prominentSubtitle: Bool = false) -> some View {
         row(title, subtitle: subtitle, prominentSubtitle: prominentSubtitle) {
-            Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize)
+            Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize).tint(settingsControlTint)
         }
     }
+
+    private var settingsControlTint: Color { color(dark: (47, 130, 251), light: (0, 89, 233)) }
 
     private func iconColor(_ page: SettingsDestination) -> Color {
         switch page {

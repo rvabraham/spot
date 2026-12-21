@@ -98,21 +98,26 @@ struct TailscaleCLI: Sendable {
 }
 
 struct TailscaleBadge: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
+        let ink: Color = scheme == .dark ? .white : .black
         Grid(horizontalSpacing: 2, verticalSpacing: 2) {
             ForEach(0..<3) { row in
                 GridRow {
                     ForEach(0..<3) { column in
                         Circle()
-                            .fill(.white.opacity(column == 1 || (row == 1 && column == 2) ? 1 : 0.25))
+                            .fill(ink.opacity(column == 1 || (row == 1 && column == 2) ? 0.8 : 0.25))
                             .frame(width: 4, height: 4)
                     }
                 }
             }
         }
         .frame(width: 32, height: 32)
-        .background(.linearGradient(colors: [.init(white: 0.19), .init(white: 0.08)],
+        .background(.linearGradient(colors: scheme == .dark ? [.init(white: 0.19), .init(white: 0.08)]
+                                    : [.white, .init(white: 0.91)],
                                     startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+        .overlay { Circle().strokeBorder(ink.opacity(0.06)) }
         .accessibilityHidden(true)
     }
 }
