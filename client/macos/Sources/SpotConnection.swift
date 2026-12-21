@@ -170,6 +170,9 @@ final class TerminalStream {
         socket = try UnixWebSocket(path: control.path, route: "/api/data", subprotocol: Self.protocolName)
         try socket.send(opcode: 2, Data([1]) + ticket)
         let (opcode, bytes) = try socket.receive()
+        if opcode == 2, bytes.count == 2, bytes.first == 0x82, let reason = bytes.last {
+            throw SpotError.message("Terminal data handshake rejected (reason \(reason))")
+        }
         guard opcode == 2, bytes.count == 32, bytes.first == 0x81 else {
             throw SpotError.message("Terminal stream did not receive WELCOME")
         }
