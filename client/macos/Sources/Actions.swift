@@ -8,8 +8,8 @@ struct ClientAction: Decodable, Identifiable {
     var searchAliases: String {
         switch id {
         case "session.undo_close": "reopen last pane reopen last tab"
-        case "client.setting.interface.pane_padding.vertical": "change vertical padding"
-        case "client.setting.interface.pane_padding.horizontal": "change horizontal padding"
+        case "client.setting.interface.pane_padding.vertical": "padding y"
+        case "client.setting.interface.pane_padding.horizontal": "padding x"
         default: ""
         }
     }
@@ -347,10 +347,9 @@ extension Workspace {
         case "client.find.next", "client.find.previous":
             guard stepFind(forward: action == "client.find.next") else { return false }
         case "client.version.copy":
-            let info = Bundle.main.infoDictionary ?? [:]
-            let version = info["CFBundleShortVersionString"] as? String ?? "development"
-            let build = info["CFBundleVersion"] as? String
-            return copyActionText(build.map { "Spot \(version) (\($0))" } ?? "Spot \(version)", to: pasteboard)
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"
+            let server = connectedServerVersion.map { "\nSpot Server \($0)" } ?? ""
+            return copyActionText("Spot \(version)\(server)", to: pasteboard)
         case "client.debug.copy":
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"
             let server = localServerStatus.map { "PID \($0.pid), API \($0.apiRevision)" } ?? "unavailable"

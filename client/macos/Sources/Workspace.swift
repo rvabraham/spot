@@ -238,6 +238,7 @@ final class Workspace: ObservableObject {
     @Published var zoom = false
     @Published private(set) var sessions: [WorkspaceSession] = []
     @Published private(set) var currentSession: String?
+    private(set) var connectedServerVersion: String?
     var emptySessionTitle: String? {
         guard tabs.isEmpty, let currentSession else { return nil }
         return sessions.first { $0.id == currentSession }?.title
@@ -444,6 +445,7 @@ final class Workspace: ObservableObject {
             self.tabs = []
             self.selection = nil
             self.currentSession = nil
+            self.connectedServerVersion = nil
             self.activity = []
             self.sessions = []
             self.localServerStatus = nil
@@ -907,6 +909,7 @@ final class Workspace: ObservableObject {
         selection = opened.active ?? tabs.first?.id
         zoom = false
         currentSession = opened.id
+        connectedServerVersion = opened.serverVersion
         sessionPicker = false
         activityPane = nil
         for record in opened.activity where !activity.contains(where: { $0.id == record.id }) {
@@ -1390,7 +1393,8 @@ final class Workspace: ObservableObject {
     private final class Runtime {
         typealias OpenedPane = (id: String, stream: TerminalStream)
         typealias OpenedWindow = (id: String, pane: OpenedPane)
-        typealias OpenedSession = (id: String, tabs: [WorkspaceTab], active: String?, activity: [TerminalActivity])
+        typealias OpenedSession = (id: String, tabs: [WorkspaceTab], active: String?, activity: [TerminalActivity],
+                                   serverVersion: String?)
         let bundle: Bundle
         let serverRoot: URL?
         var server: LocalSpotServer?
@@ -1672,7 +1676,8 @@ final class Workspace: ObservableObject {
                         TerminalActivity($0, session: id, block: pane.id)
                     }
                 }
-                return (id, tabs, active, activity)
+                let serverVersion = (try? control.request("server.version"))?["rex_version"] as? String
+                return (id, tabs, active, activity, serverVersion)
             } catch {
                 if session != id { _ = try? control.request("session.detach", ["session_id": id]) }
                 throw error

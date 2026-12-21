@@ -314,7 +314,9 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(ShortcutPreferences.bindings(for: "pageup", defaults: defaults).isEmpty)
         XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+j", defaults: defaults).isEmpty)
         let padding = try XCTUnwrap(ActionCatalog.actions.first { $0.id == "client.setting.interface.pane_padding.vertical" })
+        XCTAssertEqual(padding.title, "Change Vertical Padding")
         XCTAssertTrue(padding.matches("Change Vertical Padding".split(separator: " ")))
+        XCTAssertTrue(Workspace().supports(padding.id))
     }
 
     func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {
@@ -2122,6 +2124,10 @@ final class SpotTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         let block = try XCTUnwrap(workspace.activePane?.id)
+        let serverVersion = try XCTUnwrap(workspace.connectedServerVersion)
+        let clientVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"
+        XCTAssertTrue(workspace.perform("client.version.copy", pasteboard: pasteboard))
+        XCTAssertEqual(pasteboard.string(forType: .string), "Spot \(clientVersion)\nSpot Server \(serverVersion)")
         XCTAssertTrue(workspace.perform("pane.copy_id", pasteboard: pasteboard))
         XCTAssertEqual(pasteboard.string(forType: .string), block)
         creditPaletteEffects("client.version.copy", "pane.copy_id")
