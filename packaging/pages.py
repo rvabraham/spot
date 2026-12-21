@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import shutil
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from appcast import appcast, verify
+from build import HOST, RELEASE, VERSION, channel_for, digest
+from manifests import manifests
+from repositories import repositories
+
+CHANNELS = ("stable", "preview", "snapshot")
+PACKAGE_ASSETS = {
+    f"spot-linux-{arch}.{kind}"
+    for arch in ("amd64", "arm64")
+    for kind in ("deb", "rpm", "pkg.tar.zst")
+}
+
+
+def read(url):
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return response.read()
+
+
+def download(url, target):
+    with urllib.request.urlopen(url, timeout=60) as response, target.open("wb") as stream:
+        shutil.copyfileobj(response, stream)
+
+
+def published_tags():
+    for page in range(1, 1001):
+        releases = json.loads(read(
+            f"https://api.github.com/repos/{HOST.removeprefix('https://github.com/')}"
+            f"/releases?per_page=100&page={page}"
+        ))
+        for release in releases:
+            if not release["draft"]:
+                yield release["tag_name"]
+        if len(releases) < 100:
+            return
+
+
+def select(tags):
+    latest = {}
+    for tag in tags:
+        version = tag.removeprefix("v")
+        match = VERSION.fullmatch(version)
+        if not tag.startswith("v") or not match:
+            continue
+        channel = channel_for(version)
+        order = tuple(int(match[i] or 0) for i in (1, 2, 3, 5))
+        if channel not in latest or latest[channel][0] < order:
+            latest[channel] = (order, version)
+    return {channel: latest[channel][1] for channel in CHANNELS if channel in latest}
+
+
+def load_release(version, base):
+    url = f"{base}/v{version}"
+    release = json.loads(read(f"{url}/release.json"))
+    if release["version"] != version or release["channel"] != channel_for(version):
+        raise ValueError(f"metadata for v{version} has an inconsistent version or channel")
+    for asset in release["artifacts"]:
+        name = asset["filename"]
+        if name != f"spot-{asset['os']}-{asset['arch']}.{asset['format']}" or Path(name).name != name:
+            raise ValueError(f"invalid release filename {name!r}")
+        asset["downloadUrl"] = f"{url}/{name}"
+    return url, release
+
+
+def pages(versions, output, base, key=None, sparkle_key=None):
+    if not versions:
+        raise ValueError("no published versioned releases to mirror")
+    output.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).with_name("install.sh"), output / "install.sh")
+    # Stable releases can ship the CLI without a signed macOS GUI archive.
+    combined = ET.Element("rss", version="2.0")
+    feed_channel = ET.SubElement(combined, "channel")
+    ET.SubElement(feed_channel, "title").text = "Spot for Mac"
+    for channel, version in versions.items():
+        url, release = load_release(version, base)
+        assets = {a["filename"]: a for a in release["artifacts"]}
+        if missing := PACKAGE_ASSETS.difference(assets):
+            raise ValueError(f"v{version} is missing packages: {', '.join(sorted(missing))}")
+        pointer = output / f"channel-{channel}"
+        pointer.mkdir()
+        (pointer / "version.txt").write_text(f"{version}\n")
+        (pointer / "release.json").write_text(json.dumps(release, indent=2) + "\n")
+        shutil.copyfile(output / "install.sh", pointer / "install.sh")
+        manifests(release, output / "manifests" / channel)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            for name in sorted(PACKAGE_ASSETS):
+                path = stage / name
+                download(assets[name]["downloadUrl"], path)
+                if digest(path) != assets[name]["sha256"]:
+                    raise ValueError(f"checksum mismatch for v{version}/{name}")
+            repositories(stage, output, channel, key)
+
+            try:
+                sparkle = json.loads(read(f"{url}/sparkle.json"))
+            except urllib.error.HTTPError as err:
+                if err.code != 404:
+                    raise
+                continue
+            if not sparkle_key:
+                raise ValueError("set SPARKLE_PUBLIC_KEY to publish signed Sparkle archives")
+            name = sparkle["filename"]
+            if Path(name).name != name or Path(name).suffix not in {".dmg", ".zip"}:
+                raise ValueError("invalid Sparkle archive filename")
+            archive = stage / name
+            archive_url = f"{url}/{name}"
+            download(archive_url, archive)
+            verify(archive, sparkle["signature"], sparkle_key)
+            feed = appcast(archive, archive_url, version, sparkle["build"], channel,
+                           sparkle["signature"], minimum=sparkle.get("minimumSystemVersion"))
+            feed.write(pointer / "appcast.xml", encoding="utf-8", xml_declaration=True)
+            feed_channel.append(feed.find("./channel/item"))
+
+    ET.indent(combined)
+    ET.ElementTree(combined).write(output / "appcast.xml", encoding="utf-8", xml_declaration=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Build the Spot GitHub Pages distribution tree.")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--release-base", default=RELEASE)
+    parser.add_argument("--tag", action="append", help="published release tag (repeatable); defaults to discovery on GitHub")
+    parser.add_argument("--gpg-key", help="optional signing key already in the local GPG keyring")
+    parser.add_argument("--sparkle-public-key")
+    args = parser.parse_args()
+    pages(select(args.tag if args.tag is not None else published_tags()), args.output.resolve(),
+          args.release_base.rstrip("/"), args.gpg_key, args.sparkle_public_key)

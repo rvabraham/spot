@@ -20,7 +20,7 @@ def sign(key, source, destination, *options):
 
 def repositories(assets, output, channel, key):
     apt = output / "apt"
-    pool = apt / "pool"
+    pool = apt / "pool" / channel
     pool.mkdir(parents=True)
     for arch, rpm_arch in (("amd64", "x86_64"), ("arm64", "aarch64")):
         deb = assets / f"spot-linux-{arch}.deb"
@@ -29,7 +29,7 @@ def repositories(assets, output, channel, key):
         dest = apt / f"dists/{channel}/main/binary-{arch}"
         dest.mkdir(parents=True)
         package = dest / "Packages"
-        package.write_bytes(capture(apt, "apt-ftparchive", "-a", arch, "packages", "pool"))
+        package.write_bytes(capture(apt, "apt-ftparchive", "-a", arch, "packages", f"pool/{channel}"))
         (dest / "Packages.gz").write_bytes(gzip.compress(package.read_bytes(), mtime=0))
 
         rpm = output / f"rpm/{channel}/{rpm_arch}"

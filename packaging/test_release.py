@@ -10,10 +10,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from appcast import SPARKLE, appcast, verify
 from build import arch_hooks, freebsd, index, msi_version, systemd_files
 from manifests import manifests
+from pages import PACKAGE_ASSETS, pages, select
 
 
 class ReleaseTest(unittest.TestCase):
@@ -72,6 +74,38 @@ class ReleaseTest(unittest.TestCase):
             for arch in ("x64", "arm64"):
                 self.assertIn(f"Architecture: {arch}\n", installer.read_text())
             self.assertEqual(msi_version(release["version"]), "1.2.14")
+
+    def test_pages_selects_channel_versions_and_validates_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            versions = select(["channel-stable", "v1.0.0", "v1.0.2", "v1.1.0-preview.2",
+                               "v1.1.0-preview.10", "v1.1.0-snapshot.1"])
+            self.assertEqual(versions, {"stable": "1.0.2", "preview": "1.1.0-preview.10",
+                                       "snapshot": "1.1.0-snapshot.1"})
+            source = root / "v1.0.2"
+            source.mkdir()
+            for name in {*PACKAGE_ASSETS, "spot-linux-amd64.tar.gz"}:
+                (source / name).write_bytes(name.encode())
+            base = root.as_uri()
+            index(SimpleNamespace(version="1.0.2", output=source, base="https://previous.test"))
+            with patch("pages.repositories") as generate:
+                # A published CLI-only release has no Sparkle metadata.
+                def read_asset(url):
+                    if url.endswith("/release.json"):
+                        return (source / "release.json").read_bytes()
+                    raise HTTPError(url, 404, "Not Found", None, None)
+
+                with patch("pages.read", side_effect=read_asset):
+                    pages({"stable": "1.0.2"}, root / "site", base)
+                    generate.assert_called_once()
+                    site = root / "site"
+                    self.assertEqual((site / "channel-stable/version.txt").read_text(), "1.0.2\n")
+                    formula = site / "manifests/stable/Formula/spot.rb"
+                    self.assertIn(f"{base}/v1.0.2/spot-linux-amd64.tar.gz", formula.read_text())
+                    self.assertTrue((site / "appcast.xml").is_file())
+                    (source / "spot-linux-amd64.deb").write_bytes(b"changed")
+                    with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                        pages({"stable": "1.0.2"}, root / "bad", base)
 
     def test_systemd_package_units_and_hooks(self):
         files = systemd_files()

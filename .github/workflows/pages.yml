@@ -1,0 +1,53 @@
+name: Release Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - run: sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c libarchive-tools
+      - name: Build the distribution site from published releases
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPOT_REPO_SIGNING_KEY: ${{ secrets.SPOT_REPO_SIGNING_KEY }}
+        run: |
+          args=()
+          if [[ -n "$SPARKLE_PUBLIC_KEY" ]]; then args+=(--sparkle-public-key "$SPARKLE_PUBLIC_KEY"); fi
+          if [[ -n "$SPOT_REPO_SIGNING_KEY" ]]; then
+            export GNUPGHOME
+            GNUPGHOME=$(mktemp -d)
+            trap 'rm -rf "$GNUPGHOME"' EXIT
+            printf '%s' "$SPOT_REPO_SIGNING_KEY" | gpg --batch --quiet --import
+            key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" && !found++ {print $10}')
+            test -n "$key"
+            args+=(--gpg-key "$key")
+          fi
+          python3 packaging/pages.py _site "${args[@]}"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@v4
