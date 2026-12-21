@@ -122,18 +122,55 @@ struct RemotePasswordView: View {
 struct RemoteHostEditor: View {
     @State var draft: RemoteHosts.Draft
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var urlFocused: Bool
     @State private var error: String?
     let save: (RemoteHosts.Draft) throws -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.headline)
-            TextField("URL", text: $draft.address, prompt: Text("ssh://me@host"))
-            TextField("Name", text: $draft.name)
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 20) {
+                Image(systemName: "globe").font(.system(size: 26)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .bold))
+                    Text("Spot saves the SSH address on this Mac.")
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 63)
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Host Details").font(.system(size: 13, weight: .semibold))
+                    .padding(.leading, 10)
+                VStack(spacing: 0) {
+                    field("URL") {
+                        TextField("Host URL", text: $draft.address, prompt: Text("ssh://you@studio.local"))
+                            .focused($urlFocused)
+                    }
+                    Divider()
+                    field("Name") {
+                        TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
+                    }
+                    Divider()
+                    field("Icon") {
+                        Label("Globe", systemImage: "globe")
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(error == nil ? Color.secondary : .red)
+                    .padding(.leading, 10)
+            }
+            .padding(20)
+            Divider()
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.bordered).keyboardShortcut(.cancelAction)
                 Button(draft.isNew ? "Add" : "Save") {
                     do {
                         try save(draft)
@@ -142,10 +179,25 @@ struct RemoteHostEditor: View {
                         self.error = error.localizedDescription
                     }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .padding(.horizontal, 16)
+            .frame(height: 61)
         }
-        .padding(20)
-        .frame(width: 390)
+        .frame(width: 480)
+        .background(scheme == .dark ? Color(.sRGB, red: 11 / 255, green: 16 / 255, blue: 22 / 255) : Color(white: 0.98))
+        .onAppear { urlFocused = true }
+    }
+
+    private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Text(title).frame(width: 64, alignment: .leading)
+            content()
+        }
+        .font(.system(size: 13))
+        .frame(height: 38)
     }
 }
