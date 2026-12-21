@@ -10,13 +10,43 @@ struct DefaultShortcut: Decodable {
     let chord: String
     let action: String
     let evidence: String
+
+    var preferenceID: String { "\(action):\(chord)" }
+}
+
+enum ShortcutPreferences {
+    static let key = "Workspace.shortcutOverrides"
+
+    static func overrides(from data: Data?) -> [String: String] {
+        guard let data else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    static func chord(for shortcut: DefaultShortcut, defaults: UserDefaults = .standard) -> String {
+        overrides(from: defaults.data(forKey: key))[shortcut.preferenceID] ?? shortcut.chord
+    }
+
+    static func record(_ chord: String, for shortcut: DefaultShortcut, defaults: UserDefaults = .standard) -> Bool {
+        guard !ActionCatalog.shortcuts.contains(where: {
+            $0.preferenceID != shortcut.preferenceID && self.chord(for: $0, defaults: defaults) == chord
+        }) || chord == shortcut.chord else { return false }
+        var overrides = overrides(from: defaults.data(forKey: key))
+        overrides[shortcut.preferenceID] = chord == shortcut.chord ? nil : chord
+        guard let data = try? JSONEncoder().encode(overrides) else { return false }
+        defaults.set(data, forKey: key)
+        return true
+    }
+
+    static func bindings(for chord: String, defaults: UserDefaults = .standard) -> [DefaultShortcut] {
+        let overrides = overrides(from: defaults.data(forKey: key))
+        return ActionCatalog.shortcuts.filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
+    }
 }
 
 enum ActionCatalog {
     private final class ResourceBundleToken {}
     static let actions = read("actions", as: [ClientAction].self)
     static let shortcuts = read("default-shortcuts", as: [DefaultShortcut].self)
-    static let byChord = Dictionary(grouping: shortcuts, by: \.chord)
     static let byAction = Dictionary(grouping: shortcuts, by: \.action)
 
     private static func read<T: Decodable>(_ name: String, as type: T.Type) -> T where T: RangeReplaceableCollection {
@@ -61,7 +91,7 @@ extension Workspace {
         case "client.notice.dismiss":
             if sshChallengeNotice { return true }
             if case .failed = remoteSignIn { return true }
-            return false
+            return terminalNotice != nil
         case "client.sidebar.activity.toggle", "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority",
              "client.sidebar.filter.focus":
             return true
@@ -144,8 +174,12 @@ extension Workspace {
         }
         switch action {
         case "client.notice.dismiss":
-            if sshChallengeNotice { dismissSSHChallengeNotice() }
-            else { remoteSignIn = nil }
+            if sshChallengeNotice {
+                dismissSSHChallengeNotice()
+            } else {
+                remoteSignIn = nil
+                terminalNotice = nil
+            }
         case "client.sidebar.activity.toggle":
             activityPane = nil
             activityVisible.toggle()

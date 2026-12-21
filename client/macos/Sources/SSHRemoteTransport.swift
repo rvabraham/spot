@@ -66,12 +66,28 @@ struct SSHEndpoint {
     private static let hostCharacters = userCharacters.union(CharacterSet(charactersIn: ":"))
 }
 
+enum SSHAgentChoice: String, CaseIterable {
+    static let preferenceKey = "Workspace.sshAgent"
+    static let socketPreferenceKey = "Workspace.sshAgentSocket"
+
+    case system, custom
+
+    func customSocket(_ value: String) throws -> String? {
+        guard self == .custom else { return nil }
+        let path = (value as NSString).expandingTildeInPath
+        guard path.hasPrefix("/"), !path.contains("\0") else {
+            throw SpotError.message("Enter an absolute path to the custom SSH agent socket.")
+        }
+        return path
+    }
+}
+
 final class SSHRemoteTransport {
     private let directory: URL
     private let process = Process()
     private let path: String
 
-    init(endpoint: SSHEndpoint, knownHosts: URL?, password: String?,
+    init(endpoint: SSHEndpoint, knownHosts: URL?, password: String?, agentSocket: String?,
          answer: ((SSHChallenge, @escaping (String?) -> Void) -> Void)? = nil) throws {
         var template = Array("/tmp/spot-ssh.XXXXXXXX".utf8CString)
         guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private SSH directory") }
@@ -141,6 +157,10 @@ final class SSHRemoteTransport {
         if let knownHosts {
             arguments += ["-F", "/dev/null", "-o", "UserKnownHostsFile=\(knownHosts.path)",
                           "-o", "GlobalKnownHostsFile=/dev/null"]
+        }
+        if let agentSocket {
+            env["SSH_AUTH_SOCK"] = agentSocket
+            arguments += ["-o", "IdentityAgent=SSH_AUTH_SOCK"]
         }
         process.arguments = arguments + ["-L", "\(path):\(endpoint.socket)", "--", endpoint.host]
         process.environment = env

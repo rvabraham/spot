@@ -122,6 +122,41 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(GlobalShortcutSettings.titles(matching: "cmd+k").isEmpty)
     }
 
+    func testShortcutOverridePersistsAndReplacesOnlyItsBinding() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shortcut = try XCTUnwrap(ActionCatalog.byAction["client.window.new"]?.first)
+        XCTAssertFalse(ShortcutPreferences.record("cmd+w", for: shortcut, defaults: defaults))
+        XCTAssertTrue(ShortcutPreferences.record("ctrl+shift+9", for: shortcut, defaults: defaults))
+        let loaded = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: loaded).map(\.action), [shortcut.action])
+        XCTAssertFalse(ShortcutPreferences.bindings(for: shortcut.chord, defaults: loaded).contains { $0.action == shortcut.action })
+        XCTAssertTrue(ShortcutPreferences.record(shortcut.chord, for: shortcut, defaults: loaded))
+        XCTAssertEqual(ShortcutPreferences.chord(for: shortcut, defaults: defaults), shortcut.chord)
+    }
+
+    func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {
+        XCTAssertNil(try SSHAgentChoice.system.customSocket("/unused/agent.sock"))
+        XCTAssertEqual(try SSHAgentChoice.custom.customSocket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
+        XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket("relative/agent.sock"))
+        XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket(""))
+    }
+
+    func testImportedThemeValidatesAndPersistsColors() throws {
+        let data = Data(#"{"name":"Studio","background":0,"foreground":16777215,"palette":[0,1,2,3,4,5,6,7]}"#.utf8)
+        let theme = try SettingsTheme.importing(data)
+        let restored = try XCTUnwrap(SettingsTheme.imported(from: JSONEncoder().encode([theme])).first)
+        XCTAssertEqual(restored.id, theme.id)
+        XCTAssertEqual(restored.palette, Array(0...7))
+        XCTAssertThrowsError(try SettingsTheme.importing(Data(#"{"name":"Invalid","background":16777216,"foreground":0,"palette":[]}"#.utf8)))
+    }
+
+    func testToolbarPlacementSelectsAxisAndOrder() {
+        XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.vertical), [.left, .right])
+        XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.precedesContent), [.above, .left])
+    }
+
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let queue = try XCTUnwrap(device.makeCommandQueue())
@@ -197,6 +232,35 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(stride(from: 0, to: pixels.count, by: 4).contains {
             pixels[$0 + 3] > 128 && pixels[$0] > pixels[$0 + 2]
         })
+    }
+
+    @MainActor
+    func testStopLocalServerAllowsRestartingTheSamePrivateSession() throws {
+        let bundle = try appBundle()
+        let root = URL(fileURLWithPath: "/tmp/spot-stop-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(bundle: bundle, serverRoot: root)
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.canStopLocalServer }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let pid = try XCTUnwrap(workspace.localServerStatus?.pid)
+        workspace.stopLocalServer()
+        waitFor { workspace.serverStopped }
+        XCTAssertNil(workspace.localServerStatus)
+        XCTAssertNil(workspace.activePane)
+        XCTAssertFalse(workspace.canStopLocalServer)
+        workspace.startStoppedServer()
+        waitFor { workspace.canStopLocalServer }
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertNotEqual(workspace.localServerStatus?.pid, pid)
+        XCTAssertFalse(workspace.serverStopped)
     }
 
     @MainActor
@@ -389,6 +453,13 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(options.style(for: 3), 0)
         XCTAssertEqual(TerminalFontOptions(boldItalicFace: "Regular").style(for: 3), 0)
         XCTAssertEqual(TerminalFontOptions(boldFace: "Regular").style(for: 3), 3)
+    }
+
+    func testTerminalTypographyUsesSelectedWeightAndLineHeight() {
+        let options = TerminalFontOptions(weight: .semibold)
+        XCTAssertEqual(options.font(size: 14), NSFont.monospacedSystemFont(ofSize: 14, weight: .semibold))
+        XCTAssertEqual(options.font(size: 14, style: 1), NSFont.monospacedSystemFont(ofSize: 14, weight: .bold))
+        XCTAssertGreaterThan(options.lineHeight(size: 14, percent: 125), options.lineHeight(size: 14, percent: 100))
     }
 
     @MainActor
@@ -952,6 +1023,27 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(primary.localServerStatus?.pid, additional.localServerStatus?.pid)
     }
 
+    func testWorkspaceClientLabelUsesServerValidation() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.currentSession == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNotNil(workspace.currentSession)
+        let assigned = expectation(description: "Client label set")
+        let rejected = expectation(description: "Invalid client label rejected")
+        workspace.setClientLabel("Studio") { result in
+            if case let .failure(error) = result { XCTFail(error.localizedDescription) }
+            assigned.fulfill()
+        }
+        workspace.setClientLabel(String(repeating: "x", count: 65)) { result in
+            if case .success = result { XCTFail("Server accepted an invalid client label") }
+            rejected.fulfill()
+        }
+        wait(for: [assigned, rejected], timeout: 5)
+    }
+
     func testFloatedPaneRemainsUsableAndReopens() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {
@@ -1492,6 +1584,16 @@ final class SpotTests: XCTestCase {
         workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]777;notify;Title;Explicit body\\007'\r"])
         waitFor { notifications.count == 2 }
         XCTAssertEqual(notifications.last?.body, "Explicit body")
+
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: NotificationPreference.terminalAlerts)
+        defer { defaults.set(previous, forKey: NotificationPreference.terminalAlerts) }
+        defaults.set(false, forKey: NotificationPreference.terminalAlerts)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]777;notify;In app only;Body\\007'\r"])
+        waitFor { workspace.terminalNotice?.title == "In app only" }
+        XCTAssertEqual(notifications.count, 2)
+        XCTAssertTrue(workspace.perform("client.notice.dismiss"))
+        XCTAssertNil(workspace.terminalNotice)
     }
 
     @MainActor

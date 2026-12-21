@@ -210,12 +210,22 @@ final class Workspace: ObservableObject {
     @Published private(set) var reconnectFailures = 0
     @Published private(set) var reconnectError: String?
     @Published private(set) var localServerStatus: LocalServerStatus?
+    @Published private(set) var serverStopped = false
     @Published private(set) var serverStartupFailure: String?
     @Published private(set) var serverUpdateFailure: String?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     var openNewWindow: (() -> Void)?
     var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
+    var deliverActivityEffects: ((ActivityNotificationEvent) -> Void)?
+    @Published var terminalNotice: TerminalNotice?
+
+    struct TerminalNotice: Identifiable {
+        let id = UUID()
+        let title: String
+        let body: String
+        let open: () -> Void
+    }
     weak var window: NSWindow?
     private var starting = false
     private weak var sharedServerWorkspace: Workspace?
@@ -323,10 +333,44 @@ final class Workspace: ObservableObject {
         }
     }
 
+    var canStopLocalServer: Bool {
+        localServerStatus != nil && runtime.serverRoot != nil && currentRemoteHost == nil && !modifying
+    }
+
+    func setClientLabel(_ label: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        worker.async { [runtime] in
+            let result = Result { try runtime.setClientLabel(label) }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func stopLocalServer() {
+        guard canStopLocalServer else { return }
+        modifying = true
+        update(taking: { $0.close() }) { [weak self] _ in
+            guard let self else { return }
+            self.dismissFind()
+            self.tabs = []
+            self.selection = nil
+            self.currentSession = nil
+            self.activity = []
+            self.sessions = []
+            self.localServerStatus = nil
+            self.serverStopped = true
+        }
+    }
+
+    func startStoppedServer() {
+        guard serverStopped, !modifying else { return }
+        serverStopped = false
+        startSelectedServer(retry: true)
+    }
+
     private func performServerStartup(
         _ operation: @escaping (Runtime, @escaping (ControlConnection.Object) -> Void) throws -> Runtime.OpenedSession
     ) {
         modifying = true
+        serverStopped = false
         serverStartupFailure = nil
         update(taking: { runtime in
             let onEvent: (ControlConnection.Object) -> Void = { [weak self] event in
@@ -384,10 +428,14 @@ final class Workspace: ObservableObject {
         modifying = true
         connectingHost = host.id
         remoteSignIn = nil
+        let preferences = UserDefaults.standard
+        let agent = preferences.string(forKey: SSHAgentChoice.preferenceKey).flatMap(SSHAgentChoice.init(rawValue:)) ?? .system
+        let agentSocket = preferences.string(forKey: SSHAgentChoice.socketPreferenceKey) ?? ""
         worker.async { [weak self, runtime, sshKnownHosts] in
             let result = Result {
                 let endpoint = try SSHEndpoint(host.address)
-                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password) { [weak self] challenge, reply in
+                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password,
+                                                       agentSocket: agent.customSocket(agentSocket)) { [weak self] challenge, reply in
                     DispatchQueue.main.async {
                         guard let self else { reply(nil); return }
                         self.sshChallenge = challenge
@@ -659,25 +707,49 @@ final class Workspace: ObservableObject {
                   let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
                   let title = payload["title"] as? String else { return }
             let body = payload["body"] as? String ?? ""
-            let host = currentRemoteHost
-            deliverTerminalNotification?(title, body.isEmpty ? tab.title : body) { [weak self] in
-                guard let self, self.currentRemoteHost == host else { return }
-                if self.currentSession == sessionID {
-                    self.select(tab.id)
-                    self.window?.makeKeyAndOrderFront(nil)
-                } else {
-                    self.switchSession(sessionID, selecting: tab.id)
-                }
+            let notice = makeTerminalNotice(title, body.isEmpty ? tab.title : body, session: sessionID, tab: tab)
+            terminalNotice = notice
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
+            }
+            if UserDefaults.standard.object(forKey: NotificationPreference.terminalAlerts) as? Bool ?? true {
+                deliverTerminalNotification?(notice.title, notice.body, notice.open)
             }
         case "program_status_changed":
             guard let record = payload["record"] as? ControlConnection.Object,
                   let item = TerminalActivity(record, session: sessionID, block: block) else { return }
+            let changed = activity.first { $0.id == item.id }?.state != item.state
             activity.removeAll { $0.id == item.id }
             activity.append(item)
+            guard changed, currentSession == sessionID,
+                  let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
+                  !mutedTabs.contains(tab.id),
+                  let notification = ActivityNotificationEvent(rawValue: item.state), notification != .working else { return }
+            deliverActivityEffects?(notification)
+            if notification.allows(.alerts),
+               UserDefaults.standard.object(forKey: NotificationPreference.activityAlerts) as? Bool ?? true {
+                let notice = makeTerminalNotice(item.title, item.message ?? notification.rawValue.capitalized,
+                                                session: sessionID, tab: tab)
+                deliverTerminalNotification?(notice.title, notice.body, notice.open)
+            }
         case "program_status_removed":
             let ids = payload["ids"] as? [String] ?? []
             activity.removeAll { $0.session == sessionID && $0.block == block && ids.contains($0.recordID) }
         default: break
+        }
+    }
+
+    private func makeTerminalNotice(_ title: String, _ body: String, session: String, tab: WorkspaceTab) -> TerminalNotice {
+        let host = currentRemoteHost
+        return TerminalNotice(title: title, body: body) { [weak self] in
+            guard let self, self.currentRemoteHost == host else { return }
+            self.terminalNotice = nil
+            if self.currentSession == session {
+                self.select(tab.id)
+                self.window?.makeKeyAndOrderFront(nil)
+            } else {
+                self.switchSession(session, selecting: tab.id)
+            }
         }
     }
 
@@ -1094,6 +1166,9 @@ final class Workspace: ObservableObject {
 
         func attach(_ id: String) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
+            if let label = UserDefaults.standard.string(forKey: WorkspacePreference.clientLabel), !label.isEmpty {
+                try? setClientLabel(label)
+            }
             let result = try control.request("session.attach", ["session_id": id])
             do {
                 guard let view = result["view"] as? [String: Any] else { throw SpotError.message("Missing session view") }
@@ -1155,6 +1230,11 @@ final class Workspace: ObservableObject {
                                   openTree(second, control: control, session: session, labels: labels))
             }
             throw SpotError.message("Invalid terminal layout")
+        }
+
+        func setClientLabel(_ label: String) throws {
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            _ = try control.request("client.set_label", ["label": label])
         }
 
         func request(_ method: String, _ args: [String: Any]) throws -> [String: Any] {

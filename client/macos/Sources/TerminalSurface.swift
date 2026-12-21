@@ -29,6 +29,9 @@ final class TerminalSurface {
         didSet { if defaultCursorShape != oldValue { applyDefaultCursorShape() } }
     }
     var forceCursorShape = false
+    var themePalette: [UInt32] = [] {
+        didSet { if themePalette != oldValue { applyThemePalette() } }
+    }
 
     init(nonce: UInt64, onChange: @escaping () -> Void) {
         _ = TerminalImageDecoder.install
@@ -107,6 +110,7 @@ final class TerminalSurface {
                     }
                 }
                 applyDefaultCursorShape()
+                applyThemePalette()
                 discard(end)
                 return true
             }
@@ -315,6 +319,32 @@ final class TerminalSurface {
         guard let terminal else { return }
         var style = defaultCursorShape.visualStyle
         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style)
+    }
+
+    private func applyThemePalette() {
+        guard let terminal else { return }
+        guard !themePalette.isEmpty else {
+            ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, nil)
+            return
+        }
+        let base: [UInt32] = [0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0,
+                              0x808080, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff]
+        let levels: [UInt32] = [0, 95, 135, 175, 215, 255]
+        var colors = base
+        colors.replaceSubrange(0..<themePalette.count, with: themePalette)
+        for red in levels {
+            for green in levels {
+                for blue in levels { colors.append(red << 16 | green << 8 | blue) }
+            }
+        }
+        colors += (0..<24).map { UInt32(8 + $0 * 10) * 0x010101 }
+        let palette = colors.map {
+            GhosttyColorRgb(r: UInt8(truncatingIfNeeded: $0 >> 16), g: UInt8(truncatingIfNeeded: $0 >> 8),
+                            b: UInt8(truncatingIfNeeded: $0))
+        }
+        palette.withUnsafeBufferPointer {
+            _ = ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, $0.baseAddress)
+        }
     }
 
     func forEachImage(_ draw: (ImagePlacement) -> Void) {

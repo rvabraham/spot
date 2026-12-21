@@ -1,4 +1,24 @@
+import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct ActivityNotificationToggle: View {
+    let event: ActivityNotificationEvent
+    let channel: ActivityNotificationChannel
+    @AppStorage private var enabled: Bool
+
+    init(event: ActivityNotificationEvent, channel: ActivityNotificationChannel) {
+        self.event = event
+        self.channel = channel
+        _enabled = AppStorage(wrappedValue: channel == .tabs, event.key(channel))
+    }
+
+    var body: some View {
+        Toggle(channel.rawValue, isOn: $enabled)
+            .font(.system(size: 11))
+            .accessibilityLabel("\(event.rawValue.capitalized), \(channel.rawValue)")
+    }
+}
 
 enum SpotAppearance: String, CaseIterable {
     case system, light, dark
@@ -12,12 +32,36 @@ enum SpotAppearance: String, CaseIterable {
     }
 }
 
-struct SettingsTheme: Identifiable {
+struct SettingsTheme: Identifiable, Codable {
     let id: String
     let name: String
     let background: UInt32
     let foreground: UInt32
     let palette: [UInt32]
+    static let importedKey = "Workspace.importedTerminalThemes"
+
+    static func imported(from data: Data) -> [Self] {
+        ((try? JSONDecoder().decode([Self].self, from: data)) ?? []).filter(\.valid)
+    }
+
+    private var valid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (palette.count == 8 || palette.count == 16) &&
+            ([background, foreground] + palette).allSatisfy { $0 <= 0xffffff }
+    }
+
+    static func importing(_ data: Data) throws -> Self {
+        struct FileTheme: Decodable {
+            let name: String
+            let background: UInt32
+            let foreground: UInt32
+            let palette: [UInt32]
+        }
+        let file = try JSONDecoder().decode(FileTheme.self, from: data)
+        let theme = Self(UUID().uuidString, file.name, file.background, file.foreground, file.palette)
+        guard theme.valid else { throw SpotError.message("Use a theme name, RGB colors, and 8 or 16 palette colors.") }
+        return theme
+    }
 
     init(_ id: String, _ name: String, _ background: UInt32, _ foreground: UInt32, _ palette: [UInt32]) {
         self.id = id
@@ -154,6 +198,7 @@ enum WorkspacePreference {
     static let interfaceStyle = "Workspace.interfaceStyle"
     static let animationStyle = "Workspace.animationStyle"
     static let toolbarBehavior = "Workspace.toolbarBehavior"
+    static let toolbarPlacement = "Workspace.toolbarPlacement"
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
@@ -168,6 +213,11 @@ enum WorkspacePreference {
     static let terminalBoldFace = "Workspace.terminalBoldFaceStyle"
     static let terminalItalicFace = "Workspace.terminalItalicFaceStyle"
     static let terminalBoldItalicFace = "Workspace.terminalBoldItalicFaceStyle"
+    static let terminalBaseItalic = "Workspace.terminalBaseItalic"
+    static let terminalFontWeight = "Workspace.terminalFontWeight"
+    static let terminalLineHeight = "Workspace.terminalLineHeight"
+    static let showWindowAtLaunch = "Workspace.showWindowAtLaunch"
+    static let clientLabel = "Workspace.clientLabel"
     static let terminalFallbacks = "Workspace.terminalFallbackFontNames"
     static let paneBorder = "Workspace.showsActivePaneBorder"
     static let paneDensity = "Workspace.paneDensity"
@@ -207,6 +257,21 @@ enum WorkspaceAnimationStyle: String, CaseIterable {
     }
 }
 
+enum WorkspaceToolbarPlacement: String, CaseIterable {
+    case above, left, right, below
+
+    var vertical: Bool { self == .left || self == .right }
+    var precedesContent: Bool { self == .above || self == .left }
+    var alignment: Alignment {
+        switch self {
+        case .above: .top
+        case .left: .leading
+        case .right: .trailing
+        case .below: .bottom
+        }
+    }
+}
+
 enum TerminalCursorShape: String, CaseIterable {
     case block, bar, underline
 
@@ -242,32 +307,60 @@ struct SpotSettingsView: View {
     var serverStartupFailure: String? = nil
     var updateServerChannel: ((ServerHelperCatalog.Channel) -> Void)? = nil
     var serverUpdateFailure: String? = nil
+    var stopServer: (() -> Void)? = nil
+    var startServer: (() -> Void)? = nil
+    var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
+    @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
+    @State private var loginItemMessage: String?
+    @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
+    @AppStorage(WorkspacePreference.clientLabel) private var clientLabel = ""
+    @State private var clientLabelDraft: String?
+    @State private var clientLabelMessage: String?
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
     @State private var confirmBundledServer = false
+    @State private var confirmStopServer = false
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
     @State private var shortcutSearch = ""
+    @State private var recordingShortcut: DefaultShortcut?
+    @State private var shortcutMonitor: Any?
+    @State private var shortcutConflict = false
+    @AppStorage(SSHAgentChoice.preferenceKey) private var sshAgent = SSHAgentChoice.system
+    @AppStorage(SSHAgentChoice.socketPreferenceKey) private var sshAgentSocket = ""
     @State private var history: [SettingsDestination] = []
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
+    @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
+    @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
+    @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
+    @AppStorage(NotificationPreference.terminalAlerts) private var terminalAlerts = true
+    @AppStorage(NotificationPreference.activityAlerts) private var activityAlerts = true
+    @AppStorage(NotificationPreference.badge) private var notificationBadge = true
+    @AppStorage(NotificationPreference.sound) private var notificationSound = true
+    @AppStorage(NotificationPreference.volume) private var notificationVolume = 0.5
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
     @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
+    @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
+    @State private var importingTheme = false
+    @State private var themeImportError: String?
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
     @AppStorage("Workspace.darkUsesExtendedThemePalette") private var darkExtendedPalette = true
     @AppStorage("Workspace.lightUsesExtendedThemePalette") private var lightExtendedPalette = true
@@ -338,8 +431,47 @@ struct SpotSettingsView: View {
         } message: {
             Text("Restarting the server will stop running processes.")
         }
+        .alert("Stop Spot Server?", isPresented: $confirmStopServer) {
+            Button("Cancel", role: .cancel) {}
+            Button("Stop Server", role: .destructive) { stopServer?() }
+        } message: {
+            Text("Stopping the server will stop running processes in all local sessions.")
+        }
         .sheet(item: $hostEditor) { draft in
             RemoteHostEditor(draft: draft, save: remoteHosts.save)
+        }
+        .sheet(isPresented: Binding(
+            get: { recordingShortcut != nil },
+            set: { if !$0 { recordingShortcut = nil } }
+        )) {
+            VStack(spacing: 12) {
+                Text("Press a shortcut").font(.headline)
+                Text(shortcutConflict ? "That shortcut is already assigned." : "Press a key with Command, Control, or Option.")
+                Button("Cancel", role: .cancel) { recordingShortcut = nil }
+            }
+            .padding(24)
+            .onAppear {
+                shortcutConflict = false
+                shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard let shortcut = recordingShortcut, event.window?.isSheet == true else { return event }
+                    if event.keyCode == 53 {
+                        recordingShortcut = nil
+                        return nil
+                    }
+                    guard !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                          let chord = ActionCatalog.chord(event) else { return nil }
+                    if ShortcutPreferences.record(chord, for: shortcut) {
+                        recordingShortcut = nil
+                    } else {
+                        shortcutConflict = true
+                    }
+                    return nil
+                }
+            }
+            .onDisappear {
+                if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+                shortcutMonitor = nil
+            }
         }
         .sheet(item: $remoteHosts.selectedFailure) { failure in
             VStack(alignment: .leading, spacing: 16) {
@@ -382,12 +514,12 @@ struct SpotSettingsView: View {
                             navigate(to: page)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: page.systemImage)
+                                Image(systemName: sidebarSymbol(page))
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .frame(width: 20, height: 20)
-                                    .background(iconColor(page).gradient, in: RoundedRectangle(cornerRadius: 5))
-                                VStack(alignment: .leading, spacing: 1) {
+                                    .frame(width: page == .server ? 28 : 20, height: page == .server ? 28 : 20)
+                                    .background(sidebarIconGradient(page), in: RoundedRectangle(cornerRadius: page == .server ? 14 : 5))
+                                VStack(alignment: .leading, spacing: 0) {
                                     Text(page.rawValue)
                                         .font(.system(size: 13, weight: isSelected(page) ? .semibold : .regular))
                                     if page == .server, serverStatus != nil {
@@ -398,6 +530,7 @@ struct SpotSettingsView: View {
                             }
                             .padding(.horizontal, 10)
                             .frame(height: page == .server ? 42 : 30)
+                            .offset(y: 1)
                             .background(isSelected(page) ? Color.primary.opacity(0.06) : .clear,
                                         in: RoundedRectangle(cornerRadius: 8))
                             .contentShape(Rectangle())
@@ -441,6 +574,32 @@ struct SpotSettingsView: View {
         .padding(.top, 8)
     }
 
+    private var serverDetailsButton: some View {
+        Button { showServerDetails.toggle() } label: {
+            Image(systemName: "info.circle").font(.system(size: 11))
+        }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Server details")
+            .disabled(serverStatus == nil)
+            .popover(isPresented: $showServerDetails) {
+                if let serverStatus {
+                    VStack(alignment: .leading) {
+                        LabeledContent("PID", value: "\(serverStatus.pid)")
+                        LabeledContent("API revision", value: "\(serverStatus.apiRevision)")
+                    }.padding(16).frame(width: 230)
+                }
+            }
+    }
+
+    private var bundledServerButton: some View {
+        Button("Use Bundled Server") { confirmBundledServer = true }
+            .disabled(serverStatus == nil && serverStartupFailure == nil)
+    }
+
+    private var showBundledServerManagement: Bool {
+        useBundledServer != nil && serverStartupFailure == nil
+    }
+
     @ViewBuilder private var detail: some View {
         switch destination {
         case .server:
@@ -453,78 +612,111 @@ struct SpotSettingsView: View {
                         .background(iconColor(.server).gradient, in: Circle())
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Spot Server").font(.system(size: 13, weight: .semibold))
-                        Text(serverStatus == nil ? "Not connected" : "Running")
-                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Text(startServer != nil ? "Stopped" : serverStatus == nil ? "Not connected" : "Running")
+                                .font(.caption)
+                            if serverStatus != nil { serverDetailsButton }
+                        }
+                        .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Server details") { showServerDetails.toggle() }
-                        .disabled(serverStatus == nil)
-                        .popover(isPresented: $showServerDetails) {
-                            if let serverStatus {
-                                VStack(alignment: .leading) {
-                                    LabeledContent("PID", value: "\(serverStatus.pid)")
-                                    LabeledContent("API revision", value: "\(serverStatus.apiRevision)")
-                                }.padding(16).frame(width: 230)
-                            }
-                        }
+                    if serverStartupFailure != nil, useBundledServer != nil {
+                        bundledServerButton
+                    } else if let startServer {
+                        Button("Start Server", action: startServer).buttonBorderShape(.capsule)
+                    } else {
+                        Button("Stop Server…", role: .destructive) { confirmStopServer = true }
+                            .buttonBorderShape(.capsule)
+                            .disabled(stopServer == nil)
+                    }
                 }
                 .frame(minHeight: 56)
             }
             section("Pair from Another Device") {
                 card {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Set Up Required").font(.system(size: 13, weight: .medium))
-                        Text("Sign in to Tailscale to get a remote address.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Set Up Required").font(.system(size: 13, weight: .medium))
+                            Text("Sign in to Tailscale to get a remote address.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Set Up…", systemImage: "qrcode") {}
+                            .buttonBorderShape(.capsule)
+                            .disabled(true)
+                            .accessibilityLabel("Set up Tailscale to pair a device")
                     }
                     .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
                 }
             }
             section("Server Version") {
                 card {
-                    row("Installed") {
-                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Bundled with Spot")
-                            .foregroundStyle(.secondary)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Bundled with Spot.").foregroundStyle(.secondary)
-                        Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
-                    }
-                    .font(.caption)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 8)
-                    if updateServerChannel != nil {
-                        rule
-                        row("Server Channel") {
-                            Menu("Choose Channel…") {
-                                ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
-                                    Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
-                                }
-                            }
-                            .confirmationDialog("Restart Spot Server?", isPresented: Binding(
-                                get: { confirmServerChannel != nil },
-                                set: { if !$0 { confirmServerChannel = nil } }
-                            ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
-                                Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
-                            } message: { _ in
-                                Text("Restarting the server will stop running processes.")
-                            }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Installed").font(.system(size: 13))
+                            Text("Bundled with Spot.").foregroundStyle(.secondary)
+                            Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
                         }
-                        if let serverUpdateFailure {
-                            Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
-                        }
+                        .font(.system(size: 11))
+                        Spacer(minLength: 12)
+                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
                     }
-                    if useBundledServer != nil {
-                        rule
-                        row("Bundled with Spot") {
-                            Button("Use Bundled Server") { confirmBundledServer = true }
-                                .disabled(serverStatus == nil && serverStartupFailure == nil)
-                        }
-                    }
+                    .frame(minHeight: 63)
                 }
             }
             section("Tailscale") {
-                card { row("Tailscale") { Text("Not configured").foregroundStyle(.secondary) } }
+                card {
+                    HStack(spacing: 10) {
+                        Image(systemName: "circle.grid.3x3.fill")
+                            .frame(width: 32, height: 32)
+                            .background(.primary.opacity(0.08), in: Circle())
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Sign in to Tailscale").font(.system(size: 13, weight: .semibold))
+                            Text("Tailscale is unavailable on this server.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Sign In") {}
+                            .buttonBorderShape(.capsule)
+                            .disabled(true)
+                            .accessibilityLabel("Sign in to Tailscale")
+                    }
+                    .frame(minHeight: 56)
+                }
+            }
+            if updateServerChannel != nil || showBundledServerManagement {
+                section("Server Management") {
+                    card {
+                        if updateServerChannel != nil {
+                            row("Server Channel") {
+                                Menu("Choose Channel…") {
+                                    ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
+                                        Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
+                                    }
+                                }
+                                .confirmationDialog("Restart Spot Server?", isPresented: Binding(
+                                    get: { confirmServerChannel != nil },
+                                    set: { if !$0 { confirmServerChannel = nil } }
+                                ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
+                                    Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
+                                } message: { _ in
+                                    Text("Restarting the server will stop running processes.")
+                                }
+                            }
+                            if let serverUpdateFailure {
+                                Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if showBundledServerManagement {
+                            if updateServerChannel != nil { rule }
+                            row("Bundled with Spot") {
+                                bundledServerButton
+                            }
+                        }
+                    }
+                }
             }
         case .general:
             card {
@@ -542,18 +734,58 @@ struct SpotSettingsView: View {
                 }
                 .frame(minHeight: 56)
             }
+            section("Startup") {
+                card {
+                    toggleRow("Open Spot at login", value: Binding(get: { loginItemEnabled }, set: setLoginItem))
+                    if let loginItemMessage {
+                        Text(loginItemMessage).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
+                    rule
+                    toggleRow("Show a window when Spot opens", value: $showWindowAtLaunch)
+                }
+            }
+            section("App Icon") {
+                card {
+                    row("App icon") {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable().frame(width: 30, height: 30).accessibilityHidden(true)
+                        Text("Spot – Default").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            section("Client Info") {
+                card {
+                    row("Client label") {
+                        TextField("Client label", text: Binding(
+                            get: { clientLabelDraft ?? clientLabel },
+                            set: { clientLabelDraft = $0 }
+                        ))
+                        .labelsHidden()
+                        .frame(width: 190)
+                        .onSubmit(saveClientLabel)
+                        Button("Apply", action: saveClientLabel)
+                            .disabled(setClientLabel == nil || clientLabelDraft == nil)
+                    }
+                    if let clientLabelMessage {
+                        Text(clientLabelMessage).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
+                }
+            }
         case .remoteHosts:
             card {
                 if remoteHosts.hosts.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "globe").font(.title2).foregroundStyle(.secondary)
-                        Text("No Remote Hosts").font(.headline)
+                        Image(systemName: "globe").font(.system(size: 26)).foregroundStyle(.secondary)
+                        Text("No Remote Hosts").font(.system(size: 15, weight: .bold))
                         Text("Add an SSH address\nto use its sessions in Spot.")
                             .font(.system(size: 13)).multilineTextAlignment(.center).foregroundStyle(.secondary)
                         Button("Add Remote Host…") { hostEditor = .init() }
+                            .buttonBorderShape(.capsule)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 22)
+                    .frame(minHeight: 173)
                 } else {
                     ForEach(remoteHosts.hosts) { host in
                         row(host.title) {
@@ -573,13 +805,53 @@ struct SpotSettingsView: View {
                     row("") { Button("Add Remote Host…") { hostEditor = .init() } }
                 }
             }
+            section("Install Spot on Other Devices") {
+                card {
+                    HStack(spacing: 0) {
+                        VStack(spacing: 10) {
+                            Image(systemName: "ipad.and.iphone").font(.system(size: 24)).foregroundStyle(.secondary)
+                            Text("Use on iOS and iPadOS").font(.system(size: 13, weight: .semibold))
+                            Button("Set Up…") {}.buttonBorderShape(.capsule).disabled(true)
+                            Text("Device pairing is unavailable.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        Divider().frame(height: 98)
+                        VStack(spacing: 10) {
+                            Image(systemName: "server.rack").font(.system(size: 24)).foregroundStyle(.secondary)
+                            Text("Set up a new server").font(.system(size: 13, weight: .semibold))
+                            Link("Installation Guide",
+                                 destination: URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
+                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .frame(minHeight: 130)
+                }
+            }
             section("SSH") {
                 card {
-                    row("SSH agent") { Text("System").foregroundStyle(.secondary) }
-                    Text("SSH uses the keys available to your system agent.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 8)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("SSH agent").font(.system(size: 13))
+                            Text("Where ssh finds keys for ssh:// hosts.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("SSH agent", selection: $sshAgent) {
+                            ForEach(SSHAgentChoice.allCases, id: \.self) { choice in
+                                Text(choice.rawValue.capitalized).tag(choice)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 93)
+                    }
+                    .frame(minHeight: 45)
+                    if sshAgent == .custom {
+                        rule
+                        row("Socket path") {
+                            TextField("Socket path", text: $sshAgentSocket, prompt: Text("/path/to/agent.sock"))
+                                .labelsHidden().frame(width: 230)
+                        }
+                    }
                 }
             }
         case .appearance:
@@ -617,6 +889,50 @@ struct SpotSettingsView: View {
                     }
                 }
             }
+            section("Toolbar") {
+                card {
+                    row("Toolbar layout") {
+                        HStack(spacing: 8) {
+                            ForEach(WorkspaceToolbarPlacement.allCases, id: \.self) { placement in
+                                Button { toolbarPlacement = placement } label: {
+                                    VStack(spacing: 4) {
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(.primary.opacity(0.08))
+                                            .overlay(alignment: placement.alignment) {
+                                                Rectangle().fill(.primary.opacity(0.30))
+                                                    .frame(width: placement.vertical ? 7 : 44,
+                                                           height: placement.vertical ? 26 : 7)
+                                            }
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .frame(width: 44, height: 26)
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .strokeBorder(toolbarPlacement == placement ? Color.accentColor : .clear, lineWidth: 2)
+                                            }
+                                        Text(placement.rawValue.capitalized).font(.caption)
+                                    }
+                                    .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(placement.rawValue.capitalized)
+                                .accessibilityAddTraits(toolbarPlacement == placement ? .isSelected : [])
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Toolbar layout")
+                    }
+                    rule
+                    row("Toolbar behavior") {
+                        Picker("Toolbar behavior", selection: $toolbarBehavior) {
+                            Text("Always show").tag("")
+                            Text("Show on hover").tag("onHover")
+                        }
+                        .labelsHidden().frame(width: 152)
+                    }
+                    rule
+                    settingsLink("Customize tabs", to: .customizeTabs)
+                }
+            }
             section("Animation") {
                 card {
                     row("Animation Style") {
@@ -639,19 +955,6 @@ struct SpotSettingsView: View {
                     }
                 }
             }
-            section("Toolbar") {
-                card {
-                    row("Toolbar behavior") {
-                        Picker("Toolbar behavior", selection: $toolbarBehavior) {
-                            Text("Always show").tag("")
-                            Text("Show on hover").tag("onHover")
-                        }
-                        .labelsHidden().frame(width: 152)
-                    }
-                    rule
-                    settingsLink("Customize tabs", to: .customizeTabs)
-                }
-            }
             section("Panes") {
                 card {
                     row("Pane style") {
@@ -671,10 +974,23 @@ struct SpotSettingsView: View {
                 }
             }
         case .themes:
-            themeSection("Light Mode", choices: SettingsTheme.light, selection: $lightTheme,
+            let imported = SettingsTheme.imported(from: importedThemes)
+            themeSection("Light Mode", choices: SettingsTheme.light + imported, selection: $lightTheme,
                          extended: $lightExtendedPalette, active: scheme == .light)
-            themeSection("Dark Mode", choices: SettingsTheme.dark, selection: $darkTheme,
+            themeSection("Dark Mode", choices: SettingsTheme.dark + imported, selection: $darkTheme,
                          extended: $darkExtendedPalette, active: scheme == .dark)
+            section("Import Theme") {
+                card {
+                    row("Import a JSON terminal theme") {
+                        Button("Import") { importingTheme = true }.buttonBorderShape(.capsule)
+                    }
+                    if let themeImportError {
+                        Text(themeImportError).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
+                }
+            }
+            .fileImporter(isPresented: $importingTheme, allowedContentTypes: [.json], onCompletion: importTheme)
         case .fontSize:
             section("Typography") {
                 card {
@@ -683,18 +999,37 @@ struct SpotSettingsView: View {
                             .monospaced()
                     }
                     rule
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Font size").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                        Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32)
-                            .fixedSize()
-                            .accessibilityLabel("Font size")
+                    HStack(alignment: .top, spacing: 14) {
+                        typographyControl("Font style") {
+                            Picker("Font style", selection: $baseItalic) {
+                                Text("Regular").tag(false)
+                                Text("Italic").tag(true)
+                            }
+                            .labelsHidden()
+                        }
+                        typographyControl("Font size") {
+                            Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32)
+                                .accessibilityLabel("Font size")
+                        }
+                        typographyControl("Weight") {
+                            Picker("Font weight", selection: $fontWeight) {
+                                ForEach(TerminalFontWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                            }
+                            .labelsHidden()
+                        }
+                        typographyControl("Line height") {
+                            Stepper("\(Int(lineHeight))%", value: $lineHeight, in: 100...175, step: 5)
+                                .accessibilityLabel("Line height adjustment in percent")
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
                     terminalPreview
                         .padding(.bottom, 6)
                 }
                 card { settingsLink("Advanced font settings", to: .advancedFont) }
+            }
+            section("Colors") {
+                card { settingsLink("Customize terminal themes", to: .themes) }
             }
             section("Cursor") {
                 card {
@@ -752,7 +1087,7 @@ struct SpotSettingsView: View {
                             }
                         }
                         Text("Global shortcut recording is not available in Spot yet.")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
                     }
                 }
@@ -761,33 +1096,99 @@ struct SpotSettingsView: View {
                 section(group.name) {
                     card {
                         ForEach(Array(group.rows.enumerated()), id: \.offset) { index, entry in
-                            if index > 0 { rule }
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(color(dark: (41, 45, 50), light: (225, 226, 228)))
+                                    .frame(height: 1)
+                            }
                             row(entry.title) {
-                                Text(ActionCatalog.display(entry.chord))
+                                Button(ActionCatalog.display(ShortcutPreferences.chord(for: entry.binding))) {
+                                    recordingShortcut = entry.binding
+                                }
+                                    .buttonStyle(.plain)
                                     .font(.system(size: 13, weight: .medium))
                                     .frame(width: 160, height: 24)
-                                    .background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                                    .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
+                                                in: RoundedRectangle(cornerRadius: 5))
+                                    .accessibilityLabel("Change the shortcut for \(entry.title)")
                             }
                         }
                     }
                 }
             }
         case .notifications:
+            section("In-App Notifications") {
+                card {
+                    HStack {
+                        Text("Notification position").font(.system(size: 13))
+                        Spacer()
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 0), count: 3), spacing: 0) {
+                            ForEach(NoticePosition.allCases, id: \.self) { position in
+                                Button { noticePosition = position } label: {
+                                    Rectangle()
+                                        .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.23))
+                                        .frame(width: 17, height: 7)
+                                        .frame(width: 34, height: 27)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(position.rawValue)
+                                .accessibilityAddTraits(noticePosition == position ? .isSelected : [])
+                            }
+                        }
+                        .padding(5)
+                        .frame(width: 112)
+                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Notification position")
+                    }
+                    .frame(minHeight: 89)
+                }
+            }
             section("Program Activity", subtitle: "How status from processes and agents is handled") {
                 card {
                     toggleRow("Show activity in tabs", value: $showsInTabs)
                     rule
+                    toggleRow("Show system notifications", value: $activityAlerts)
+                    rule
+                    toggleRow("Badge Dock icon", value: $notificationBadge)
+                    rule
+                    toggleRow("Play sounds", value: $notificationSound)
+                    rule
+                    row("Sound volume") {
+                        Slider(value: $notificationVolume, in: 0...1)
+                            .accessibilityLabel("Sound volume").frame(width: 156)
+                            .disabled(!notificationSound)
+                    }
+                    rule
                     toggleRow("Include idle processes in activity", value: $showsIdle)
+                    ForEach(ActivityNotificationEvent.allCases, id: \.self) { event in
+                        rule
+                        row(event.rawValue.capitalized) {
+                            ForEach(event == .working ? [.tabs] : ActivityNotificationChannel.allCases, id: \.self) { channel in
+                                ActivityNotificationToggle(event: event, channel: channel)
+                            }
+                        }
+                    }
                 }
+            }
+            section("System Notifications") {
+                card { toggleRow("Terminal notifications", value: $terminalAlerts) }
             }
         case .developer:
             section("Developer") {
                 card {
-                    toggleRow("Developer Mode", value: $developerMode)
-                    Text("Expose settings for development and debugging.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 12)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Developer Mode").font(.system(size: 13))
+                            Text("Expose settings for development and debugging.")
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        Toggle("Developer Mode", isOn: $developerMode)
+                            .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    }
+                    .frame(minHeight: 45)
                 }
             }
             if developerMode {
@@ -804,6 +1205,34 @@ struct SpotSettingsView: View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
         let symbol = option == .system ? "circle.lefthalf.filled" : option == .light ? "sun.max" : "moon.stars"
         return appearanceOption(title, symbol: symbol, selected: appearance == option) { appearance = option }
+    }
+
+    private func setLoginItem(_ enabled: Bool) {
+        loginItemMessage = nil
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            loginItemMessage = error.localizedDescription
+        }
+        let status = SMAppService.mainApp.status
+        loginItemEnabled = status == .enabled
+        if status == .requiresApproval { loginItemMessage = "Approve Spot in System Settings → Login Items." }
+    }
+
+    private func saveClientLabel() {
+        guard let draft = clientLabelDraft, let setClientLabel else { return }
+        let label = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        setClientLabel(label) { result in
+            switch result {
+            case .success:
+                clientLabel = label
+                if clientLabelDraft == draft { clientLabelDraft = nil }
+                clientLabelMessage = nil
+            case let .failure(error):
+                clientLabelMessage = error.localizedDescription
+            }
+        }
     }
 
     private func appearanceOption(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -836,16 +1265,16 @@ struct SpotSettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var shortcutGroups: [(name: String, rows: [(title: String, chord: String)])] {
+    private var shortcutGroups: [(name: String, rows: [(title: String, binding: DefaultShortcut)])] {
         let actions = Dictionary(uniqueKeysWithValues: ActionCatalog.actions.map { ($0.id, $0) })
         var names: [String] = []
-        var groups: [String: [(title: String, chord: String)]] = [:]
+        var groups: [String: [(title: String, binding: DefaultShortcut)]] = [:]
         for shortcut in ActionCatalog.shortcuts {
             guard let action = actions[shortcut.action],
                   shortcutSearch.isEmpty ||
-                  "\(action.title) \(shortcut.chord)".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
+                  "\(action.title) \(ShortcutPreferences.chord(for: shortcut))".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
             if groups[action.group] == nil { names.append(action.group) }
-            groups[action.group, default: []].append((action.title, shortcut.chord))
+            groups[action.group, default: []].append((action.title, shortcut))
         }
         return names.map { ($0, groups[$0] ?? []) }
     }
@@ -853,11 +1282,30 @@ struct SpotSettingsView: View {
     private func searchField(_ title: String, text: Binding<String>, outlined: Bool = false) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(title, text: text).textFieldStyle(.plain)
+            if outlined {
+                TextEditor(text: text)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 18)
+                    .overlay(alignment: .leading) {
+                        if text.wrappedValue.isEmpty {
+                            Text(title).foregroundStyle(.secondary).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel("Filter Shortcuts")
+            } else {
+                TextField(title, text: text).textFieldStyle(.plain)
+            }
         }
         .padding(.horizontal, 10).frame(height: 28)
-        .background(.primary.opacity(outlined ? 0.025 : 0.07), in: Capsule())
-        .overlay { if outlined { Capsule().strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) } }
+        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
+                    in: Capsule())
+        .overlay {
+            if outlined {
+                Capsule().strokeBorder(color(dark: (48, 51, 54), light: (218, 219, 220)))
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func navigate(to page: SettingsDestination) {
@@ -925,6 +1373,25 @@ struct SpotSettingsView: View {
         }
     }
 
+    private func importTheme(_ result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: 65_537) ?? Data()
+            guard data.count <= 65_536 else { throw SpotError.message("Theme files must be at most 64 KB.") }
+            let theme = try SettingsTheme.importing(data)
+            importedThemes = try JSONEncoder().encode(SettingsTheme.imported(from: importedThemes) + [theme])
+            if scheme == .dark { darkTheme = theme.id }
+            else { lightTheme = theme.id }
+            themeImportError = nil
+        } catch {
+            themeImportError = error.localizedDescription
+        }
+    }
+
     private func themeButton(_ theme: SettingsTheme, selection: Binding<String>) -> some View {
         let selected = selection.wrappedValue == theme.id
         return Button { selection.wrappedValue = theme.id } label: {
@@ -938,7 +1405,7 @@ struct SpotSettingsView: View {
                             .foregroundStyle(Color(nsColor: SettingsTheme.color(theme.palette[4])))
                     }
                     HStack(spacing: -2) {
-                        ForEach(theme.palette, id: \.self) { rgb in
+                        ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 13, height: 13)
                                 .overlay { Circle().strokeBorder(Color(nsColor: SettingsTheme.color(theme.background)), lineWidth: 1) }
                         }
@@ -961,13 +1428,24 @@ struct SpotSettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func typographyControl<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var terminalPreview: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let options = TerminalFontOptions(baseItalic: baseItalic, weight: fontWeight)
+        let font = options.font(size: fontSize)
+        return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
+                                                       options.lineHeight(size: fontSize, percent: 100))) {
             Text("~/spot ❯ main $ swift build && swift test")
             Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
             Text("Build complete!").foregroundStyle(.green)
         }
-        .font(.system(size: fontSize, design: .monospaced))
+        .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8).background(sidebarColor, in: RoundedRectangle(cornerRadius: 8))
     }
@@ -1139,19 +1617,27 @@ struct SpotSettingsView: View {
                     ForEach(["sparkle", "hexagon", "rectangle", "p.square"], id: \.self) { Image(systemName: $0) }
                     Spacer()
                 }
-                .foregroundStyle(.secondary).padding(.top, 10)
-                row("Integrate with available agents") {
+                .foregroundStyle(.secondary)
+                .frame(height: 18)
+                .padding(.top, 9)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Integrate with available agents").font(.system(size: 13))
+                        Text("Installs a Spot skill and session hooks for supported agents.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
                     Toggle("Integrate with available agents", isOn: Binding(
                         get: { integrationEnabled }, set: { enabled in
                             Task { await updateIntegration(enabled ? "setup" : "remove") }
                         }
-                    )).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(integrationBusy)
+                    )).labelsHidden().toggleStyle(.switch).controlSize(.mini).disabled(integrationBusy)
                 }
-                Text("Installs a Spot skill for supported agents.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                .frame(minHeight: 34)
+                .padding(.top, 6)
+                .padding(.bottom, 5)
             }
-            Text(integrationError ?? "Teach Claude Code, Codex, OpenCode and Pi how to use Spot.")
+            Text(integrationError ?? "Teach Claude Code, Codex, OpenCode and Pi to use Spot.")
                 .font(.caption2).foregroundStyle(.secondary).padding(.leading, 10)
         }
         .task { await updateIntegration(nil) }
@@ -1240,5 +1726,23 @@ struct SpotSettingsView: View {
         case .developer: .blue
         case .advancedFont, .customizePanes, .customizeQuickTerminal, .customizeTabs: .indigo
         }
+    }
+
+    private func sidebarSymbol(_ page: SettingsDestination) -> String {
+        page == .shortcuts ? "command" : page.systemImage
+    }
+
+    private func sidebarIconGradient(_ page: SettingsDestination) -> LinearGradient {
+        let colors: [Color]
+        switch page {
+        case .server: colors = [.orange, .pink, .purple, .cyan]
+        case .appearance: colors = [Color(white: 0.25), Color(white: 0.10)]
+        case .themes: colors = [.cyan, .purple, .orange, .yellow]
+        case .fontSize: colors = [Color(red: 0.25, green: 0.34, blue: 0.23), Color(red: 0.08, green: 0.14, blue: 0.08)]
+        case .integrations: colors = [Color(white: 0.35), Color(white: 0.15), .purple]
+        case .developer: colors = [Color(red: 0.68, green: 0.75, blue: 0.79), Color(red: 0.45, green: 0.53, blue: 0.58)]
+        default: return LinearGradient(colors: [iconColor(page).opacity(0.72), iconColor(page)], startPoint: .top, endPoint: .bottom)
+        }
+        return LinearGradient(colors: colors, startPoint: .topTrailing, endPoint: .bottomLeading)
     }
 }

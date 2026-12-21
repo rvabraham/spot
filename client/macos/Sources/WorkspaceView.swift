@@ -13,9 +13,15 @@ struct WorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
+    @AppStorage(ActivityNotificationEvent.working.key(.tabs)) private var showsWorking = true
+    @AppStorage(ActivityNotificationEvent.blocked.key(.tabs)) private var showsBlocked = true
+    @AppStorage(ActivityNotificationEvent.error.key(.tabs)) private var showsErrors = true
+    @AppStorage(ActivityNotificationEvent.done.key(.tabs)) private var showsDone = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
@@ -27,16 +33,11 @@ struct WorkspaceView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if toolbarBehavior != "onHover" { toolbar }
-            WorkspaceSidebarLayout(width: workspace.sidebar ? sidebarWidth : 0) {
-                sidebar
-                    .disabled(!workspace.sidebar)
-                    .accessibilityHidden(!workspace.sidebar)
-                content.padding(.horizontal, 5).padding(.bottom, 5)
-            }
-            .clipped()
-            .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
+        let layout = toolbarPlacement.vertical ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return layout {
+            if toolbarBehavior != "onHover" && toolbarPlacement.precedesContent { toolbar }
+            workspaceBody.padding(.top, toolbarPlacement == .above ? 0 : 28)
+            if toolbarBehavior != "onHover" && !toolbarPlacement.precedesContent { toolbar }
         }
         .frame(minWidth: 640, minHeight: 420)
         .background {
@@ -51,11 +52,15 @@ struct WorkspaceView: View {
             .accessibilityHidden(true)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .overlay(alignment: .top) {
+        .overlay(alignment: toolbarPlacement.alignment) {
             if toolbarBehavior == "onHover" {
                 Group {
                     if hoveringToolbar || workspace.toolbarRevealed { toolbar.background(chrome) }
-                    else { Rectangle().fill(.clear).frame(height: 8).contentShape(Rectangle()) }
+                    else {
+                        Rectangle().fill(.clear)
+                            .frame(width: toolbarPlacement.vertical ? 8 : nil, height: toolbarPlacement.vertical ? nil : 8)
+                            .contentShape(Rectangle())
+                    }
                 }
                 .onHover { hoveringToolbar = $0 }
             }
@@ -124,6 +129,28 @@ struct WorkspaceView: View {
                 TerminalFindBar(workspace: workspace).padding(8)
             }
         }
+        .overlay(alignment: noticePosition.alignment) {
+            if let notice = workspace.terminalNotice {
+                HStack(alignment: .top) {
+                    Button(action: notice.open) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(notice.title).font(.headline)
+                            Text(notice.body).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    Button("Dismiss", systemImage: "xmark") { workspace.terminalNotice = nil }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                }
+                .padding(12)
+                .frame(width: 318)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 12)
+                .padding(.top, noticePosition.isTop ? 48 : 0)
+                .padding(.bottom, noticePosition.isTop ? 0 : 12)
+            }
+        }
         .popover(isPresented: $workspace.sessionPicker) {
             SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
                               select: workspace.switchSession, create: workspace.newSession)
@@ -183,10 +210,15 @@ struct WorkspaceView: View {
                     }
                     if workspace.palette {
                         if event.keyCode == 53 { workspace.palette = false; return nil }
-                        guard ActionCatalog.chord(event) == "cmd+shift+p" else { return event }
+                        guard let chord = ActionCatalog.chord(event),
+                              ShortcutPreferences.bindings(for: chord).contains(where: { $0.action == "client.palette.toggle" })
+                        else { return event }
+                        return workspace.perform("client.palette.toggle") ? nil : event
                     }
-                    guard let chord = ActionCatalog.chord(event), let bindings = ActionCatalog.byChord[chord] else { return event }
-                    return bindings.contains(where: { workspace.perform($0.action, chord: chord) }) ? nil : event
+                    guard let chord = ActionCatalog.chord(event) else { return event }
+                    return ShortcutPreferences.bindings(for: chord).contains {
+                        workspace.perform($0.action, chord: $0.chord)
+                    } ? nil : event
                 }
             }
         }
@@ -203,14 +235,27 @@ struct WorkspaceView: View {
         }
     }
 
+    private var workspaceBody: some View {
+        WorkspaceSidebarLayout(width: workspace.sidebar ? sidebarWidth : 0) {
+            sidebar
+                .disabled(!workspace.sidebar)
+                .accessibilityHidden(!workspace.sidebar)
+            content.padding(.horizontal, 5).padding(.bottom, 5)
+        }
+        .clipped()
+        .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
+    }
+
     private var toolbar: some View {
-        HStack(spacing: 9) {
-            Color.clear.frame(width: 69)
+        let layout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
+        return layout {
+            if toolbarPlacement == .above { Color.clear.frame(width: 69) }
             chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
             chromeButton("rectangle.stack", label: "Change Session") { workspace.showSessionPicker() }
             if !workspace.sidebar {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 4) {
+                ScrollView(toolbarPlacement.vertical ? .vertical : .horizontal) {
+                    let tabsLayout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+                    tabsLayout {
                         ForEach(workspace.tabs) { tab in tabButton(tab, width: 175) }
                     }
                 }
@@ -223,8 +268,11 @@ struct WorkspaceView: View {
             chromeButton("eye", label: "Activity") { workspace.perform("client.sidebar.activity.toggle") }
             chromeButton("plus", label: "New Tab") { workspace.newTab() }
         }
-        .padding(.trailing, 8)
-        .frame(height: 46)
+        .padding(.trailing, toolbarPlacement.vertical ? 0 : 8)
+        .padding(.top, toolbarPlacement.vertical ? 30 : 0)
+        .padding(.bottom, toolbarPlacement.vertical ? 8 : 0)
+        .frame(width: toolbarPlacement.vertical ? (workspace.sidebar ? 42 : 184) : nil,
+               height: toolbarPlacement.vertical ? nil : 46)
     }
 
     private var sidebar: some View {
@@ -320,7 +368,9 @@ struct WorkspaceView: View {
                 if workspace.mutedTabs.contains(tab.id) {
                     Image(systemName: "speaker.slash").accessibilityLabel("Muted")
                 } else if showsInTabs, let status = workspace.activity
-                    .filter({ item in item.state != "idle" && tab.panes.contains { $0.id == item.block } })
+                    .filter({ item in
+                        showsActivityState(item.state) && tab.panes.contains { $0.id == item.block }
+                    })
                     .min(by: { $0.priority < $1.priority }) {
                     Image(systemName: "waveform").accessibilityLabel(status.state.capitalized)
                 }
@@ -362,8 +412,24 @@ struct WorkspaceView: View {
         }
     }
 
+    private func showsActivityState(_ state: String) -> Bool {
+        switch ActivityNotificationEvent(rawValue: state) {
+        case .working: showsWorking
+        case .blocked: showsBlocked
+        case .error: showsErrors
+        case .done: showsDone
+        case nil: false
+        }
+    }
+
     @ViewBuilder private var content: some View {
-        if workspace.serverStartupFailure != nil {
+        if workspace.serverStopped {
+            ContentUnavailableView {
+                Label("Spot Server Stopped", systemImage: "server.rack")
+            } actions: {
+                Button("Start Server", action: workspace.startStoppedServer)
+            }
+        } else if workspace.serverStartupFailure != nil {
             ContentUnavailableView {
                 Label("Spot Server Failed", systemImage: "exclamationmark.triangle")
             } actions: {
@@ -778,8 +844,8 @@ private struct ActionPalette: View {
                                     HStack(spacing: 8) {
                                         Text(row.title)
                                         Spacer()
-                                        if let chord = ActionCatalog.byAction[row.id]?.first?.chord {
-                                            Text(ActionCatalog.display(chord)).foregroundStyle(.secondary)
+                                        if let chord = ActionCatalog.byAction[row.id]?.first {
+                                            Text(ActionCatalog.display(ShortcutPreferences.chord(for: chord))).foregroundStyle(.secondary)
                                         }
                                     }
                                     .padding(.horizontal, 10).frame(height: 28)

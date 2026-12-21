@@ -2,6 +2,19 @@ import AppKit
 import CoreText
 import Metal
 
+enum TerminalFontWeight: String, CaseIterable {
+    case regular, medium, semibold, bold
+
+    var value: NSFont.Weight {
+        switch self {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        }
+    }
+}
+
 struct TerminalFontOptions: Equatable {
     var ligatures = true
     var bold = true
@@ -11,6 +24,18 @@ struct TerminalFontOptions: Equatable {
     var italicFace = ""
     var boldItalicFace = ""
     var fallbackFonts: [String] = []
+    var baseItalic = false
+    var weight = TerminalFontWeight.regular
+
+    func font(size: CGFloat, style: UInt16 = 0) -> NSFont {
+        let font = NSFont.monospacedSystemFont(ofSize: size, weight: style & 1 == 0 ? weight.value : .bold)
+        return baseItalic || style & 2 != 0 ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+    }
+
+    func lineHeight(size: CGFloat, percent: Double) -> CGFloat {
+        let font = font(size: size)
+        return ceil((font.ascender - font.descender + font.leading) * max(1, percent / 100))
+    }
 
     func style(for flags: UInt16) -> UInt16 {
         let style = flags & ((bold ? 1 : 0) | (italic ? 2 : 0))
@@ -74,8 +99,7 @@ final class TerminalGlyphAtlas {
         let style = fontOptions.style(for: flags)
         let key = Key(text: text, style: style, columns: columns)
         if let existing = cache[key] { return existing }
-        let defaultFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: style & 1 == 0 ? .regular : .bold)
-        let font = style & 2 == 0 ? defaultFont : NSFontManager.shared.convert(defaultFont, toHaveTrait: .italicFontMask)
+        let font = fontOptions.font(size: fontSize, style: style)
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: NSColor.white, .ligature: fontOptions.ligatures ? 2 : 0
         ]
