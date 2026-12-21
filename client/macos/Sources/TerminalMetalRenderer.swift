@@ -26,6 +26,9 @@ final class TerminalMetalRenderer {
     private let queue: MTLCommandQueue
     private let backgroundPipeline: MTLRenderPipelineState
     private let textPipeline: MTLRenderPipelineState
+    private let compositor: TerminalFrameCompositor
+    private var liveScene: MTLTexture?
+    private var previousScene: (texture: MTLTexture, started: CFTimeInterval)?
     private var atlas: (fontSize: CGFloat, cellSize: CGSize, value: TerminalGlyphAtlas)?
 
     init(device: MTLDevice, pixelFormat: MTLPixelFormat = .rgba8Unorm) throws {
@@ -49,6 +52,7 @@ final class TerminalMetalRenderer {
         color.sourceAlphaBlendFactor = .one
         color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         textPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        compositor = try TerminalFrameCompositor(device: device, pixelFormat: pixelFormat)
     }
 
     func renderOffscreen(surface: TerminalSurface, width: Int, height: Int, cellSize: CGSize, fontSize: CGFloat,
@@ -69,11 +73,36 @@ final class TerminalMetalRenderer {
     }
 
     func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
-                 origin: CGPoint, foreground: NSColor, background: NSColor) throws {
-        let command = try encode(surface: surface, target: drawable.texture, cellSize: cellSize, fontSize: fontSize,
+                 origin: CGPoint, foreground: NSColor, background: NSColor) throws -> Bool {
+        let target = drawable.texture
+        let now = CACurrentMediaTime()
+        if liveScene?.width != target.width || liveScene?.height != target.height {
+            let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: target.pixelFormat,
+                                                                         width: target.width, height: target.height,
+                                                                         mipmapped: false)
+            description.usage = [.renderTarget, .shaderRead]
+            description.storageMode = .private
+            guard let next = device.makeTexture(descriptor: description) else {
+                throw SpotError.message("Could not allocate the live terminal scene")
+            }
+            if let liveScene { previousScene = (liveScene, now) }
+            liveScene = next
+        }
+        guard let scene = liveScene else { throw SpotError.message("Missing live terminal scene") }
+        let command = try encode(surface: surface, target: scene, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background)
+        let previousWeight: Float
+        if let previousScene {
+            previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
+            if previousWeight == 0 { self.previousScene = nil }
+        } else {
+            previousWeight = 0
+        }
+        try compositor.resize(scene: scene, previous: previousScene?.texture ?? scene, target: target,
+                              command: command, offset: .zero, previousWeight: previousWeight)
         command.present(drawable)
         command.commit()
+        return previousWeight > 0
     }
 
     private func encode(surface: TerminalSurface?, target: MTLTexture, cellSize: CGSize, fontSize: CGFloat,

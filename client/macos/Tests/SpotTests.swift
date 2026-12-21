@@ -24,6 +24,47 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
     }
 
+    func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let queue = try XCTUnwrap(device.makeCommandQueue())
+        let compositor = try TerminalFrameCompositor(device: device, pixelFormat: .rgba8Unorm)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+                                                                    width: 4, height: 4, mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = [.shaderRead, .renderTarget]
+        func texture(_ fill: [UInt8]? = nil) throws -> MTLTexture {
+            let target = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+            if let fill {
+                var bytes = Array(repeating: fill, count: 16).flatMap { $0 }
+                target.replace(region: MTLRegionMake2D(0, 0, 4, 4), mipmapLevel: 0, withBytes: &bytes, bytesPerRow: 16)
+            }
+            return target
+        }
+        func rgba(_ target: MTLTexture, _ x: Int, _ y: Int) -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: 4)
+            target.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+            return bytes
+        }
+        let red = try texture([255, 0, 0, 255])
+        let blue = try texture([0, 0, 255, 255])
+        let blended = try texture()
+        let rows = try texture()
+        let command = try XCTUnwrap(queue.makeCommandBuffer())
+        try compositor.resize(scene: red, previous: blue, target: blended, command: command,
+                              offset: SIMD2(1, 0), previousWeight: 0.5)
+        try compositor.rows([.init(sourceY: -1, destinationY: 1, height: 2, opacity: 0.5)],
+                            scene: red, target: rows, command: command, clearColor: SIMD4(0, 0, 1, 1))
+        command.commit()
+        command.waitUntilCompleted()
+        XCTAssertNil(command.error)
+        XCTAssertEqual(rgba(blended, 0, 0), [255, 0, 0, 255])
+        XCTAssertEqual(rgba(blended, 1, 0), [128, 0, 128, 255])
+        XCTAssertEqual(rgba(rows, 0, 0), [0, 0, 255, 255])
+        XCTAssertEqual(rgba(rows, 0, 1), [0, 0, 255, 255])
+        XCTAssertEqual(rgba(rows, 0, 2), [128, 0, 128, 255])
+        XCTAssertEqual(rgba(rows, 0, 3), [0, 0, 255, 255])
+    }
+
     @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()

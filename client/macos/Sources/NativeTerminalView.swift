@@ -54,6 +54,7 @@ final class PlatformRenderView: NSView {
     }
     private let padding: CGFloat = 8
     private var renderer: TerminalMetalRenderer?
+    private var resizeUpdatePending = false
 
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
@@ -124,11 +125,18 @@ final class PlatformRenderView: NSView {
                 fg = TerminalColors.foreground.usingColorSpace(.sRGB) ?? fg
                 bg = TerminalColors.background.usingColorSpace(.sRGB) ?? bg
             }
-            try renderer.present(surface: surface, drawable: drawable,
-                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
-                                 fontSize: fontSize * scale,
-                                 origin: CGPoint(x: padding * scale, y: padding * scale),
-                                 foreground: fg, background: bg)
+            let animating = try renderer.present(surface: surface, drawable: drawable,
+                                                cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
+                                                fontSize: fontSize * scale,
+                                                origin: CGPoint(x: padding * scale, y: padding * scale),
+                                                foreground: fg, background: bg)
+            if animating && !resizeUpdatePending {
+                resizeUpdatePending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
+                    self?.resizeUpdatePending = false
+                    self?.needsDisplay = true
+                }
+            }
         } catch {
             setAccessibilityValue(error.localizedDescription)
         }
