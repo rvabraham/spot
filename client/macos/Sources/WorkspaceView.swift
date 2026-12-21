@@ -10,14 +10,17 @@ struct WorkspaceView: View {
     @State private var showReconnectDiagnostics = false
     @FocusState private var sidebarFilterFocused: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
+    @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
+    private let sidebarWidth: CGFloat = 178
 
     private var chrome: Color {
         return scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(white: 249.0 / 255)
@@ -26,10 +29,14 @@ struct WorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             if toolbarBehavior != "onHover" { toolbar }
-            HStack(spacing: 0) {
-                if workspace.sidebar { sidebar }
+            WorkspaceSidebarLayout(width: workspace.sidebar ? sidebarWidth : 0) {
+                sidebar
+                    .disabled(!workspace.sidebar)
+                    .accessibilityHidden(!workspace.sidebar)
                 content.padding(.horizontal, 5).padding(.bottom, 5)
             }
+            .clipped()
+            .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
         }
         .frame(minWidth: 640, minHeight: 420)
         .background {
@@ -221,7 +228,7 @@ struct WorkspaceView: View {
             if workspace.currentRemoteHost != nil { sidebarSessions }
             Spacer()
         }
-        .frame(width: 178)
+        .frame(width: sidebarWidth)
         .accessibilityLabel("Sidebar")
     }
 
@@ -573,6 +580,27 @@ struct SessionPickerView: View {
         }
         .padding(12)
         .frame(width: 320, height: 250)
+    }
+}
+
+private struct WorkspaceSidebarLayout: Layout {
+    var width: CGFloat
+
+    var animatableData: CGFloat {
+        get { width }
+        set { width = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let edge = bounds.minX + max(0, width)
+        subviews[0].place(at: CGPoint(x: edge, y: bounds.minY), anchor: .topTrailing,
+                          proposal: ProposedViewSize(width: nil, height: bounds.height))
+        subviews[1].place(at: CGPoint(x: edge, y: bounds.minY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: max(0, bounds.maxX - edge), height: bounds.height))
     }
 }
 

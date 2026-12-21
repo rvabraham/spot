@@ -129,7 +129,7 @@ enum SettingsDestination: String, CaseIterable {
         switch self {
         case .server: "Tailscale Server Version Pair Status"
         case .remoteHosts: "SSH Add Edit Host"
-        case .appearance: "Color scheme Padding X Padding Y Focus follows mouse"
+        case .appearance: "Color scheme Animation Style Padding X Padding Y Focus follows mouse"
         case .fontSize: "Typography Font size"
         case .notifications: "Program Activity Show activity in tabs Include idle processes"
         case .developer: "Debugging API"
@@ -152,6 +152,7 @@ enum WorkspacePreference {
     static let showsIdleActivityDefault = true
     static let showsTabActivityDefault = true
     static let interfaceStyle = "Workspace.interfaceStyle"
+    static let animationStyle = "Workspace.animationStyle"
     static let toolbarBehavior = "Workspace.toolbarBehavior"
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
@@ -190,6 +191,20 @@ enum SettingsInterfaceStyle: String, CaseIterable {
     var tintsWithTheme: Bool { self != .untintedGlass }
 
     static func glassStyle(tinted: Bool) -> Self { tinted ? .glass : .untintedGlass }
+}
+
+enum WorkspaceAnimationStyle: String, CaseIterable {
+    case snappy, natural, off
+
+    func effective(reduceMotion: Bool) -> Self { reduceMotion ? .off : self }
+
+    var sidebarAnimation: Animation? {
+        switch self {
+        case .snappy: .interpolatingSpring(mass: 1, stiffness: 1000, damping: 63.246)
+        case .natural: .interpolatingSpring(mass: 1, stiffness: 340, damping: 31.346)
+        case .off: nil
+        }
+    }
 }
 
 enum TerminalCursorShape: String, CaseIterable {
@@ -233,6 +248,7 @@ struct SpotSettingsView: View {
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
     @State private var shortcutSearch = ""
     @State private var history: [SettingsDestination] = []
@@ -245,6 +261,7 @@ struct SpotSettingsView: View {
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
+    @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
     @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
@@ -597,6 +614,28 @@ struct SpotSettingsView: View {
                         ))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                         .disabled(!interfaceStyle.isGlass)
+                    }
+                }
+            }
+            section("Animation") {
+                card {
+                    row("Animation Style") {
+                        Picker("Animation Style", selection: Binding(
+                            get: { animationStyle.effective(reduceMotion: reduceMotion) },
+                            set: { animationStyle = $0 }
+                        )) {
+                            ForEach(WorkspaceAnimationStyle.allCases, id: \.self) { style in
+                                Text(style.rawValue.capitalized).tag(style)
+                            }
+                        }
+                        .labelsHidden().frame(width: 152)
+                        .disabled(reduceMotion)
+                    }
+                    if reduceMotion {
+                        Text("Animations are off because Reduce Motion is enabled in System Settings.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 8)
                     }
                 }
             }

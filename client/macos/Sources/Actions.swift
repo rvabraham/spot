@@ -51,6 +51,9 @@ enum ActionCatalog {
 
 extension Workspace {
     func supports(_ action: String, chord: String? = nil) -> Bool {
+        if action == "client.setting.interface.animation.style" {
+            return !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        }
         if PalettePreference.actions[action] != nil { return true }
         if let input = PaletteInput.actions[action] { return input.available(self) }
         if let direction = Self.movePaneDirection(action) { return neighbor(in: direction) != nil }
@@ -440,6 +443,8 @@ private struct PalettePreference {
         "client.setting.notifications.activity.idle_in_activity":
             toggle(WorkspacePreference.showsIdleActivity, initial: WorkspacePreference.showsIdleActivityDefault),
         "client.setting.interface.appearance.scheme": cycle("Workspace.appearance", SpotAppearance.allCases.map(\.rawValue)),
+        "client.setting.interface.animation.style":
+            cycle(WorkspacePreference.animationStyle, WorkspaceAnimationStyle.allCases.map(\.rawValue)),
         "client.setting.interface.appearance.style": Self { defaults in
             let style = defaults.string(forKey: WorkspacePreference.interfaceStyle)
                 .flatMap(SettingsInterfaceStyle.init(rawValue:)) ?? .classic
