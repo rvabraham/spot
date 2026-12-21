@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -127,6 +128,11 @@ func TestPreviewPluginRuntime(t *testing.T) {
 	if got := read(); got != "17" {
 		t.Fatalf("initial state: %q", got)
 	}
+	call("block.event", map[string]any{"session_id": created.SessionID, "block_id": block,
+		"event": map[string]any{"type": "paste", "payload": map[string]string{"text": "saved by plugin event"}}}, nil)
+	if got := read(); got != "saved by plugin event" {
+		t.Fatalf("state after block.event: %q", got)
+	}
 	var ticket fileTicketResult
 	call("data.connect", map[string]any{"session_id": created.SessionID, "block_id": block,
 		"data_ref_id": "sample", "subprotocol": BytesProtocol}, &ticket)
@@ -145,22 +151,65 @@ func TestPreviewPluginRuntime(t *testing.T) {
 		t.Fatalf("stream: %q (%v)", got, err)
 	}
 	before := store.plugins.status()[0]["pid"]
+	var view sessionViewResult
+	call("session.view", created.sessionTarget, &view)
 	call("session.attach_all", map[string]string{"event_scope": "all"}, nil)
 	call("server.plugin_restart", map[string]string{"name": "test.sample"}, nil)
 	eventCtx, stopEvents := context.WithTimeout(ctx, 3*time.Second)
 	defer stopEvents()
+	var lifecycle []json.RawMessage
+	pluginsChanged := false
 	for {
 		msg, err := client.ReadEvent(eventCtx)
 		if err != nil {
 			t.Fatalf("waiting for creator change (plugin status: %v): %v", store.plugins.status(), err)
 		}
-		if msg.Method == "block_creators_changed" {
+		if msg.Method == "plugins_changed" || msg.Method == "block_creators_changed" {
 			var payload struct{ Generation uint64 }
 			if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.Generation != 1 {
-				t.Fatalf("creator change: %s (%v)", msg.Payload, err)
+				t.Fatalf("%s: %s (%v)", msg.Method, msg.Payload, err)
+			}
+			if msg.Method == "plugins_changed" {
+				pluginsChanged = true
+				continue
+			}
+			if !pluginsChanged {
+				t.Fatal("block_creators_changed arrived before plugins_changed")
 			}
 			break
 		}
+		if msg.Method == "session_event" {
+			var envelope struct {
+				sessionTarget
+				Event json.RawMessage
+			}
+			if err := json.Unmarshal(msg.Payload, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			var kind struct{ Type string }
+			if err := json.Unmarshal(envelope.Event, &kind); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.SessionID == created.SessionID && kind.Type != "client_connected" {
+				lifecycle = append(lifecycle, envelope.Event)
+			}
+		}
+	}
+	want := fmt.Sprintf(`[
+		{"type":"block_availability_changed","payload":{"block_id":%q,"availability":{"state":"unavailable","reason":"plugin_restarting","message":"the plugin is restarting"}}},
+		{"type":"session_view_changed","payload":{"revision":%d}},
+		{"type":"block_availability_changed","payload":{"block_id":%q,"availability":{"state":"unavailable","reason":"restoring","message":"the block is being restored"}}},
+		{"type":"session_view_changed","payload":{"revision":%d}},
+		{"type":"block_availability_changed","payload":{"block_id":%q}},
+		{"type":"session_view_changed","payload":{"revision":%d}}
+	]`, block.String(), view.Revision+1, block.String(), view.Revision+2, block.String(), view.Revision+3)
+	got, err := json.Marshal(lifecycle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotJSON, wantJSON any
+	if json.Unmarshal(got, &gotJSON) != nil || json.Unmarshal([]byte(want), &wantJSON) != nil || !reflect.DeepEqual(gotJSON, wantJSON) {
+		t.Fatalf("restart lifecycle: %s; want %s", got, want)
 	}
 	for ctx.Err() == nil {
 		after := store.plugins.status()[0]
@@ -169,7 +218,7 @@ func TestPreviewPluginRuntime(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := read(); got != "17" {
+	if got := read(); got != "saved by plugin event" {
 		t.Fatalf("state after plugin restart: %q", got)
 	}
 	records, err := store.Records(ctx)
@@ -185,7 +234,7 @@ func TestPreviewPluginRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("session.attach", created.sessionTarget, nil)
-	if got := read(); got != "17" {
+	if got := read(); got != "saved by plugin event" {
 		t.Fatalf("saved state after server restart: %q", got)
 	}
 }
@@ -209,6 +258,12 @@ func runPluginSample() int {
 			state = "17"
 		case "block.call":
 			reply["result"] = state
+		case "block.event":
+			event := msg["event"].(map[string]any)
+			if event["type"] == "paste" {
+				state = event["payload"].(map[string]any)["text"].(string)
+			}
+			continue
 		case "block.snapshot":
 			if os.WriteFile(filepath.Join(msg["dir"].(string), "state"), []byte(state), 0600) != nil {
 				return 3

@@ -20,6 +20,7 @@ struct TerminalFontOptions: Equatable {
     var bold = true
     var italic = true
     var smoothing = false
+    var fontName = ""
     var boldFace = ""
     var italicFace = ""
     var boldItalicFace = ""
@@ -28,8 +29,23 @@ struct TerminalFontOptions: Equatable {
     var weight = TerminalFontWeight.regular
 
     func font(size: CGFloat, style: UInt16 = 0) -> NSFont {
+        let name = switch style {
+        case 1: boldFace
+        case 2: italicFace
+        case 3: boldItalicFace
+        default: ""
+        }
+        if !name.isEmpty, name != "Regular", let exact = NSFont(name: name, size: size) { return exact }
+        let italic = baseItalic || style & 2 != 0
+        if let base = NSFont(name: fontName, size: size) {
+            var traits = NSFontManager.shared.traits(of: base)
+            if style & 1 != 0 || weight == .bold { traits.insert(.boldFontMask) }
+            if italic { traits.insert(.italicFontMask) }
+            if traits == NSFontManager.shared.traits(of: base) { return base }
+            return NSFontManager.shared.convert(base, toHaveTrait: traits)
+        }
         let font = NSFont.monospacedSystemFont(ofSize: size, weight: style & 1 == 0 ? weight.value : .bold)
-        return baseItalic || style & 2 != 0 ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+        return italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
     }
 
     func lineHeight(size: CGFloat, percent: Double) -> CGFloat {

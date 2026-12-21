@@ -20,10 +20,13 @@ import (
 type pluginMessage map[string]any
 
 type pluginReply struct {
-	Type   string          `json:"type"`
-	ID     uint64          `json:"id"`
-	Result json.RawMessage `json:"result"`
-	Error  *struct {
+	Type     string           `json:"type"`
+	ID       uint64           `json:"id"`
+	Result   json.RawMessage  `json:"result"`
+	BlockID  apitypes.BlockID `json:"block_id"`
+	StreamID uint64           `json:"stream_id"`
+	Count    uint64           `json:"count"`
+	Error    *struct {
 		Code, Message string
 	} `json:"error"`
 }
@@ -48,7 +51,7 @@ type pluginProcess struct {
 	pending  map[uint64]chan pluginReply
 }
 
-func startPlugin(ctx context.Context, decl lualib.PluginDeclaration, hello pluginMessage, stderr io.Writer) (*pluginProcess, pluginWelcome, error) {
+func startPlugin(ctx context.Context, decl lualib.PluginDeclaration, hello pluginMessage, stderr io.Writer, receive func(pluginReply)) (*pluginProcess, pluginWelcome, error) {
 	in, send, err := os.Pipe()
 	if err != nil {
 		return nil, pluginWelcome{}, err
@@ -78,7 +81,7 @@ func startPlugin(ctx context.Context, decl lualib.PluginDeclaration, hello plugi
 		_ = send.Close()
 		_ = recv.Close()
 	}()
-	go p.read()
+	go p.read(receive)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err = p.send(ctx, hello); err == nil {
@@ -99,7 +102,7 @@ func startPlugin(ctx context.Context, decl lualib.PluginDeclaration, hello plugi
 	return nil, pluginWelcome{}, err
 }
 
-func (p *pluginProcess) read() {
+func (p *pluginProcess) read(receive func(pluginReply)) {
 	defer close(p.readDone)
 	scan := bufio.NewScanner(p.output)
 	scan.Buffer(make([]byte, 4096), 4<<20)
@@ -126,6 +129,8 @@ func (p *pluginProcess) read() {
 			if ch != nil {
 				ch <- msg
 			}
+		} else if receive != nil {
+			receive(msg)
 		}
 	}
 }

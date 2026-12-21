@@ -9,19 +9,20 @@ import (
 )
 
 type BlockView struct {
-	ID        apitypes.BlockID  `json:"block_id"`
-	Label     apitypes.Label    `json:"label"`
-	Creator   string            `json:"creator_name,omitempty"`
-	Flavor    string            `json:"flavor,omitempty"`
-	HostID    string            `json:"host_id,omitempty"`
-	Host      string            `json:"host,omitempty"`
-	Owner     string            `json:"owner,omitempty"`
-	Placement string            `json:"placement,omitempty"`
-	WindowID  apitypes.WindowID `json:"window_id,omitzero"`
-	LayerID   apitypes.LayerID  `json:"layer_id,omitzero"`
-	UI        []string          `json:"ui,omitempty"`
-	Drag      bool              `json:"drag,omitempty"`
-	Drop      []string          `json:"drop,omitempty"`
+	ID           apitypes.BlockID            `json:"block_id"`
+	Label        apitypes.Label              `json:"label"`
+	Creator      string                      `json:"creator_name,omitempty"`
+	Flavor       string                      `json:"flavor,omitempty"`
+	HostID       string                      `json:"host_id,omitempty"`
+	Host         string                      `json:"host,omitempty"`
+	Owner        string                      `json:"owner,omitempty"`
+	Placement    string                      `json:"placement,omitempty"`
+	WindowID     apitypes.WindowID           `json:"window_id,omitzero"`
+	LayerID      apitypes.LayerID            `json:"layer_id,omitzero"`
+	UI           []string                    `json:"ui,omitempty"`
+	Drag         bool                        `json:"drag,omitempty"`
+	Drop         []string                    `json:"drop,omitempty"`
+	Availability *apitypes.BlockAvailability `json:"availability,omitempty"`
 }
 
 type ViewBounds [4]float64
@@ -72,7 +73,7 @@ func View(r session.Record, presentation ...BlockPresentation) ViewResult {
 	out := ViewResult{Revision: r.ViewRevision, ID: r.SessionID, Label: r.Label, Active: r.ActiveWindowID}
 	blocks := make(map[apitypes.BlockID]BlockView, len(r.Blocks))
 	for _, b := range r.Blocks {
-		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Host: b.Host, Owner: b.Owner}
+		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Host: b.Host, Owner: b.Owner, Availability: b.Availability}
 		for _, present := range presentation {
 			present(&item)
 		}

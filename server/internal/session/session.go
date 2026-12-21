@@ -276,13 +276,16 @@ func blockEventMirror(event apitypes.SessionEventPayload) apitypes.SessionEventP
 
 func (s *Session) emitEventToBlocksExcept(event apitypes.SessionEventPayload, except apitypes.BlockID) {
 	for _, block := range s.blocksSnapshot() {
-		if block.id == except || block.events == nil {
-			continue
+		if block.id != except {
+			block.queueEvent(event)
 		}
-		select {
-		case block.events <- event:
-		default:
-		}
+	}
+}
+
+func (b *Block) queueEvent(event apitypes.SessionEventPayload) {
+	select {
+	case b.events <- event:
+	default:
 	}
 }
 

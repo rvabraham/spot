@@ -173,6 +173,12 @@ func (s *SessionControl) publishSessionEvent(id apitypes.SessionID, event apityp
 	case apitypes.SessionViewChanged:
 		kind = "session_view_changed"
 		payload["revision"] = v.Revision
+	case apitypes.BlockAvailabilityChanged:
+		kind = "block_availability_changed"
+		payload["block_id"] = v.BlockID
+		if v.Availability != nil {
+			payload["availability"] = v.Availability
+		}
 	case apitypes.WindowClosed:
 		kind = "window_closed"
 		payload["window_id"] = v.WindowID

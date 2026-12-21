@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,35 @@ func TestTerminalBellOutsideOSC(t *testing.T) {
 	reports.consume([]byte("\a\x1b]0;title\a"), func(kind string, _ any) { events = append(events, kind) })
 	if !slices.Equal(events, []string{"bell", "title_changed"}) {
 		t.Fatal(events)
+	}
+}
+
+func TestTerminalTitleAndBellEventRate(t *testing.T) {
+	var reports terminalReports
+	start := time.Now()
+	seen := map[string][]time.Time{}
+	for i := 0; i < 320; i++ {
+		now := start.Add(time.Duration(i) * time.Second / 64)
+		reports.consumeAt([]byte("\a\x1b]0;"+strconv.Itoa(i)+"\a"), func(kind string, _ any) {
+			seen[kind] = append(seen[kind], now)
+		}, now)
+	}
+	for _, kind := range []string{"bell", "title_changed"} {
+		times := seen[kind]
+		if len(times) != 46 {
+			t.Fatalf("%s: got %d events", kind, len(times))
+		}
+		for i := 10; i < len(times); i++ {
+			if times[i].Sub(times[i-10]) < time.Second {
+				t.Fatalf("%s: more than 10 events in a rolling second", kind)
+			}
+		}
+	}
+	reports.consumeAt([]byte("\a\x1b]0;tail\a"), func(kind string, _ any) {
+		seen[kind] = append(seen[kind], start.Add(6*time.Second))
+	}, start.Add(6*time.Second))
+	if len(seen["bell"]) != 47 || len(seen["title_changed"]) != 47 || reports.title != "tail" {
+		t.Fatal("reports did not resume after idle")
 	}
 }
 

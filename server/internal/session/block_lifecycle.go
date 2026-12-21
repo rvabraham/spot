@@ -18,13 +18,15 @@ type BlockFactory func(context.Context, BlockRecord) (BlockImplementation, error
 
 type blockFactoryKey struct{}
 
+type blockFactoryContext struct {
+	session *Session
+	request context.Context
+}
+
 // BlockFactoryContext returns the session and request context of a factory invocation.
-func BlockFactoryContext(ctx context.Context) (apitypes.SessionID, context.Context) {
-	value, _ := ctx.Value(blockFactoryKey{}).(struct {
-		id      apitypes.SessionID
-		request context.Context
-	})
-	return value.id, value.request
+func BlockFactoryContext(ctx context.Context) (*Session, context.Context) {
+	value, _ := ctx.Value(blockFactoryKey{}).(blockFactoryContext)
+	return value.session, value.request
 }
 
 // ? Clean recipient interface; Spot translates these payloads into SDK block events.
@@ -124,10 +126,7 @@ func (s *Session) registerBlock(ctx context.Context, record BlockRecord, factory
 	defer s.blockCloses.Done()
 	blockCtx, cancel := context.WithCancel(s.ctx)
 	stop := context.AfterFunc(ctx, cancel)
-	factoryCtx := context.WithValue(blockCtx, blockFactoryKey{}, struct {
-		id      apitypes.SessionID
-		request context.Context
-	}{s.id, ctx})
+	factoryCtx := context.WithValue(blockCtx, blockFactoryKey{}, blockFactoryContext{s, ctx})
 	payload := record.Snapshot
 	var impl BlockImplementation
 	var err error

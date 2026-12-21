@@ -108,7 +108,7 @@ final class LocalSpotServer {
     private let path: String
     private let directory: URL
     private let process: Process
-    private let exited = DispatchSemaphore(value: 0)
+    private let exited: DispatchGroup
     private let ephemeral: Bool
     var pid: Int { Int(process.processIdentifier) }
 
@@ -153,8 +153,11 @@ final class LocalSpotServer {
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.standardError
-        process.terminationHandler = { [exited] _ in exited.signal() }
         self.process = process
+        let exited = DispatchGroup()
+        exited.enter()
+        process.terminationHandler = { _ in exited.leave() }
+        self.exited = exited
         do {
             if !ephemeral {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -182,13 +185,9 @@ final class LocalSpotServer {
         return try ControlConnection(path: path, expectedPeerPID: process.processIdentifier, onEvent: onEvent)
     }
 
-    func stop(gracePeriod: TimeInterval = 12) {
-        guard process.isRunning else { return }
-        process.terminate()
-        if exited.wait(timeout: .now() + gracePeriod) == .timedOut, process.isRunning {
-            Darwin.kill(process.processIdentifier, SIGKILL)
-            process.waitUntilExit()
-        }
+    func stop() {
+        if process.isRunning { process.terminate() }
+        exited.wait()
     }
 
     deinit {

@@ -79,6 +79,7 @@ func (s *dataSocket) clientLeft(err error) bool {
 // ? Clean transfers use a cancellable reader and do not retain input for resume.
 func (*dataTickets) serveDataSocket(ctx context.Context, s *dataSocket, t dataTicket, nonce uint64) {
 	reader := newDataWebSocketReader(ctx, s.conn)
+	reader.keepReading = t.pluginStream
 	defer func() { reader.CancelRead(nil) }()
 	go reader.run()
 	w := dataWebSocketWriter{ctx: ctx, conn: s.conn}
@@ -145,30 +146,39 @@ type dataWebSocketWriter struct {
 }
 
 func (s *dataWebSocketWriter) CloseWrite() error {
+	if s.writeClosed.Swap(true) {
+		return nil
+	}
 	return s.conn.Write(s.ctx, websocket.MessageBinary, nil)
 }
 
 type dataWebSocketReader struct {
-	ctx        context.Context
-	cancel     context.CancelCauseFunc
-	conn       *websocket.Conn
-	messages   chan []byte
-	stopped    chan struct{}
-	stopOnce   sync.Once
-	cancelOnce sync.Once
-	err        error
-	buffer     []byte
-	received   atomic.Uint64
+	ctx         context.Context
+	cancel      context.CancelCauseFunc
+	conn        *websocket.Conn
+	messages    chan []byte
+	stopped     chan struct{}
+	done        chan struct{}
+	keepReading bool
+	stopOnce    sync.Once
+	cancelOnce  sync.Once
+	err         error
+	buffer      []byte
+	received    atomic.Uint64
 }
 
 func newDataWebSocketReader(ctx context.Context, conn *websocket.Conn) *dataWebSocketReader {
 	ctx, cancel := context.WithCancelCause(ctx)
-	return &dataWebSocketReader{ctx: ctx, cancel: cancel, conn: conn, messages: make(chan []byte), stopped: make(chan struct{})}
+	return &dataWebSocketReader{ctx: ctx, cancel: cancel, conn: conn, messages: make(chan []byte), stopped: make(chan struct{}), done: make(chan struct{})}
 }
 
-func (r *dataWebSocketReader) run() { r.stop(r.receive()) }
+func (r *dataWebSocketReader) run() {
+	defer close(r.done)
+	r.stop(r.receive())
+}
 
 func (r *dataWebSocketReader) receive() error {
+	ended := false
 	for {
 		kind, b, err := r.conn.Read(r.ctx)
 		if err != nil {
@@ -177,9 +187,17 @@ func (r *dataWebSocketReader) receive() error {
 		if kind != websocket.MessageBinary {
 			return errors.New("data frame must be binary")
 		}
+		if ended {
+			return errors.New("data received after input end")
+		}
 		r.received.Add(1)
 		if len(b) == 0 {
-			return io.EOF
+			if !r.keepReading {
+				return io.EOF
+			}
+			ended = true
+			r.stop(io.EOF)
+			continue
 		}
 		select {
 		case r.messages <- b:

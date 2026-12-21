@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Darwin
 import Metal
+import Network
 import QuartzCore
 import SwiftUI
 import XCTest
@@ -139,12 +140,17 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(AboutWindowAnchor.topLeft(in: workspace, on: screen, windowWidth: 280), CGPoint(x: 660, y: 780))
     }
 
-    func testLocalServerStopEscalatesWhenHelperIgnoresTermination() throws {
+    func testLocalServerStopWaitsForGracefulHelperExit() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         let script = root.appendingPathComponent("helper")
-        try "#!/bin/sh\ntrap '' TERM\n: > \"$SPOT_RUNTIME_DIR/ready\"\nexec /bin/sleep 60\n"
+        try """
+            #!/bin/sh
+            trap ': > "$SPOT_RUNTIME_DIR/stopped"; exit' TERM
+            : > "$SPOT_RUNTIME_DIR/ready"
+            for i in 1 2 3 4 5; do /bin/sleep 1; done
+            """
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let run = root.appendingPathComponent("run")
@@ -155,7 +161,9 @@ final class SpotTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.01)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: ready))
-        server.stop(gracePeriod: 0.1)
+        server.stop()
+        server.stop()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: run.appendingPathComponent("stopped").path))
         XCTAssertEqual(Darwin.kill(pid_t(server.pid), 0), -1)
         XCTAssertEqual(errno, ESRCH)
     }
@@ -175,7 +183,7 @@ final class SpotTests: XCTestCase {
         }
         let actions = try read("actions", as: [ClientAction].self)
         let shortcuts = try read("default-shortcuts", as: [DefaultShortcut].self)
-        XCTAssertEqual(Set(actions.map(\.id)).count, 234)
+        XCTAssertEqual(Set(actions.map(\.id)).count, 235)
         XCTAssertEqual(shortcuts.count, 86)
         XCTAssertEqual(Set(shortcuts.map(\.chord)).count, 84)
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
@@ -206,6 +214,47 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(try SSHAgentChoice.custom.customSocket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
         XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket("relative/agent.sock"))
         XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket(""))
+    }
+
+    func testSSHForwardTargetsUseLocalLoopbackAndPreserveURLPath() throws {
+        let loopback = try XCTUnwrap(SSHForwardTarget("8080"))
+        XCTAssertEqual(loopback.host, "127.0.0.1")
+        XCTAssertEqual(loopback.port, 8080)
+        let address = try XCTUnwrap(SSHForwardTarget("example.test:3000"))
+        XCTAssertEqual(address.host, "example.test")
+        XCTAssertEqual(address.port, 3000)
+        let url = try XCTUnwrap(SSHForwardTarget("https://example.test/MyPath?q=Test#Section"))
+        XCTAssertEqual(url.port, 443)
+        XCTAssertEqual(url.localURL(port: 8080)?.absoluteString, "https://localhost:8080/MyPath?q=Test#Section")
+        for invalid in ["0", "65536", "server:0", "ssh://username@server", "-bad name:7"] {
+            XCTAssertNil(SSHForwardTarget(invalid), invalid)
+        }
+    }
+
+    func testShortcutTranslationUsesLayoutCharactersAndPositionalFallbacks() {
+        func chord(_ code: UInt16, _ text: String, flags: NSEvent.ModifierFlags = .command, shift: String? = nil) -> String? {
+            ActionCatalog.chord(keyCode: code, flags: flags, characters: text, shiftedCharacters: shift)
+        }
+        XCTAssertEqual(chord(41, "ö"), "cmd+[")
+        XCTAssertEqual(chord(30, "+"), "cmd+=")
+        XCTAssertEqual(chord(2, "в"), "cmd+d")
+        XCTAssertEqual(chord(18, "&"), "cmd+1")
+        XCTAssertEqual(chord(19, "é"), "cmd+2")
+        XCTAssertEqual(chord(18, "&", flags: [.command, .shift], shift: "1"), "cmd+shift+1")
+        XCTAssertEqual(chord(83, "1", flags: [.command, .numericPad]), "cmd+1")
+        XCTAssertEqual(chord(33, "/"), "cmd+/")
+    }
+
+    func testOptionFEncodingDependsOnTerminalOptionMode() {
+        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f"), "ƒ")
+        XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "ƒ", option: true, withoutOption: "f"), "\u{1b}f")
+        XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "f", option: false, withoutOption: nil), "f")
+    }
+
+    func testCursorBlinkIntervalsAndSteadyBlock() {
+        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true), 0.570)
+        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false), 0.563)
+        XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true))
     }
 
     func testInitiallyUnboundShortcutCanBeRecordedAndDispatched() throws {
@@ -538,6 +587,43 @@ final class SpotTests: XCTestCase {
         XCTAssertGreaterThan(options.lineHeight(size: 14, percent: 125), options.lineHeight(size: 14, percent: 100))
     }
 
+    func testTerminalBoldUsesExplicitFaceAndDoesNotIncreaseBoldBase() throws {
+        let face = try XCTUnwrap(NSFont(name: "Menlo-Bold", size: 14))
+        XCTAssertEqual(TerminalFontOptions(fontName: "Menlo-Regular", boldFace: face.fontName)
+            .font(size: 14, style: 1), face)
+        let boldBase = TerminalFontOptions(fontName: face.fontName, weight: .bold)
+        XCTAssertEqual(boldBase.font(size: 14), face)
+        XCTAssertEqual(boldBase.font(size: 14, style: 1), face)
+    }
+
+    private func assertBlockCursorOnlyChangesPixelsInItsOwnCell(
+        surface: TerminalSurface, renderer: TerminalMetalRenderer
+    ) throws {
+        try surface.append(Data("\u{1b}[0m\u{1b}[2J\u{1b}[H===\u{1b}[1;2H\u{1b}[2 q\u{1b}[?25l".utf8))
+        func render(blinkVisible: Bool = true) throws -> [UInt8] {
+            let frame = try renderer.renderOffscreen(surface: surface, width: 24, height: 18,
+                                                     cellSize: CGSize(width: 8, height: 18), fontSize: 12,
+                                                     foreground: .black, background: .white, blinkVisible: blinkVisible,
+                                                     fontOptions: TerminalFontOptions(fontName: "FiraCode-Regular"))
+            var pixels = [UInt8](repeating: 0, count: 24 * 18 * 4)
+            frame.getBytes(&pixels, bytesPerRow: 24 * 4, from: MTLRegionMake2D(0, 0, 24, 18), mipmapLevel: 0)
+            return pixels
+        }
+        let hidden = try render()
+        try surface.append(Data("\u{1b}[?25h".utf8))
+        let shown = try render(blinkVisible: false)
+        var changedInCursorCell = false
+        for row in 0..<18 {
+            for column in 0..<24 {
+                let start = (row * 24 + column) * 4
+                let changed = shown[start..<(start + 4)] != hidden[start..<(start + 4)]
+                if (8..<16).contains(column) { changedInCursorCell = changedInCursorCell || changed }
+                else { XCTAssertFalse(changed, "Cursor changed pixel \(column),\(row)") }
+            }
+        }
+        XCTAssertTrue(changedInCursorCell)
+    }
+
     @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()
@@ -794,6 +880,24 @@ final class SpotTests: XCTestCase {
         let remote = try LocalSpotServer(bundle: bundle)
         let probe = try remote.connect()
         defer { probe.close() }
+        let tcpParameters = NWParameters.tcp
+        tcpParameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let tcp = try NWListener(using: tcpParameters)
+        let tcpQueue = DispatchQueue(label: "SpotTests.ssh.forward")
+        let tcpReady = DispatchSemaphore(value: 0)
+        tcp.stateUpdateHandler = { if case .ready = $0 { tcpReady.signal() } }
+        tcp.newConnectionHandler = { conn in
+            conn.start(queue: tcpQueue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                let response = Data("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 12\r\n\r\nforwarded-ok".utf8)
+                conn.send(content: response, contentContext: .finalMessage, isComplete: true,
+                          completion: .contentProcessed { _ in conn.cancel() })
+            }
+        }
+        tcp.start(queue: tcpQueue)
+        defer { tcp.cancel() }
+        XCTAssertEqual(tcpReady.wait(timeout: .now() + 3), .success)
+        let remotePort = try XCTUnwrap(tcp.port).rawValue
         let suite = "SpotTests.ssh.\(UUID())"
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -824,7 +928,7 @@ final class SpotTests: XCTestCase {
             fixture = process
             var options: [String: Any] = [
                 "User": "fixture", "UnixTarget": probe.path,
-                "HostKeyPath": hostKey.path, "ListenPort": port
+                "HostKeyPath": hostKey.path, "ListenPort": port, "TCPPort": remotePort
             ]
             if let challengeOutcome {
                 options["KeyboardInteractive"] = [
@@ -912,6 +1016,29 @@ final class SpotTests: XCTestCase {
         workspace.connectHost(host, password: "fixture-only")
         waitFor { workspace.currentRemoteHost == host.id }
         XCTAssertNotEqual(workspace.currentSession, localSession)
+        XCTAssertFalse(workspace.perform("client.host.forward_port", value: "invalid"))
+        XCTAssertTrue(workspace.perform("client.host.forward_port", value: "\(remotePort)"))
+        waitFor { workspace.portForwards.count == 1 }
+        let forward = try XCTUnwrap(workspace.portForwards.first)
+        XCTAssertNotEqual(forward.localPort, remotePort)
+        XCTAssertEqual(workspace.terminalNotice?.actionTitle, "Copy Link")
+        func fetchForward() throws -> (Int32, String) {
+            let curl = Process()
+            let output = Pipe()
+            curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+            curl.arguments = ["--noproxy", "*", "--silent", "--fail", "--max-time", "2", forward.localURL.absoluteString]
+            curl.standardOutput = output
+            try curl.run()
+            let bytes = output.fileHandleForReading.readDataToEndOfFile()
+            curl.waitUntilExit()
+            return (curl.terminationStatus, String(decoding: bytes, as: UTF8.self))
+        }
+        let (forwardStatus, forwardBody) = try fetchForward()
+        XCTAssertEqual(forwardStatus, 0)
+        XCTAssertEqual(forwardBody, "forwarded-ok")
+        XCTAssertTrue(workspace.perform("client.host.close_port_forward", value: "\(forward.localPort)"))
+        waitFor { workspace.portForwards.isEmpty }
+        XCTAssertEqual(try fetchForward().0, 7)
         let pane = try XCTUnwrap(workspace.activePane)
         workspace.terminal("write", pane: pane.id, args: ["data": "printf '%s%s\\n' SPOT_SSH_ REMOTE_OUTPUT\n"])
         waitFor {
@@ -1945,6 +2072,7 @@ final class SpotTests: XCTestCase {
                                                       focused: false, blinkVisible: false)
         XCTAssertNotEqual(pixel(18, 2, in: unfocused), [0, 0, 0, 255])
         XCTAssertEqual(pixel(20, 5, in: unfocused), [0, 0, 0, 255])
+        try assertBlockCursorOnlyChangesPixelsInItsOwnCell(surface: surface, renderer: renderer)
 
         let resize = "\u{1b}_rex1;\(stream.nonce);{\"type\":\"resize\",\"cols\":4,\"rows\":2,\"cell_width_px\":8,\"cell_height_px\":8}\u{1b}\\"
         let place = "\u{1b}[?25l\u{1b}[H\u{1b}_Ga=T,f=24,s=1,v=1,c=1,r=1,i=42,q=2;AP8A\u{1b}\\"

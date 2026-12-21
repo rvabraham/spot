@@ -23,6 +23,7 @@ CLI_REPLAY = runpy.run_path(str(HERE / "run-clean-interop.py"))
 Fixture = CLI_REPLAY["QUEUE"]["Fixture"]
 WIRE = runpy.run_path(str(VENDOR / "spec/data-wire.py"))
 SNAPSHOT = runpy.run_path(str(VENDOR / "spec/source/snapshot-check.py"))
+PLUGIN = runpy.run_path(str(HERE / "plugin-wire.py"))
 TERMINAL = "rex.data.terminal.v1"
 
 
@@ -339,6 +340,14 @@ def main():
                 continue
             record("copy", str(index), expected, actual,
                    "Compared recorded direction, opcode, length and safe prefix; raw upload bytes not archived.")
+
+    if args.channel == "Preview":
+        probe = PLUGIN["probe"]
+        rex = probe(args.preview, trace / "rp", Peer, WIRE["WS"], args.ghostty_library)
+        spot = probe(args.clean, trace / "sp", Peer, WIRE["WS"], args.ghostty_library, spot=True)
+        for key in sorted(rex.keys() | spot.keys()):
+            record("plugin", key, rex.get(key), spot.get(key),
+                   "Private sample plugin; dynamic identifiers, stream IDs, revision baseline and async reply sequence relative to delivered events.")
 
     with args.cli_results.open(newline="") as src, args.output.open("w", newline="") as dst:
         reader, writer = csv.reader(src, delimiter="\t"), csv.writer(dst, delimiter="\t", lineterminator="\n")
