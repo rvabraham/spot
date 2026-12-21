@@ -72,6 +72,11 @@ final class SpotTests: XCTestCase {
         workspace.openSettings = { destination = $0 }
         for (action, expected) in [
             ("client.setting.interface.appearance.scheme", SettingsDestination.appearance),
+            ("client.setting.interface.pane_padding.horizontal", .appearance),
+            ("client.setting.interface.pane_padding.vertical", .appearance),
+            ("client.setting.interface.splits_focus.focus_follows_mouse", .appearance),
+            ("client.setting.notifications.activity.tab_activity", .notifications),
+            ("client.setting.notifications.activity.idle_in_activity", .notifications),
             ("client.setting.terminal.typography.size", .fontSize),
             ("client.settings", .general)
         ] {
@@ -105,6 +110,20 @@ final class SpotTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+    }
+
+    @MainActor
+    func testTerminalPaddingChangesGridIndependentlyOnEachAxis() throws {
+        let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let initial = try XCTUnwrap(view.gridGeometry)
+        view.padding = CGSize(width: 32, height: 8)
+        let horizontal = try XCTUnwrap(view.gridGeometry)
+        XCTAssertLessThan(try XCTUnwrap(horizontal["columns"]), try XCTUnwrap(initial["columns"]))
+        XCTAssertEqual(horizontal["rows"], initial["rows"])
+        view.padding = CGSize(width: 8, height: 32)
+        let vertical = try XCTUnwrap(view.gridGeometry)
+        XCTAssertLessThan(try XCTUnwrap(vertical["rows"]), try XCTUnwrap(initial["rows"]))
+        XCTAssertEqual(vertical["columns"], initial["columns"])
     }
 
     @MainActor

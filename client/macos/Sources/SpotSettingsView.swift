@@ -17,6 +17,7 @@ enum SettingsDestination: String, CaseIterable {
     case appearance = "Interface"
     case fontSize = "Terminal"
     case shortcuts = "Shortcuts"
+    case notifications = "Notifications"
 
     var systemImage: String {
         switch self {
@@ -24,16 +25,26 @@ enum SettingsDestination: String, CaseIterable {
         case .appearance: "macwindow"
         case .fontSize: "terminal"
         case .shortcuts: "keyboard"
+        case .notifications: "bell"
         }
     }
 
     var searchTerms: String {
         switch self {
-        case .appearance: "Color scheme"
+        case .appearance: "Color scheme Padding X Padding Y Focus follows mouse"
         case .fontSize: "Typography Font size"
+        case .notifications: "Program Activity Show activity in tabs Include idle processes"
         default: ""
         }
     }
+}
+
+enum WorkspacePreference {
+    static let paddingX = "Workspace.terminalPaddingX"
+    static let paddingY = "Workspace.terminalPaddingY"
+    static let focusFollowsMouse = "Workspace.focusFollowsMouse"
+    static let showsIdleActivity = "Workspace.showsIdleProgramsInActivity"
+    static let showsTabActivity = "Workspace.showsProgramStatusInTabs"
 }
 
 struct SpotSettingsView: View {
@@ -41,6 +52,11 @@ struct SpotSettingsView: View {
     @Binding var appearance: SpotAppearance
     @Binding var fontSize: Double
     @State private var search = ""
+    @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
+    @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
+    @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
+    @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = false
+    @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -80,6 +96,15 @@ struct SpotSettingsView: View {
                             }
                         }
                         .pickerStyle(.segmented)
+                        Text("Padding").font(.subheadline.weight(.semibold))
+                        Stepper(value: $paddingX, in: 0...40) {
+                            LabeledContent("Padding X", value: "\(Int(paddingX)) pt")
+                        }
+                        Stepper(value: $paddingY, in: 0...40) {
+                            LabeledContent("Padding Y", value: "\(Int(paddingY)) pt")
+                        }
+                        Text("Splits & Focus").font(.subheadline.weight(.semibold))
+                        Toggle("Focus follows mouse", isOn: $focusFollowsMouse)
                     case .fontSize:
                         Text("Typography").font(.subheadline.weight(.semibold))
                         Stepper(value: $fontSize, in: 7...32) {
@@ -90,6 +115,10 @@ struct SpotSettingsView: View {
                             LabeledContent(ActionCatalog.actions.first(where: { $0.id == shortcut.action })?.title ?? shortcut.action,
                                            value: ActionCatalog.display(shortcut.chord))
                         }
+                    case .notifications:
+                        Text("Program Activity").font(.subheadline.weight(.semibold))
+                        Toggle("Show activity in tabs", isOn: $showsInTabs)
+                        Toggle("Include idle processes in activity", isOn: $showsIdle)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

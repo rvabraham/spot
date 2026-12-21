@@ -18,6 +18,9 @@ struct NativeTerminalView: NSViewRepresentable {
     @ObservedObject var pane: TerminalPane
     @ObservedObject var workspace: Workspace
     let focused: Bool
+    @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
+    @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
+    @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
@@ -25,6 +28,8 @@ struct NativeTerminalView: NSViewRepresentable {
         _ = pane.revision
         view.surface = pane.surface
         view.fontSize = workspace.fontSize
+        view.padding = CGSize(width: paddingX, height: paddingY)
+        view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker
         view.input = { [weak workspace] in workspace?.terminal("write", pane: pane.id, args: ["data": $0]) }
         view.focus = { [weak workspace] in workspace?.focus(pane.id) }
         view.resize = { [weak workspace, weak pane] geometry in
@@ -52,7 +57,9 @@ final class PlatformRenderView: NSView {
             }
         }
     }
-    private let padding: CGFloat = 8
+    var padding = CGSize(width: 8, height: 8)
+    var focusFollowsMouse = false
+    private var focusTracking: NSTrackingArea?
     private var renderer: TerminalMetalRenderer?
     private var resizeUpdatePending = false
 
@@ -100,13 +107,17 @@ final class PlatformRenderView: NSView {
 
     override func layout() {
         super.layout()
-        guard bounds.width > padding * 2, bounds.height > padding * 2 else { return }
+        guard let geometry = gridGeometry else { return }
+        DispatchQueue.main.async { [weak self] in self?.resize?(geometry) }
+    }
+
+    var gridGeometry: [String: Int]? {
+        guard bounds.width > padding.width * 2, bounds.height > padding.height * 2 else { return nil }
         let cell = cell
         let scale = window?.backingScaleFactor ?? 1
-        let geometry = ["columns": max(1, Int((bounds.width - padding * 2) / cell.width)),
-                        "rows": max(1, Int((bounds.height - padding * 2) / cell.height)),
+        return ["columns": max(1, Int((bounds.width - padding.width * 2) / cell.width)),
+                        "rows": max(1, Int((bounds.height - padding.height * 2) / cell.height)),
                         "cell_width_px": Int(cell.width * scale), "cell_height_px": Int(cell.height * scale)]
-        DispatchQueue.main.async { [weak self] in self?.resize?(geometry) }
     }
 
     override func updateLayer() {
@@ -128,7 +139,7 @@ final class PlatformRenderView: NSView {
             let animating = try renderer.present(surface: surface, drawable: drawable,
                                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
                                                 fontSize: fontSize * scale,
-                                                origin: CGPoint(x: padding * scale, y: padding * scale),
+                                                origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg)
             if animating && !resizeUpdatePending {
                 resizeUpdatePending = true
@@ -140,6 +151,19 @@ final class PlatformRenderView: NSView {
         } catch {
             setAccessibilityValue(error.localizedDescription)
         }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let focusTracking { removeTrackingArea(focusTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        focusTracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if focusFollowsMouse { focus?() }
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -5,6 +5,8 @@ struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     @State private var keyboardMonitor: Any?
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = false
+    @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = false
 
     private var chrome: Color {
         scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(nsColor: .windowBackgroundColor)
@@ -17,7 +19,7 @@ struct WorkspaceView: View {
                 if workspace.sidebar { sidebar }
                 content.padding(.horizontal, 5).padding(.bottom, 5)
                 if workspace.activityVisible {
-                    ActivityView(activity: workspace.activity.filter { workspace.activityPane == nil || $0.block == workspace.activityPane },
+                    ActivityView(activity: activityRecords,
                                  sessions: workspace.sessions, grouping: $workspace.activityGrouping)
                 }
             }
@@ -47,6 +49,12 @@ struct WorkspaceView: View {
         .onDisappear {
             if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
             keyboardMonitor = nil
+        }
+    }
+
+    private var activityRecords: [TerminalActivity] {
+        workspace.activity.filter {
+            (workspace.activityPane == nil || $0.block == workspace.activityPane) && (showsIdle || $0.state != "idle")
         }
     }
 
@@ -90,6 +98,11 @@ struct WorkspaceView: View {
                 Image(systemName: "terminal")
                 Text("zsh ~")
                 Spacer(minLength: 0)
+                if showsInTabs, let status = workspace.activity
+                    .filter({ item in item.state != "idle" && tab.tree.panes.contains { $0.id == item.block } })
+                    .min(by: { $0.priority < $1.priority }) {
+                    Image(systemName: "waveform").accessibilityLabel(status.state.capitalized)
+                }
             }
             .font(.system(size: 11))
             .padding(.horizontal, 9)

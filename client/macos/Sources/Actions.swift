@@ -60,7 +60,10 @@ extension Workspace {
             return currentSession != nil
         case "session.next", "session.previous":
             return sessions.count > 1
-        case "client.settings", "client.setting.interface.appearance.scheme", "client.setting.terminal.typography.size":
+        case "client.settings", "client.setting.interface.appearance.scheme", "client.setting.terminal.typography.size",
+             "client.setting.interface.pane_padding.horizontal", "client.setting.interface.pane_padding.vertical",
+             "client.setting.interface.splits_focus.focus_follows_mouse",
+             "client.setting.notifications.activity.tab_activity", "client.setting.notifications.activity.idle_in_activity":
             return openSettings != nil
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
@@ -103,6 +106,10 @@ extension Workspace {
         case "client.settings": openSettings?(.general)
         case "client.setting.interface.appearance.scheme": openSettings?(.appearance)
         case "client.setting.terminal.typography.size": openSettings?(.fontSize)
+        case "client.setting.interface.pane_padding.horizontal", "client.setting.interface.pane_padding.vertical",
+             "client.setting.interface.splits_focus.focus_follows_mouse": openSettings?(.appearance)
+        case "client.setting.notifications.activity.tab_activity",
+             "client.setting.notifications.activity.idle_in_activity": openSettings?(.notifications)
         case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
         case "client.window.close": NSApp.keyWindow?.performClose(nil)
         case "client.window.fullscreen.toggle": NSApp.keyWindow?.toggleFullScreen(nil)
