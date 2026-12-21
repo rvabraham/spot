@@ -9,12 +9,13 @@ import (
 )
 
 type versionInfo struct {
-	Version  string `json:"rex_version"`
-	Platform string `json:"platform"`
-	Commit   string `json:"commit,omitempty"`
-	Built    string `json:"built_at,omitempty"`
-	Dirty    bool   `json:"dirty"`
-	Revision int    `json:"api_revision"`
+	Version     string `json:"rex_version"`
+	Platform    string `json:"platform"`
+	Commit      string `json:"commit,omitempty"`
+	Built       string `json:"built_at,omitempty"`
+	Dirty       bool   `json:"dirty"`
+	Revision    int    `json:"api_revision"`
+	MinRevision int    `json:"api_min_revision,omitempty"`
 }
 
 func (a *App) newVersionCommand() *cobra.Command {
@@ -44,8 +45,7 @@ func renderVersion(out io.Writer, info versionInfo) error {
 			return err
 		}
 	}
-	// ? The fixture only supports the current wire revision.
-	_, err := fmt.Fprintf(out, "api: revision %d (supports %d to %d)\n", info.Revision, info.Revision, info.Revision)
+	_, err := fmt.Fprintf(out, "api: revision %d (supports %d to %d)\n", info.Revision, info.MinRevision, info.Revision)
 	return err
 }
 

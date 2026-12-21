@@ -159,6 +159,29 @@ func TestControlNegotiatesRevisionAndReturnsStructuredErrors(t *testing.T) {
 	}
 }
 
+func TestControlNegotiatesRevisionZero(t *testing.T) {
+	srv := httptest.NewServer(Control{Authorize: func(*http.Request) bool { return true }})
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, srv.URL+"/api/control", &websocket.DialOptions{
+		Subprotocols: []string{ControlProtocol},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	zero := 0
+	if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	welcome, err := readControl(ctx, conn)
+	if err != nil || welcome.Type != "welcome" || welcome.APIRevision == nil || *welcome.APIRevision != 0 ||
+		welcome.ServerRevision == nil || *welcome.ServerRevision != Revision {
+		t.Fatalf("unexpected welcome: %+v, %v", welcome, err)
+	}
+}
+
 func TestCoreControlAdmission(t *testing.T) {
 	api := server.NewConfig(server.Config{Revision: Revision})
 	defer api.Close()

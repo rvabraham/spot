@@ -2059,10 +2059,10 @@ func TestVersionCommand(t *testing.T) {
 		}
 		if asJSON {
 			var info versionInfo
-			if err := json.Unmarshal(output.Bytes(), &info); err != nil || info.Platform == "" || info.Revision != control.Revision {
+			if err := json.Unmarshal(output.Bytes(), &info); err != nil || info.Platform == "" || info.Revision != control.Revision || info.MinRevision != 0 {
 				t.Fatalf("unexpected version: %q (%v)", output.String(), err)
 			}
-		} else if !strings.Contains(output.String(), "api: revision ") {
+		} else if !strings.Contains(output.String(), "api: revision 31 (supports 0 to 31)") {
 			t.Fatalf("unexpected version: %q", output.String())
 		}
 	}
