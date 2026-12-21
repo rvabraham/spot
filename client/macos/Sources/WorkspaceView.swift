@@ -88,6 +88,7 @@ struct WorkspaceView: View {
             if effectiveToolbarBehavior == "onHover" && !toolbarPlacement.vertical &&
                 (hoveringHorizontalToolbar || workspace.toolbarRevealed) {
                 toolbar.background(chrome)
+                    .ignoresSafeArea(.container, edges: toolbarPlacement == .above ? .top : [])
             }
         }
         .overlay(alignment: .top) {
@@ -440,6 +441,11 @@ struct WorkspaceView: View {
     }
 
     private var toolbar: some View {
+        let revealed = effectiveToolbarBehavior == "onHover"
+        return horizontalToolbar(revealed: revealed)
+    }
+
+    private func horizontalToolbar(revealed: Bool) -> some View {
         HStack(spacing: 9) {
             if toolbarPlacement == .above && !fullScreen { Color.clear.frame(width: 95) }
             Button { workspace.showSessionPicker() } label: {
@@ -469,19 +475,23 @@ struct WorkspaceView: View {
                 .accessibilityLabel("Tabs")
             }
             if workspace.sidebar { Spacer(minLength: 2) }
-            workspaceControls
+            workspaceControls(revealed: revealed)
+                .offset(y: revealed ? (toolbarPlacement == .above ? 1 : -1) : 0)
         }
-        .padding(.trailing, 12)
+        .padding(.trailing, revealed ? 5 : 12)
         .frame(height: 44)
     }
 
-    private var workspaceControls: some View {
-        HStack(spacing: Self.workspaceControlSpacing(placement: toolbarPlacement)) {
+    private func workspaceControls(revealed: Bool = false) -> some View {
+        HStack(alignment: revealed ? .top : .center,
+               spacing: revealed ? -2 : Self.workspaceControlSpacing(placement: toolbarPlacement)) {
             if toolbarPlacement == .right { chromeButton("plus", label: "New Tab") { workspace.newTab() } }
-            if toolbarPlacement != .right { activityButton }
-            chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
-            if toolbarPlacement == .right { activityButton }
-            else { chromeButton("plus", label: "New Tab") { workspace.newTab() } }
+            if toolbarPlacement != .right { activityButton(revealed: revealed) }
+            chromeButton("command", label: "Command Palette", size: revealed ? Self.hoverControlSize(compact: true) : nil) {
+                workspace.palette.toggle()
+            }
+            if toolbarPlacement == .right { activityButton() }
+            else { chromeButton("plus", label: "New Tab", size: revealed ? Self.hoverControlSize() : nil) { workspace.newTab() } }
         }
     }
 
@@ -489,8 +499,13 @@ struct WorkspaceView: View {
         placement.vertical ? 10 : 16
     }
 
-    private var activityButton: some View {
-        chromeButton("eye", label: "Activity", unread: !workspace.unreadTabs.isEmpty) {
+    static func hoverControlSize(compact: Bool = false) -> CGSize {
+        CGSize(width: 36, height: compact ? 30 : 32)
+    }
+
+    private func activityButton(revealed: Bool = false) -> some View {
+        chromeButton("eye", label: "Activity", unread: !workspace.unreadTabs.isEmpty,
+                     size: revealed ? Self.hoverControlSize() : nil) {
             if workspace.sessionPicker && workspace.sessionPickerPage == .activity { workspace.sessionPicker = false }
             else { workspace.showSessionPicker(page: .activity) }
         }
@@ -506,9 +521,9 @@ struct WorkspaceView: View {
                             if toolbarPlacement == .left {
                                 chromeButton("sidebar.leading", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
                                 Spacer(minLength: 0)
-                                workspaceControls
+                                workspaceControls()
                             } else {
-                                workspaceControls
+                                workspaceControls()
                                 Spacer(minLength: 0)
                                 chromeButton("sidebar.trailing", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
                             }
@@ -1154,11 +1169,12 @@ struct WorkspaceView: View {
         }
     }
 
-    private func chromeButton(_ image: String, label: String, unread: Bool = false, action: @escaping () -> Void) -> some View {
+    private func chromeButton(_ image: String, label: String, unread: Bool = false, size: CGSize? = nil,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: image)
                 .font(.system(size: 11, weight: .medium))
-                .frame(minWidth: 18, minHeight: 19)
+                .frame(minWidth: size?.width ?? 18, minHeight: size?.height ?? 19)
                 .contentShape(Rectangle())
                 .overlay(alignment: .topTrailing) {
                     if unread { Circle().fill(Color.accentColor).frame(width: 5, height: 5) }

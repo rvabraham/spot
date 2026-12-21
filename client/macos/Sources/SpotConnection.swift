@@ -111,6 +111,7 @@ final class LocalSpotServer {
     private let exited: DispatchGroup
     private let ephemeral: Bool
     var pid: Int { Int(process.processIdentifier) }
+    var pairingState: URL { directory.appendingPathComponent("state", isDirectory: true) }
 
     convenience init(bundle: Bundle = .main) throws {
         guard let binary = bundle.url(forResource: "spot", withExtension: nil, subdirectory: "bin") else {

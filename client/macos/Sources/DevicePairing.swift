@@ -1,4 +1,5 @@
 import CoreImage.CIFilterBuiltins
+import Darwin
 import SwiftUI
 
 enum DevicePairingCommand {
@@ -36,6 +37,184 @@ enum DevicePairingCommand {
 }
 
 typealias DevicePairingRequest = (DevicePairingCommand, @escaping (Result<DevicePairingReply, Error>) -> Void) -> Void
+
+enum PairingInvitation {
+    static func helper(in bundle: Bundle) -> URL {
+        ServerVersions.bundledHelper(in: bundle).appendingPathComponent("Contents/MacOS/spot")
+    }
+
+    static func link(from url: URL) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "rex" || parts.scheme == "spot",
+              parts.host == "pair", parts.path.isEmpty, parts.user == nil, parts.password == nil,
+              parts.port == nil, parts.fragment == nil, parts.query != nil else { return nil }
+        parts.scheme = "rex"
+        return parts.string
+    }
+}
+
+struct PairingJoinSheet: View {
+    let helper: URL
+    let state: URL
+    let connect: (URL, String) -> Void
+    @State var invitation: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var process: Process?
+    @State private var approval: String?
+    @State private var error: String?
+
+    private struct Reply: Decodable {
+        let label: String
+        let code: String?
+        let endpoint: URL?
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pair with a Server").font(.headline)
+            if let approval {
+                Text(approval).font(.title.monospacedDigit())
+                Text("Check that the server shows the same code, then confirm there.")
+            } else if process != nil {
+                ProgressView("Contacting the server…")
+            } else {
+                Text("Paste the pairing link from the other device.")
+                SecureField("Pairing Link", text: $invitation)
+            }
+            if let error { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                if process == nil {
+                    Button("Pair") { join() }.keyboardShortcut(.defaultAction).disabled(invitation.isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onDisappear {
+            if let process, process.isRunning { process.terminate() }
+            process = nil
+        }
+    }
+
+    private func join() {
+        guard let url = URL(string: invitation.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let link = PairingInvitation.link(from: url) else {
+            error = "Enter a valid pairing link from the other device."
+            return
+        }
+        error = nil
+        let child = Process()
+        let input = Pipe()
+        let output = Pipe()
+        child.executableURL = helper
+        child.arguments = ["__internal", "pair-join", state.path]
+        child.standardInput = input
+        child.standardOutput = output
+        child.standardError = FileHandle.nullDevice
+        do {
+            try child.run()
+            process = child
+            try input.fileHandleForWriting.write(contentsOf: Data(link.utf8))
+            try input.fileHandleForWriting.close()
+        } catch {
+            try? input.fileHandleForWriting.close()
+            if child.isRunning { child.terminate() }
+            process = nil
+            self.error = "Could not start device pairing."
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var buffer = Data()
+            var joined: Reply?
+            while true {
+                let chunk = output.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                buffer.append(chunk)
+                while let newline = buffer.firstIndex(of: 10) {
+                    let reply = try? JSONDecoder().decode(Reply.self, from: buffer.prefix(upTo: newline))
+                    buffer.removeSubrange(...newline)
+                    guard let reply else { continue }
+                    if let code = reply.code {
+                        DispatchQueue.main.async { if process === child { approval = code } }
+                    } else if reply.endpoint != nil { joined = reply }
+                }
+            }
+            child.waitUntilExit()
+            let result = child.terminationStatus == 0 ? joined : nil
+            DispatchQueue.main.async {
+                guard process === child else { return }
+                process = nil
+                approval = nil
+                if let result, let address = result.endpoint {
+                    connect(address, result.label)
+                    dismiss()
+                } else {
+                    error = "Could not pair with the server. Ask for a new link and try again."
+                }
+            }
+        }
+    }
+}
+
+enum RemoteTransport {
+    case ssh(SSHRemoteTransport)
+    case paired(PairedRemoteTransport)
+
+    func connect(onDisconnect: @escaping () -> Void, onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
+        switch self {
+        case .ssh(let transport): try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
+        case .paired(let transport): try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
+        }
+    }
+}
+
+final class PairedRemoteTransport {
+    private let directory: URL
+    private let process = Process()
+    private let lifetime = Pipe()
+    private let path: String
+
+    init(helper: URL, state: URL, endpoint: URL) throws {
+        var template = Array("/tmp/spot-pair-proxy.XXXXXXXX".utf8CString)
+        guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private pairing socket directory.") }
+        directory = URL(fileURLWithPath: String(cString: template), isDirectory: true)
+        path = directory.appendingPathComponent("s").path
+        process.executableURL = helper
+        process.arguments = ["__internal", "pair-proxy", state.path, endpoint.absoluteString, path]
+        process.standardInput = lifetime
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    func connect(onDisconnect: @escaping () -> Void, onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
+            if let pid = try UnixWebSocket.localPeerPID(path) {
+                guard pid == process.processIdentifier else { throw SpotError.message("Unexpected paired-device socket owner.") }
+                return try ControlConnection(path: path, expectedPeerPID: pid, onDisconnect: onDisconnect, onEvent: onEvent)
+            }
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        throw SpotError.message("Could not start the paired-device connection. Check that this Mac has paired with that server.")
+    }
+
+    deinit {
+        try? lifetime.fileHandleForWriting.close()
+        if process.isRunning {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
 
 struct DevicePairingReply: Decodable {
     let pairing: Status?
@@ -112,8 +291,9 @@ struct DevicePairingSheet: View {
                     VStack(spacing: 10) {
                         Image(systemName: "globe").font(.title2)
                         Text("Sign In to Tailscale").font(.headline)
-                        Text("Sign in to pair your other devices.")
+                        Text("Rex has its own Tailscale connection, separate from the Tailscale app. Sign in to pair your other devices.")
                             .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                         Button("Sign In…") { signIn() }
                             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                             .disabled(busy || tailscale == nil || tailscale?.state == "starting")

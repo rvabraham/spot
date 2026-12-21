@@ -153,9 +153,10 @@ extension FocusedValues {
 
 @main
 struct SpotApp: App {
+    private static let serverRoot = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/spot/Server")
     @NSApplicationDelegateAdaptor(TerminalNotifications.self) private var notifications
-    @StateObject private var workspace = Workspace(serverRoot: FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/spot/Server"))
+    @StateObject private var workspace = Workspace(serverRoot: SpotApp.serverRoot)
     @StateObject private var quickTerminal = QuickTerminal()
     @StateObject private var appUpdates = AppUpdates()
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
@@ -168,6 +169,13 @@ struct SpotApp: App {
     @State private var firstRunOnboarding = SpotOnboarding.isRequested(in: ProcessInfo.processInfo.arguments)
     @State private var settingsDestination = SettingsDestination.general
     @State private var showPairing = false
+    private struct PairingJoinPresentation: Identifiable {
+        let id = UUID()
+        let invitation: String
+    }
+    @State private var pairingJoin: PairingJoinPresentation?
+    @State private var pendingPairedHost: SSHRemoteHost?
+    @State private var pairingFailure: String?
     @State private var aboutWorkspaceFrame: CGRect?
     @State private var additionalWindows: [UUID: Workspace] = [:]
     @State private var pendingSessionLink: String?
@@ -189,6 +197,34 @@ struct SpotApp: App {
         showPairing = true
     }
 
+    private func openPairingJoin(_ invitation: String = "") {
+        firstRunOnboarding = false
+        openWindow(id: "workspace")
+        pairingJoin = PairingJoinPresentation(invitation: invitation)
+    }
+
+    private func openWorkspaceURL(_ url: URL) {
+        if let invitation = PairingInvitation.link(from: url) {
+            openPairingJoin(invitation)
+        } else if let endpoint = RemoteHosts.pairedEndpoint(url) {
+            firstRunOnboarding = false
+            pendingPairedHost = workspace.remoteHosts.hosts.first { $0.address == endpoint }
+            if pendingPairedHost == nil {
+                pairingFailure = "This paired device is not saved on this Mac. Ask the server for a new pairing link."
+            }
+            openPendingPairedHost()
+        } else if let id = WorkspaceSessionLink.sessionID(from: url) {
+            pendingSessionLink = id
+            openPendingSessionLink()
+        }
+    }
+
+    private func openPendingPairedHost() {
+        guard let pendingPairedHost, workspace.currentSession != nil, !workspace.modifying else { return }
+        self.pendingPairedHost = nil
+        workspace.connectHost(pendingPairedHost)
+    }
+
     private func menuShortcut(_ action: String, _ defaultChord: String) -> KeyboardShortcut? {
         let chord = ShortcutPreferences.overrides(from: shortcutOverrides)["\(action):\(defaultChord)"] ?? defaultChord
         return WorkspaceView.keyboardShortcut(chord)
@@ -201,28 +237,43 @@ struct SpotApp: App {
 
     var body: some Scene {
         Window(firstRunOnboarding ? SpotOnboarding.windowTitle : "Spot", id: "workspace") {
-            if firstRunOnboarding {
-                SpotOnboarding(appearance: $appearance, showSettings: showSettings, openPairing: openPairing) { firstRunOnboarding = false }
-                    .preferredColorScheme(appearance.colorScheme)
-            } else {
-                workspaceContent(workspace)
-                    .onOpenURL { url in
-                        guard let id = WorkspaceSessionLink.sessionID(from: url) else { return }
-                        pendingSessionLink = id
-                        openPendingSessionLink()
-                    }
-                    .onChange(of: workspace.currentSession) { _, _ in openPendingSessionLink() }
-                    .onChange(of: workspace.sessions.map(\.id)) { _, _ in openPendingSessionLink() }
-                    .onAppear {
-                        appUpdates.start()
-                        quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
-                        quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
-                        if !didOpenWorkspace && !showWindowAtLaunch {
-                            DispatchQueue.main.async { workspace.window?.orderOut(nil) }
+            Group {
+                if firstRunOnboarding {
+                    SpotOnboarding(appearance: $appearance, showSettings: showSettings, openPairing: openPairing) { firstRunOnboarding = false }
+                        .preferredColorScheme(appearance.colorScheme)
+                } else {
+                    workspaceContent(workspace)
+                        .onChange(of: workspace.currentSession) { _, _ in
+                            openPendingSessionLink()
+                            openPendingPairedHost()
                         }
-                        didOpenWorkspace = true
-                    }
+                        .onChange(of: workspace.modifying) { _, _ in openPendingPairedHost() }
+                        .onChange(of: workspace.sessions.map(\.id)) { _, _ in openPendingSessionLink() }
+                        .onAppear {
+                            appUpdates.start()
+                            quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
+                            quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
+                            if !didOpenWorkspace && !showWindowAtLaunch {
+                                DispatchQueue.main.async { workspace.window?.orderOut(nil) }
+                            }
+                            didOpenWorkspace = true
+                        }
+                }
             }
+            .onOpenURL(perform: openWorkspaceURL)
+            .sheet(item: $pairingJoin, onDismiss: openPendingPairedHost) { presentation in
+                PairingJoinSheet(helper: PairingInvitation.helper(in: .main),
+                                 state: Self.serverRoot.appendingPathComponent("run/state"), connect: { address, label in
+                    do {
+                        pendingPairedHost = try workspace.remoteHosts.savePaired(address, name: label)
+                    } catch {
+                        pairingFailure = error.localizedDescription
+                    }
+                }, invitation: presentation.invitation)
+            }
+            .alert("Could Not Connect Paired Device", isPresented: Binding(get: { pairingFailure != nil }, set: {
+                if !$0 { pairingFailure = nil }
+            })) { Button("OK") { pairingFailure = nil } } message: { Text(pairingFailure ?? "") }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: firstRunOnboarding ? 1120 : 1040, height: firstRunOnboarding ? 760 : 720)
@@ -259,6 +310,7 @@ struct SpotApp: App {
                 }
                 .keyboardShortcut(menuShortcut("client.window.new", "cmd+shift+n"))
                 menuAction("Add Remote Host…", "client.host.add")
+                Button("Pair with a Server…") { openPairingJoin() }
                 menuAction("New Tab", "client.tab.new", shortcut: "cmd+t")
                 Button("Go to Directory…") {
                     let panel = NSOpenPanel()
