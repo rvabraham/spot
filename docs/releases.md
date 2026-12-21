@@ -45,6 +45,12 @@ edit `/etc/spot/accounts.jsonc` and enable `spot-login-server.socket` (on demand
 or `spot-login-server.service`; run `systemctl reload spot-login-server` after
 policy edits.
 
+The login broker supports additional Unix sockets and plain HTTP listeners
+with explicit `--allow-anonymous` and account-policy grants. Plain HTTP
+grants unauthenticated access to the selected account; use a trusted network.
+`--pam=false` uses shadow account checks instead of opening a PAM session.
+Tailnet listeners and tailscaled identity lookup are not implemented.
+
 ## macOS verification
 
 The Rex 1.0.1 DMG's helper CLI documents local `server install` as

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/user"
 	"runtime"
@@ -73,6 +74,21 @@ func principalFor(ctx context.Context) fixturePrincipal {
 		return p
 	}
 	return localPrincipal
+}
+
+func WithBrokerPrincipal(r *http.Request) *http.Request {
+	if loginbroker.SessionAccount(r.Context()) == "" {
+		return r
+	}
+	p := principalFor(r.Context())
+	if p.UID != nil && *p.UID == 0 && p.Transport == "unix" {
+		if remote := r.Header.Get(loginbroker.AnonymousRemoteHeader); remote != "" {
+			p := localPrincipal
+			p.Remote = remote
+			return r.WithContext(context.WithValue(r.Context(), fixturePrincipalKey{}, p))
+		}
+	}
+	return r
 }
 
 type fixtureListener struct {

@@ -37,15 +37,18 @@ func newLoginServerCommand() *cobra.Command {
 			}
 			socket = path
 		}
-		if !opts.pam || len(opts.extraEndpoints) != 0 || opts.allowAnonymous || opts.tailscaledSocket != "" {
-			return errors.New("login-server currently supports only a root-only Unix socket with PAM")
+		if opts.tailscaledSocket != "" {
+			return errors.New("login-server does not support a tailscaled LocalAPI socket")
 		}
 		policy := opts.accounts
 		if policy == "" {
 			policy = "/etc/spot/accounts.jsonc"
 		}
 		logger := newServerLogger(cmd.ErrOrStderr(), opts.format, "")
-		return loginbroker.Run(cmd.Context(), loginbroker.Options{Socket: socket, RuntimeRoot: root, Policy: policy, PAMService: opts.pamService}, logger)
+		return loginbroker.Run(cmd.Context(), loginbroker.Options{
+			Socket: socket, RuntimeRoot: root, Policy: policy, PAMService: opts.pamService,
+			DisablePAM: !opts.pam, ExtraListeners: opts.extraEndpoints, AllowAnonymous: opts.allowAnonymous,
+		}, logger)
 	}}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.listen, "listen", "", "listen on the root-only Unix endpoint")

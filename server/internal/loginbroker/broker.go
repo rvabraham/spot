@@ -24,7 +24,12 @@ func SessionAccount(ctx context.Context) string {
 
 type Options struct {
 	Socket, RuntimeRoot, Policy, PAMService string
+	DisablePAM                              bool
+	AllowAnonymous                          bool
+	ExtraListeners                          []string
 }
+
+const AnonymousRemoteHeader = "X-Spot-Login-Anonymous-Remote"
 
 type accountRule struct {
 	Principals []string `json:"principals"`
@@ -56,6 +61,9 @@ func readPolicy(path string) (policy, error) {
 }
 
 func (p policy) allows(name string, callerUID, accountUID int) bool {
+	if callerUID < 0 {
+		return accountUID != 0 && name != "root" && slices.Contains(p.Accounts[name].Principals, "anonymous")
+	}
 	peer := fmt.Sprintf("peer:%d", callerUID)
 	match := func(rule accountRule) bool {
 		return slices.Contains(rule.Principals, peer) || slices.Contains(rule.Principals, "identified")
@@ -64,10 +72,12 @@ func (p policy) allows(name string, callerUID, accountUID int) bool {
 }
 
 func (p policy) selectAccount(name string, uid int) (string, error) {
-	if name == "" {
+	if name == "" && uid < 0 {
+		name = p.Defaults["anonymous"]
+	} else if name == "" {
 		name = p.Defaults[fmt.Sprintf("peer:%d", uid)]
 	}
-	if name == "" {
+	if name == "" && uid >= 0 {
 		name = p.Defaults["identified"]
 	}
 	if name == "" || name == "*" {

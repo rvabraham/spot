@@ -410,7 +410,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			handlers.Add(1)
 			mu.Unlock()
 			defer handlers.Done()
-			handler.ServeHTTP(w, r)
+			handler.ServeHTTP(w, control.WithBrokerPrincipal(r))
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },

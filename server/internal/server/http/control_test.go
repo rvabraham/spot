@@ -34,6 +34,23 @@ func TestControlStatus(t *testing.T) {
 	}
 }
 
+func TestControlHandshakeRefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ControlProtocol}})
+		if err == nil {
+			_ = conn.Close(websocket.StatusPolicyViolation, "uid 0 is not in the account policy")
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := OpenControl(ctx, srv.URL, nil)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation ||
+		err.Error() != "Error: server refused the connection: uid 0 is not in the account policy" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestControlRejectsInvalidFrames(t *testing.T) {
 	srv := httptest.NewServer(Control{Authorize: func(*http.Request) bool { return true }})
 	defer srv.Close()

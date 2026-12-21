@@ -41,3 +41,20 @@ func TestAccountsPolicy(t *testing.T) {
 		t.Fatalf("reloaded policy did not revoke the grant: %v", err)
 	}
 }
+
+func TestAnonymousAccountsPolicy(t *testing.T) {
+	p := policy{
+		Accounts: map[string]accountRule{
+			"cedar": {Principals: []string{"anonymous"}},
+			"root":  {Principals: []string{"anonymous"}},
+			"*":     {Principals: []string{"identified"}},
+		},
+		Defaults: map[string]string{"anonymous": "cedar", "identified": "pine"},
+	}
+	if got, err := p.selectAccount("", -1); err != nil || got != "cedar" {
+		t.Fatalf("anonymous default = %q, %v", got, err)
+	}
+	if !p.allows("cedar", -1, 1000) || p.allows("root", -1, 0) || p.allows("pine", -1, 1001) {
+		t.Fatal("anonymous callers must only reach explicitly granted non-root accounts")
+	}
+}

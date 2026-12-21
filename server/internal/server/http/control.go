@@ -28,6 +28,9 @@ const Revision = 31
 const maxControlBytes = 1 << 20
 
 func isLocalControl(ctx context.Context) bool {
+	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok && p.Kind == "anonymous" {
+		return false
+	}
 	addr, _ := ctx.Value(http.LocalAddrContextKey).(net.Addr)
 	return addr != nil && (addr.Network() == "unix" || addr.Network() == "pipe")
 }
@@ -410,11 +413,11 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 	}
 	revision := Revision
 	if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &revision}); err != nil {
-		return nil, err
+		return nil, controlHandshakeError(err)
 	}
 	welcome, err := readControl(ctx, conn)
 	if err != nil {
-		return nil, err
+		return nil, controlHandshakeError(err)
 	}
 	if welcome.Type != "welcome" || welcome.Protocol != ControlProtocol {
 		return nil, errors.New("invalid welcome")
@@ -422,6 +425,25 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 	ok = true
 	return &ControlClient{conn: conn, writeLimit: welcome.Limits["max_message_bytes"]}, nil
 }
+
+func controlHandshakeError(err error) error {
+	var closeErr websocket.CloseError
+	if errors.As(err, &closeErr) && closeErr.Code == websocket.StatusPolicyViolation {
+		return &controlHandshakeRefusal{reason: closeErr.Reason, err: err}
+	}
+	return err
+}
+
+type controlHandshakeRefusal struct {
+	reason string
+	err    error
+}
+
+func (e *controlHandshakeRefusal) Error() string {
+	return "Error: server refused the connection: " + e.reason
+}
+
+func (e *controlHandshakeRefusal) Unwrap() error { return e.err }
 
 func CallUnix(ctx context.Context, socket, method string, payload json.RawMessage) (json.RawMessage, error) {
 	return CallUnixAttached(ctx, socket, "", method, payload)

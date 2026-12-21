@@ -69,9 +69,9 @@ func trustedPath(path string) error {
 }
 
 type activeRequest struct {
-	name   string
-	uid    int
-	cancel context.CancelFunc
+	name                  string
+	callerUID, accountUID int
+	cancel                context.CancelFunc
 }
 
 type broker struct {
@@ -83,11 +83,44 @@ type broker struct {
 	start  sync.Mutex
 }
 
+func listenRootUnix(endpoint localendpoint.Endpoint, activate bool) (net.Listener, error) {
+	if endpoint.Network != "unix" || filepath.Clean(endpoint.Address) != endpoint.Address {
+		return nil, errors.New("login-server requires a clean absolute Unix socket")
+	}
+	if err := trustedPath(filepath.Dir(endpoint.Address)); err != nil {
+		return nil, err
+	}
+	var ln net.Listener
+	var err error
+	if activate {
+		ln, err = endpoint.ActivatedListener()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if ln == nil {
+		ln, err = endpoint.Listen(0600)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(endpoint.Address, &st); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	if st.Uid != 0 || st.Mode&unix.S_IFMT != unix.S_IFSOCK || st.Mode&0777 != 0600 {
+		_ = ln.Close()
+		return nil, errors.New("login-server socket must be owned by root with mode 0600")
+	}
+	return ln, nil
+}
+
 func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if os.Geteuid() != 0 {
 		return errors.New("login-server must run as root")
 	}
-	if filepath.Base(opts.PAMService) != opts.PAMService || opts.PAMService == "." || opts.PAMService == ".." || strings.ContainsAny(opts.PAMService, "\\\x00\r\n") {
+	if !opts.DisablePAM && (filepath.Base(opts.PAMService) != opts.PAMService || opts.PAMService == "." || opts.PAMService == ".." || strings.ContainsAny(opts.PAMService, "\\\x00\r\n")) {
 		return errors.New("invalid PAM service name")
 	}
 	if err := trustedPath(opts.Policy); err != nil {
@@ -97,9 +130,6 @@ func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := trustedPath(filepath.Dir(opts.Socket)); err != nil {
-		return err
-	}
 	if err := trustedPath(opts.RuntimeRoot); err != nil {
 		return err
 	}
@@ -107,34 +137,48 @@ func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if err := os.Mkdir(state, 0711); err != nil && !os.IsExist(err) {
 		return err
 	}
+	if info, err := os.Lstat(state); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("account runtime path is not a directory: %s", state)
+	}
 	if err := trustedPath(state); err != nil {
 		return err
 	}
-	endpoint := localendpoint.Endpoint{Network: "unix", Address: opts.Socket}
-	ln, err := endpoint.ActivatedListener()
-	if err != nil {
-		return err
-	}
-	if ln == nil {
-		ln, err = endpoint.Listen(0600)
+	listeners := make([]net.Listener, 0, 1+len(opts.ExtraListeners))
+	for i, address := range append([]string{"unix://" + opts.Socket}, opts.ExtraListeners...) {
+		if host, ok := strings.CutPrefix(address, "http://"); ok && i > 0 {
+			if !opts.AllowAnonymous {
+				return errors.New("plain HTTP listeners require --allow-anonymous")
+			}
+			ln, err := net.Listen("tcp", host)
+			if err != nil {
+				return err
+			}
+			defer ln.Close()
+			listeners = append(listeners, ln)
+			continue
+		}
+		endpoint, err := localendpoint.Parse(address)
 		if err != nil {
 			return err
 		}
-	}
-	defer ln.Close()
-	var st unix.Stat_t
-	if err := unix.Lstat(opts.Socket, &st); err != nil {
-		return err
-	}
-	if st.Uid != 0 || st.Mode&unix.S_IFMT != unix.S_IFSOCK || st.Mode&0777 != 0600 {
-		return errors.New("login-server socket must be owned by root with mode 0600")
+		ln, err := listenRootUnix(endpoint, i == 0)
+		if err != nil {
+			return err
+		}
+		defer ln.Close()
+		listeners = append(listeners, ln)
 	}
 	b := &broker{opts: opts, log: log, policy: p, active: make(map[*activeRequest]struct{})}
 	srv := &http.Server{Handler: b, ReadHeaderTimeout: 5 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			if uid, err := peerUID(c); err == nil {
-				return context.WithValue(ctx, peerKey{}, uid)
+				return context.WithValue(ctx, peerKey{}, int(uid))
+			}
+			if _, ok := c.(*net.TCPConn); ok && opts.AllowAnonymous {
+				return context.WithValue(ctx, peerKey{}, -1)
 			}
 			return ctx
 		},
@@ -143,8 +187,10 @@ func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, unix.SIGHUP)
 	defer signal.Stop(hup)
-	result := make(chan error, 1)
-	go func() { result <- srv.Serve(ln) }()
+	result := make(chan error, len(listeners))
+	for _, ln := range listeners {
+		go func() { result <- srv.Serve(ln) }()
+	}
 	if err := localendpoint.NotifyReady(); err != nil {
 		return err
 	}
@@ -174,7 +220,7 @@ func (b *broker) reload() error {
 	defer b.mu.Unlock()
 	b.policy = next
 	for request := range b.active {
-		if !next.allows(request.name, 0, request.uid) {
+		if !next.allows(request.name, request.callerUID, request.accountUID) {
 			request.cancel()
 		}
 	}
@@ -182,8 +228,8 @@ func (b *broker) reload() error {
 }
 
 func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	uid, known := r.Context().Value(peerKey{}).(uint32)
-	if !known || uid != 0 {
+	uid, known := r.Context().Value(peerKey{}).(int)
+	if !known || uid != 0 && uid != -1 {
 		http.Error(w, "login-server requires a root Unix peer", http.StatusForbidden)
 		return
 	}
@@ -191,7 +237,7 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	b.mu.Lock()
-	name, err := b.policy.selectAccount(requested, int(uid))
+	name, err := b.policy.selectAccount(requested, uid)
 	var account *user.User
 	accountUID := -1
 	if err == nil {
@@ -200,12 +246,16 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		accountUID, err = strconv.Atoi(account.Uid)
 	}
-	if err != nil || accountUID < 0 || account.Username != name || !b.policy.allows(name, int(uid), accountUID) {
+	if err != nil || accountUID < 0 || account.Username != name || !b.policy.allows(name, uid, accountUID) {
 		b.mu.Unlock()
-		refuse(w, r, fmt.Sprintf("uid %d is not in the account policy", uid))
+		if uid < 0 {
+			refuse(w, r, "anonymous callers are not in the account policy")
+		} else {
+			refuse(w, r, fmt.Sprintf("uid %d is not in the account policy", uid))
+		}
 		return
 	}
-	request := &activeRequest{name, accountUID, cancel}
+	request := &activeRequest{name, uid, accountUID, cancel}
 	b.active[request] = struct{}{}
 	b.mu.Unlock()
 	defer func() {
@@ -214,6 +264,18 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.mu.Unlock()
 	}()
 
+	if b.opts.DisablePAM {
+		status, err := shadowLoginStatus(ctx, name)
+		if err != nil {
+			b.log.Error("could not check shadow account", "account", name, "error", err)
+			http.Error(w, "account server unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if status != "" {
+			refuse(w, r, fmt.Sprintf("account %s is not available for login: %s", name, status))
+			return
+		}
+	}
 	socket, err := b.ensureAccount(ctx, account, accountUID)
 	if err != nil {
 		b.log.Error("could not start account server", "account", name, "error", err)
@@ -228,6 +290,10 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy := httputil.ReverseProxy{Transport: transport, Rewrite: func(req *httputil.ProxyRequest) {
 		req.SetURL(backend)
 		req.Out.Header.Del("Authorization")
+		req.Out.Header.Del(AnonymousRemoteHeader)
+		if uid < 0 {
+			req.Out.Header.Set(AnonymousRemoteHeader, r.RemoteAddr)
+		}
 	}}
 	proxy.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -280,17 +346,49 @@ func (b *broker) ensureAccount(ctx context.Context, account *user.User, uid int)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	// PAMName asks PID 1 to run pam_acct_mgmt and keep pam_open_session active.
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run",
+	args := []string{
 		"--quiet", "--collect", "--service-type=notify", "--property=TimeoutStartSec=25s",
-		"--uid="+account.Uid, "--gid="+account.Gid, "--property=PAMName="+b.opts.PAMService,
-		"--working-directory="+account.HomeDir,
-		"--", exe, "__internal", "login-server-session", "--account", account.Username, "--",
-		"--listen", "unix://"+socket)
+		"--uid=" + account.Uid, "--gid=" + account.Gid,
+		"--working-directory=" + account.HomeDir,
+	}
+	if !b.opts.DisablePAM {
+		args = append(args, "--property=PAMName="+b.opts.PAMService)
+	}
+	args = append(args, "--", exe, "__internal", "login-server-session", "--account", account.Username, "--", "--listen", "unix://"+socket)
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("account session failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return socket, nil
+}
+
+func shadowLoginStatus(ctx context.Context, account string) (string, error) {
+	output, err := exec.CommandContext(ctx, "/usr/bin/getent", "shadow", account).Output()
+	if err != nil {
+		return "", err
+	}
+	return parseShadowLoginStatus(string(output), account, time.Now().Unix()/86400)
+}
+
+func parseShadowLoginStatus(record, account string, today int64) (string, error) {
+	fields := strings.Split(strings.TrimSuffix(record, "\n"), ":")
+	if len(fields) != 9 || fields[0] != account {
+		return "", errors.New("invalid shadow record")
+	}
+	if fields[1] == "" || strings.HasPrefix(fields[1], "!") || strings.HasPrefix(fields[1], "*") {
+		return "locked", nil
+	}
+	if fields[7] != "" {
+		expiry, err := strconv.ParseInt(fields[7], 10, 64)
+		if err != nil {
+			return "", errors.New("invalid shadow expiry")
+		}
+		if expiry >= 0 && today >= expiry {
+			return "expired", nil
+		}
+	}
+	return "", nil
 }
 
 func dialAccount(ctx context.Context, path, uid string) (net.Conn, error) {
