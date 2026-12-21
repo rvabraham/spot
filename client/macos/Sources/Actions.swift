@@ -187,6 +187,8 @@ extension Workspace {
             return true
         case "pane.view_activity":
             return activePane != nil
+        case "client.host.switch":
+            return currentSession != nil && !modifying && !hostSwitchDestinations.isEmpty
         case "session.switch", "session.select", "session.new", "session.refresh", "session.rename":
             return currentSession != nil
         case "session.close":
@@ -199,6 +201,8 @@ extension Workspace {
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.clear", "com.superlogical.terminal.reset":
             return activePane != nil
+        case "pane.insert_file":
+            return activePane != nil && window != nil
         case "pane.copy":
             return activePane?.surface?.hasSelection == true
         case "pane.select_all":
@@ -356,6 +360,17 @@ extension Workspace {
                 guard self?.currentSession == session else { return }
                 self?.terminal("write", pane: pane.id, args: ["data": text])
             }) || uploadPaste(from: pasteboard, pane: pane.id) else { return false }
+        case "pane.insert_file":
+            guard let pane = activePane, let session = currentSession, let window,
+                  window.attachedSheet == nil else { return false }
+            let host = currentRemoteHost
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = true
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard response == .OK, let self, self.currentSession == session,
+                      self.currentRemoteHost == host else { return }
+                self.insertFiles(panel.urls, pane: pane.id)
+            }
         case "com.superlogical.terminal.clear":
             guard let id = activePane?.id else { return false }
             terminal("clear", pane: id, args: [:])
@@ -386,6 +401,12 @@ extension Workspace {
         case "session.collapse_others": collapseOtherSessions()
         case "client.palette.toggle": palette.toggle(); return true
         case "client.host.add": remoteHostEditor = RemoteHosts.Draft()
+        case "client.host.switch":
+            guard let value else { choosingHost = true; palette = true; return true }
+            guard let destination = hostSwitchDestinations.first(where: { $0.id == value }) else { return false }
+            choosingHost = false
+            if let host = destination.host { connectHost(host) }
+            else { returnToLocalSession() }
         case "client.settings": openSettings?(.general)
         case "client.onboarding": openOnboarding?()
         case "client.pair_device": openPairing?()

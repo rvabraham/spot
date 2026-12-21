@@ -338,7 +338,9 @@ final class Workspace: ObservableObject {
     @Published private(set) var showFind = false
     @Published private(set) var findCount = ""
     private weak var findPane: TerminalPane?
-    @Published var palette = false
+    @Published var palette = false {
+        didSet { if !palette && choosingHost { choosingHost = false } }
+    }
     @Published var fontSize: CGFloat = 12
     @Published var zoom = false
     @Published private(set) var sessions: [WorkspaceSession] = []
@@ -364,6 +366,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var blockedTabClose: TerminalActivity?
     @Published var rename: WorkspaceRename?
     @Published var remoteHostEditor: RemoteHosts.Draft?
+    @Published var choosingHost = false
     @Published var remoteSignIn: RemoteSignIn?
     @Published private(set) var sshChallenge: SSHChallenge?
     @Published private(set) var sshChallengeNotice = false
@@ -694,6 +697,20 @@ final class Workspace: ObservableObject {
 
     func connectHost(_ host: SSHRemoteHost, password: String? = nil) {
         connectHost(host, password: password, background: false)
+    }
+
+    struct HostSwitchDestination: Identifiable {
+        let host: SSHRemoteHost?
+        var id: String { host?.id.uuidString ?? "local" }
+        var title: String { host?.title ?? "Local" }
+    }
+
+    var hostSwitchDestinations: [HostSwitchDestination] {
+        var destinations = currentRemoteHost == nil ? [] : [HostSwitchDestination(host: nil)]
+        destinations += remoteHosts.hosts.filter {
+            $0.id != currentRemoteHost && (!$0.isPaired || remoteHosts.nativePairingJoinEnabled)
+        }.map { HostSwitchDestination(host: $0) }
+        return destinations
     }
 
     private func connectHost(_ host: SSHRemoteHost, password: String?, background: Bool) {
@@ -1722,8 +1739,7 @@ final class Workspace: ObservableObject {
     }
 
     func uploadPaste(from pasteboard: NSPasteboard, pane: String) -> Bool {
-        guard let session = currentSession, let host = currentRemoteHost,
-              tabs.contains(where: { $0.panes.contains { $0.id == pane } }),
+        guard currentRemoteHost != nil,
               (pasteboard.string(forType: .string) ?? "").isEmpty else { return false }
         let files = PlatformRenderView.pasteFiles(from: pasteboard)
         let sources: [TerminalUpload.Source]
@@ -1734,6 +1750,24 @@ final class Workspace: ObservableObject {
         } else {
             return false
         }
+        return uploadFiles(sources, pane: pane)
+    }
+
+    func insertFiles(_ files: [URL], pane: String) {
+        let files = files.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        if currentRemoteHost != nil {
+            _ = uploadFiles(files.map(TerminalUpload.Source.file), pane: pane)
+        } else if let target = tabs.lazy.flatMap(\.panes).first(where: { $0.id == pane }),
+                  let text = PlatformRenderView.encodePaste(PlatformRenderView.quotedPaths(files),
+                                                            bracketed: target.surface?.bracketsPaste == true) {
+            terminal("write", pane: pane, args: ["data": text])
+        }
+    }
+
+    private func uploadFiles(_ sources: [TerminalUpload.Source], pane: String) -> Bool {
+        guard let session = currentSession, let host = currentRemoteHost,
+              tabs.contains(where: { $0.panes.contains { $0.id == pane } }) else { return false }
         worker.async { [weak self, runtime] in
             guard runtime.session == session, let control = runtime.control else { return }
             DispatchQueue.global(qos: .userInitiated).async {

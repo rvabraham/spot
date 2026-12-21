@@ -2425,6 +2425,16 @@ final class SpotTests: HelperOwningTestCase {
         workspace.terminal("write", pane: pane.id, args: ["data": "\r"])
         waitFor { screenContains("89504e470d0a1a0a") }
 
+        let firstInsert = directory.appendingPathComponent("first selection.txt")
+        let secondInsert = directory.appendingPathComponent("second selection.txt")
+        try Data("SPOT_FIRST_SELECTION\n".utf8).write(to: firstInsert)
+        try Data("SPOT_SECOND_SELECTION\n".utf8).write(to: secondInsert)
+        workspace.terminal("write", pane: pane.id, args: ["data": "cat -- "])
+        workspace.insertFiles([firstInsert, secondInsert], pane: pane.id)
+        waitFor { screenContains("second selection.txt") }
+        workspace.terminal("write", pane: pane.id, args: ["data": "\r"])
+        waitFor { screenContains("SPOT_FIRST_SELECTION") && screenContains("SPOT_SECOND_SELECTION") }
+
         let remoteSession = workspace.currentSession
         fixture?.terminate()
         fixture?.waitUntilExit()
@@ -2522,8 +2532,23 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { workspace.reconnectingHost == nil && workspace.sshChallenge == nil && !workspace.palette }
         XCTAssertEqual(workspace.currentSession, challengeSession)
         XCTAssertEqual(workspace.activePane?.id, challengePane)
-        workspace.returnToLocalSession()
+        XCTAssertTrue(workspace.perform("client.host.switch"))
+        XCTAssertTrue(workspace.choosingHost)
+        XCTAssertTrue(workspace.palette)
+        XCTAssertEqual(workspace.hostSwitchDestinations.map(\.id), ["local"])
+        XCTAssertTrue(workspace.perform("client.palette.toggle"))
+        XCTAssertFalse(workspace.choosingHost)
+        XCTAssertTrue(workspace.perform("client.host.switch"))
+        XCTAssertFalse(workspace.perform("client.host.switch", value: host.id.uuidString))
+        XCTAssertTrue(workspace.perform("client.host.switch", value: "local"))
+        XCTAssertFalse(workspace.choosingHost)
         waitFor { workspace.currentRemoteHost == nil }
+        XCTAssertEqual(workspace.currentSession, localSession)
+        XCTAssertEqual(workspace.hostSwitchDestinations.map(\.id), [host.id.uuidString])
+        XCTAssertTrue(workspace.perform("client.host.switch", value: host.id.uuidString))
+        waitFor { workspace.sshChallenge?.prompt == "Label:" }
+        workspace.answerSSHChallenge(nil)
+        waitFor { workspace.connectingHost == nil }
         XCTAssertTrue(workspace.perform("client.host.remove", value: host.title))
         XCTAssertTrue(hosts.hosts.isEmpty)
         XCTAssertTrue(RemoteHosts(defaults: defaults).hosts.isEmpty)

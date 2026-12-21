@@ -655,7 +655,7 @@ final class PlatformRenderView: NSView {
         if let text = pasteboard.string(forType: .string), !text.isEmpty { return text }
         guard acceptsLocalFiles else { return nil }
         let files = pasteFiles(from: pasteboard)
-        if !files.isEmpty { return files.map { quotedPath($0.path) }.joined(separator: " ") }
+        if !files.isEmpty { return quotedPaths(files) }
         guard let png = pasteboard.data(forType: .png), !png.isEmpty else { return nil }
         let templatePath = FileManager.default.temporaryDirectory.appendingPathComponent("spot-paste.XXXXXXXX").path
         var template = Array(templatePath.utf8CString)
@@ -674,6 +674,10 @@ final class PlatformRenderView: NSView {
     static func pasteFiles(from pasteboard: NSPasteboard) -> [URL] {
         (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
          as? [URL] ?? []).filter(\.isFileURL)
+    }
+
+    static func quotedPaths(_ files: [URL]) -> String {
+        files.map { quotedPath($0.path) }.joined(separator: " ")
     }
 
     private static func quotedPath(_ path: String) -> String {

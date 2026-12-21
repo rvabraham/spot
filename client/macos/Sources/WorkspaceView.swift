@@ -1790,12 +1790,14 @@ private struct TerminalFindBar: View {
 struct ActionPalette: View {
     private enum Row: Identifiable {
         case action(ClientAction), destination(WorkspacePaletteDestination), forward(SSHPortForward)
+        case host(Workspace.HostSwitchDestination)
 
         var id: String {
             switch self {
             case let .action(action): action.id
             case let .destination(destination): destination.id
             case let .forward(forward): "forward:\(forward.id)"
+            case let .host(host): "host:\(host.id)"
             }
         }
     }
@@ -1813,6 +1815,7 @@ struct ActionPalette: View {
     @AppStorage(WorkspacePreference.recentTerminalPaths) private var showRecentTerminalPaths = true
     @State private var choosingForward = false
     @State private var forwardQuery = ""
+    @State private var hostQuery = ""
     @State private var editingShortcut: ClientAction?
     @State private var choosingShortcut = false
     @State private var previousQuery = ""
@@ -1832,6 +1835,12 @@ struct ActionPalette: View {
     ]
 
     private var rows: [Row] {
+        if workspace.choosingHost {
+            let terms = hostQuery.split(whereSeparator: \.isWhitespace)
+            return workspace.hostSwitchDestinations.filter { host in
+                terms.allSatisfy { host.title.localizedCaseInsensitiveContains(String($0)) }
+            }.map(Row.host)
+        }
         if choosingForward { return Self.matchingForwards(workspace.portForwards, query: forwardQuery).map(Row.forward) }
         let terms = query.split(whereSeparator: \.isWhitespace)
         let matches = ActionCatalog.actions.filter { action in
@@ -1928,6 +1937,7 @@ struct ActionPalette: View {
                     else if editingShortcut != nil { closeShortcutEditor() }
                     else if choosingShortcut { choosingShortcut = false; query = previousQuery }
                     else if choosingForward { choosingForward = false; index = 0; searchFocused = true }
+                    else if workspace.choosingHost { workspace.choosingHost = false; index = 0; searchFocused = true }
                     else if inputAction != nil { inputAction = nil; searchFocused = true }
                     else { workspace.palette = false }
                     return nil
@@ -2064,7 +2074,8 @@ struct ActionPalette: View {
         return VStack(spacing: 0) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search commands…", text: choosingForward ? $forwardQuery : $query)
+                TextField(workspace.choosingHost ? "Search hosts…" : "Search commands…",
+                          text: workspace.choosingHost ? $hostQuery : choosingForward ? $forwardQuery : $query)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .onSubmit { performSelection() }
@@ -2109,6 +2120,9 @@ struct ActionPalette: View {
                                         case let .forward(forward):
                                             Text(forward.pickerTitle)
                                             Spacer()
+                                        case let .host(host):
+                                            Label(host.title, systemImage: host.host?.displayIcon.symbol ?? "desktopcomputer")
+                                            Spacer()
                                         }
                                     }
                                     .padding(.horizontal, 10).frame(height: 28)
@@ -2129,7 +2143,7 @@ struct ActionPalette: View {
                     if let id { scroll.scrollTo(id, anchor: .center) }
                 }
             }
-            if !choosingForward {
+            if !choosingForward && !workspace.choosingHost {
                 HStack {
                     Spacer()
                     Text("Change Keybinding ⌘↩     Action ↩")
@@ -2141,6 +2155,10 @@ struct ActionPalette: View {
         }
         .onChange(of: query) { _, _ in index = 0 }
         .onChange(of: forwardQuery) { _, _ in index = 0 }
+        .onChange(of: hostQuery) { _, _ in index = 0 }
+        .onChange(of: workspace.choosingHost) { _, choosing in
+            if choosing { hostQuery = ""; index = 0; searchFocused = true }
+        }
     }
 
     private func performSelection() {
@@ -2153,6 +2171,7 @@ struct ActionPalette: View {
             if case let .forward(forward) = row {
                 workspace.perform("client.host.close_port_forward", value: String(forward.localPort))
             }
+            if case let .host(host) = row { workspace.perform("client.host.switch", value: host.id) }
             return
         }
         if action.id == "client.shortcuts.edit" {
