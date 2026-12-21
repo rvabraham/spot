@@ -15,7 +15,7 @@ from types import SimpleNamespace
 Control = runpy.run_path(str(Path(__file__).with_name("fixture-control.py")))["Control"]
 
 
-def probe(prefix, client, server, root, server_flags=()):
+def probe(prefix, client, server, root, server_flags=(), preview=False):
     sock = root / "s"
     endpoint = f"unix://{sock}"
     env = {**os.environ, "HOME": str(root), "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root),
@@ -25,7 +25,7 @@ def probe(prefix, client, server, root, server_flags=()):
         return subprocess.check_output([*prefix, client, "-S", endpoint, "--autostart=false", *args],
                                        env=env, stderr=subprocess.PIPE, text=True, timeout=15)
 
-    shell, wire = {}, {}
+    shell, wire, preview_wire = {}, {}, {}
     with (root / "server.log").open("wb") as log:
         process = subprocess.Popen([*prefix, server, "server", "run", "--listen", endpoint, "--restore=false", *server_flags],
                                    env=env, stdout=log, stderr=log)
@@ -52,6 +52,22 @@ def probe(prefix, client, server, root, server_flags=()):
                     shell["capture"] = True
                     break
                 time.sleep(.03)
+            if preview:
+                fixture = SimpleNamespace(sock=sock, calls=[])
+                selector = {"session_id": created["session_id"], "block_id": block}
+                method = "com.superlogical.terminal.input"
+                for revision in (31, 57):
+                    with Control().connect(fixture, api_revision=revision) as peer:
+                        peer.call("session.attach", session_id=created["session_id"])
+                        result = peer.call(method, **selector, args={"parts": [{"paste": "preview-input"}, {"key": "enter"}]})
+                        if revision == 31:
+                            preview_wire["terminal.input-revision"] = json.loads(fixture.calls[-1]["stderr"])["error"] if result is None else result
+                        else:
+                            preview_wire["terminal.input"] = result
+                            peer.call(method, **selector, args={"parts": [{"text": "should-not-write"}, {"text": "x", "paste": "y"}]})
+                            preview_wire["terminal.input-invalid"] = json.loads(fixture.calls[-1]["stderr"])["error"]
+                screen = cli("capture", "-s", "smoke", "-b", block, "--trim")
+                preview_wire["terminal.input-effect"] = "reply:preview-input" in screen and "should-not-write" not in screen
             cli("kill", "smoke")
             shell["kill"] = json.loads(cli("server", "status", "--json"))["session_count"] == 0
             shell["ls-after-kill"] = not any(line.split()[:1] == ["smoke"] for line in cli("ls").splitlines())
@@ -73,7 +89,7 @@ def probe(prefix, client, server, root, server_flags=()):
             client_revision = json.loads(cli("version", "--json"))["api_revision"]
             with Control().connect(fixture, api_revision=client_revision) as peer:
                 wire["welcome-client-revision"] = {k: peer.welcome[k] for k in ("api_revision", "api_server_revision")}
-            return shell, wire
+            return shell, wire, preview_wire
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -101,9 +117,10 @@ def main():
         r, s = work / (label[0] + "r"), work / (label[0] + "s")
         r.mkdir(mode=0o700)
         s.mkdir(mode=0o700)
-        baseline_shell, baseline_wire = probe(prefix, client.resolve(), client.resolve(), r)
-        flags = ("--api-revision=57",) if label == "Preview" else ()
-        spot_shell, spot_wire = probe(prefix, client.resolve(), args.spot.resolve(), s, flags)
+        preview = label == "Preview"
+        baseline_shell, baseline_wire, baseline_preview = probe(prefix, client.resolve(), client.resolve(), r, preview=preview)
+        flags = ("--api-revision=57",) if preview else ()
+        spot_shell, spot_wire, spot_preview = probe(prefix, client.resolve(), args.spot.resolve(), s, flags, preview=preview)
         shell = [k for k, ok in baseline_shell.items() if ok]
         shell_diff = [k for k in shell if not spot_shell[k]]
         wire_diff = [k for k, expected in baseline_wire.items() if expected != spot_wire[k]]
@@ -113,9 +130,15 @@ def main():
             print(f"  {k}: Rex={baseline_wire[k]!r}, Spot={spot_wire[k]!r}", flush=True)
         for k in shell_diff:
             print(f"  {k}: failed on Spot", flush=True)
+        preview_diff = [k for k, expected in baseline_preview.items() if expected != spot_preview[k]]
+        if preview:
+            print(f"Preview terminal input: {len(baseline_preview) - len(preview_diff)}/{len(baseline_preview)}", flush=True)
+            for k in preview_diff:
+                print(f"  {k}: Rex={baseline_preview[k]!r}, Spot={spot_preview[k]!r}", flush=True)
         results[label] = dict(shell=dict(rex=baseline_shell, spot=spot_shell),
-                              wire=dict(rex=baseline_wire, spot=spot_wire))
-        passed &= not (shell_diff or wire_diff)
+                              wire=dict(rex=baseline_wire, spot=spot_wire),
+                              preview_wire=dict(rex=baseline_preview, spot=spot_preview))
+        passed &= not (shell_diff or wire_diff or preview_diff) and (not preview or baseline_preview["terminal.input-effect"])
     (work / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     return 0 if passed else 1
 

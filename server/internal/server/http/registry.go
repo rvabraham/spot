@@ -28,6 +28,74 @@ type blockCatalog = sessionapi.BlockCatalog
 
 func NewRegistry() (*Registry, error) { return parseRegistry(server.WireHelpSchema()) }
 
+func newPreviewRegistry() (*Registry, error) {
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(server.WireHelpSchema(), &document); err != nil {
+		return nil, err
+	}
+	var blocks []map[string]json.RawMessage
+	if err := json.Unmarshal(document["block_types"], &blocks); err != nil {
+		return nil, err
+	}
+	for _, block := range blocks {
+		if string(block["creator"]) != `"com.superlogical.terminal"` {
+			continue
+		}
+		var methods []json.RawMessage
+		if err := json.Unmarshal(block["methods"], &methods); err != nil {
+			return nil, err
+		}
+		var err error
+		block["methods"], err = json.Marshal(append(methods, json.RawMessage(previewTerminalInputSchema)))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var err error
+	document["block_types"], err = json.Marshal(blocks)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	return parseRegistry(raw)
+}
+
+const previewTerminalInput = "com.superlogical.terminal.input"
+const previewTerminalInputSince = 35
+const previewTerminalInputSchema = `{
+  "name": "input",
+  "description": "Send text, pastes, and key presses to a terminal in one write.",
+  "invoke": {"method": "com.superlogical.terminal.input"},
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "parts": {
+        "type": ["null", "array"],
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {"type": ["null", "string"]},
+            "paste": {"type": ["null", "string"]},
+            "key": {"type": ["null", "string"]}
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["parts"],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {"bytes_written": {"type": "integer"}},
+    "required": ["bytes_written"],
+    "additionalProperties": false
+  }
+}`
+
 func parseRegistry(raw []byte) (*Registry, error) {
 	var catalog struct {
 		Methods []Descriptor   `json:"methods"`

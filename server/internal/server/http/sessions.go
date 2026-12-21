@@ -45,7 +45,11 @@ func NewSessionControl(authorize func(*http.Request) bool, options ...session.Op
 }
 
 func NewSessionControlRevision(authorize func(*http.Request) bool, revision int, options ...session.Option) (*SessionControl, Control, error) {
-	registry, err := NewRegistry()
+	newRegistry := NewRegistry
+	if revision == PreviewRevision {
+		newRegistry = newPreviewRegistry
+	}
+	registry, err := newRegistry()
 	if err != nil {
 		return nil, Control{}, err
 	}
@@ -84,6 +88,9 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 		Method string          `json:"method"`
 		Args   json.RawMessage `json:"args"`
 	}) (any, error) {
+		if args.Method == "input" {
+			return store.terminalInput(ctx, sess, args.BlockID, args.Args)
+		}
 		return callBlockMethod(ctx, sess, args.BlockID, "", args.Method, args.Args)
 	})
 	methods["session.describe_block"] = inSession(store, registry.describeBlock)
@@ -105,10 +112,29 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 			blockTarget
 			Args json.RawMessage `json:"args"`
 		}) (any, error) {
+			if full == previewTerminalInput {
+				return store.terminalInput(ctx, sess, input.BlockID, input.Args)
+			}
 			return callBlockMethod(ctx, sess, input.BlockID, creator, name, input.Args)
 		})
 	}
 	return store, Control{Authorize: authorize, Registry: registry, APIRevision: revision, Methods: methods, connectionContext: store.connectionScope, dataHandler: &store.data}, nil
+}
+
+func (s *SessionControl) terminalInput(ctx context.Context, sess *session.Session, block apitypes.BlockID, args json.RawMessage) (any, error) {
+	if s.apiRevision < previewTerminalInputSince {
+		return nil, &netapi.MethodNotFoundError{Method: previewTerminalInput}
+	}
+	scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
+	if scope == nil || scope.attached[sess.ID()] == nil {
+		return nil, &netapi.CodeError{Code: "conflict", Err: fmt.Errorf("stream is not attached to session %s", sess.ID())}
+	}
+	if scope.apiRevision < previewTerminalInputSince {
+		return nil, &netapi.CodeError{Code: "revision_too_low", Err: fmt.Errorf(
+			"method %q needs API revision %d, but this connection uses revision %d (the server supports 0 to %d)",
+			previewTerminalInput, previewTerminalInputSince, scope.apiRevision, s.apiRevision)}
+	}
+	return callBlockMethod(ctx, sess, block, "com.superlogical.terminal", "input", args)
 }
 
 func callBlockMethod(ctx context.Context, sess *session.Session, id apitypes.BlockID, creator, method string, args json.RawMessage) (any, error) {

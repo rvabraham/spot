@@ -205,9 +205,12 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 		}
 	}
 	scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
-	if scope != nil && message.Client == nil {
-		// ? Fixture IDs are connection-scoped; this token does not support reconnect.
-		message.Client = &welcomeClient{ID: scope.id, Token: scope.token}
+	if scope != nil {
+		scope.apiRevision = negotiated
+		if message.Client == nil {
+			// ? Fixture IDs are connection-scoped; this token does not support reconnect.
+			message.Client = &welcomeClient{ID: scope.id, Token: scope.token}
+		}
 	}
 	var err error
 	welcome.Data, err = json.Marshal(message)

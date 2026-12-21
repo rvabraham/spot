@@ -25,6 +25,7 @@ type connectionScope struct {
 	stopEvents    func()
 	subscribe     func() (<-chan server.Event, func())
 	eventScope    string
+	apiRevision   int
 	sessionExists func(apitypes.SessionID) bool
 	perform       chan directedPerform
 	focus         sessionapi.FocusHistory

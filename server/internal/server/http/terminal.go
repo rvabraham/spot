@@ -636,6 +636,8 @@ func (b *terminalBlock) CallAPI(ctx context.Context, method string, args json.Ra
 		return b.desired.Reply(b.wraps.columns, b.wraps.rows, b.cellWidth, b.cellHeight, b.resizeOwner()), nil
 	case "process":
 		return b.process(ctx), nil
+	case "input":
+		return b.writeBatch(args)
 	case "write":
 		reply, err := terminal.WriteAPI(b.pty, args)
 		if err == nil {
@@ -660,6 +662,51 @@ func (b *terminalBlock) CallAPI(ctx context.Context, method string, args json.Ra
 		}, b.theme)
 	}
 	return nil, &session.MethodNotFoundError{Method: method}
+}
+
+func (b *terminalBlock) writeBatch(args json.RawMessage) (any, error) {
+	var request struct {
+		Parts json.RawMessage `json:"parts"`
+	}
+	if err := netapi.DecodeArgs(args, &request); err != nil {
+		return nil, err
+	}
+	if len(request.Parts) == 0 {
+		return nil, &netapi.CodeError{Code: "bad_request", Err: fmt.Errorf("validating input: validating root: required: missing properties: [\"parts\"]")}
+	}
+	var parts []terminal.InputPart
+	decoder := json.NewDecoder(bytes.NewReader(request.Parts))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&parts); err != nil {
+		return nil, &netapi.InvalidRequestError{Err: err}
+	}
+	encoded, err := func() (string, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.closed {
+			return "", session.ErrBlockNotFound
+		}
+		text, err := terminal.EncodeInput(parts, b.emulator.Mode(2004), b.emulator.EncodeKey)
+		if err != nil {
+			return "", &netapi.CodeError{Code: "bad_request", Err: fmt.Errorf("invalid input: %w", err)}
+		}
+		if text != "" {
+			if err := b.outputMux().Wake(); err != nil {
+				return "", err
+			}
+			b.emulator.ClearSelection()
+		}
+		return text, nil
+	}()
+	if err != nil {
+		return nil, err
+	}
+	if encoded != "" {
+		b.inputActivity.Note()
+		b.ports.NoteActivity()
+		defer b.scheduleForeground()
+	}
+	return (terminal.WriteReq{Data: encoded}).WriteToTerminal(b.pty)
 }
 
 func (b *terminalBlock) process(ctx context.Context) terminal.ProcessResponse {
