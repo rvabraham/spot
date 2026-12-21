@@ -302,6 +302,7 @@ struct RemoteHostEditor: View {
             }
             .padding(.horizontal, 20)
             .frame(height: 63)
+            .padding(.top, 1)
             sheetDivider
             VStack(alignment: .leading, spacing: 10) {
                 Text("Host Details").font(.system(size: 13, weight: .semibold))

@@ -2472,6 +2472,7 @@ struct SpotSettingsView: View {
                     }
             } else {
                 appearanceWindow(dark: option == .dark)
+                    .offset(y: option == .dark ? (scheme == .dark ? 1 : -1) : 0)
             }
         }
     }
@@ -2873,8 +2874,8 @@ struct SpotSettingsView: View {
         let foreground = Color(nsColor: SettingsTheme.color(theme.foreground))
         let background = Color(nsColor: SettingsTheme.color(theme.background))
         let ringTint = Color(nsColor: SettingsTheme.color(dark ? 0x2b83ff : 0x0061f6))
-        let promptAccent = Color(nsColor: SettingsTheme.color(theme.previewPromptAccent))
-        let cursorAccent = Color(nsColor: SettingsTheme.color(theme.previewCursorAccent))
+        let promptAccent = themePreviewAccent(theme.previewPromptAccent)
+        let cursorAccent = themePreviewAccent(theme.previewCursorAccent)
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 13) {
@@ -2899,7 +2900,7 @@ struct SpotSettingsView: View {
                     .padding(.leading, 5).padding(.trailing, 9)
                     HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
-                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb)))
+                            Circle().fill(themePreviewAccent(rgb))
                                 .frame(width: 14, height: 14)
                                 .background(Circle().fill(background).padding(-2))
                                 .zIndex(-Double(index))
@@ -2925,6 +2926,11 @@ struct SpotSettingsView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.name) theme")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func themePreviewAccent(_ rgb: UInt32) -> Color {
+        Color(.displayP3, red: Double((rgb >> 16) & 255) / 255,
+              green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
     }
 
     private var previewSelectionTint: Color { color(dark: (43, 131, 255), light: (0, 97, 246)) }
