@@ -5,6 +5,11 @@ enum ActivityNotificationEvent: String, CaseIterable {
     case working, blocked, error, done
 
     var enabledKey: String { "Workspace.activityNotifications.\(rawValue).enabled" }
+    var soundNameKey: String { "Workspace.activityNotifications.\(rawValue).soundName" }
+
+    func soundName(defaults: UserDefaults = .standard) -> ActivitySoundName? {
+        defaults.string(forKey: soundNameKey).flatMap(ActivitySoundName.init(rawValue:))
+    }
 
     func isEnabled(defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: enabledKey) as? Bool ?? true
@@ -38,6 +43,31 @@ struct ActivityVisibility: DynamicProperty {
 
 enum ActivityNotificationChannel: String, CaseIterable {
     case tabs = "Tabs", alerts = "Notifications", badge = "Dock Badge", sound = "Sound"
+
+    var argument: String {
+        switch self {
+        case .tabs: "tabs"
+        case .alerts: "notifications"
+        case .badge: "dock_badge"
+        case .sound: "sound"
+        }
+    }
+}
+
+enum ActivitySoundName: String {
+    case attention, warning, error, success, ready, loading, tap
+
+    var systemSound: String {
+        switch self {
+        case .attention: "Glass"
+        case .warning: "Sosumi"
+        case .error: "Basso"
+        case .success: "Hero"
+        case .ready: "Ping"
+        case .loading: "Purr"
+        case .tap: "Tink"
+        }
+    }
 }
 
 enum NoticePosition: String, CaseIterable {

@@ -4406,6 +4406,67 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPaletteActivityStatusArgumentsAreAtomicAndScoped() throws {
+        let suite = "SpotTests.ActivityChannels.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        for event in ActivityNotificationEvent.allCases {
+            let action = "client.setting.notifications.activity.status_\(event.rawValue)"
+            XCTAssertTrue(workspace.perform(action, value: "tabs=false notifications=true, dock_badge=true sound=true sound_name=success", preferences: defaults))
+            XCTAssertFalse(event.allows(.tabs, defaults: defaults))
+            XCTAssertTrue(event.allows(.alerts, defaults: defaults))
+            XCTAssertTrue(event.allows(.badge, defaults: defaults))
+            XCTAssertTrue(event.allows(.sound, defaults: defaults))
+            XCTAssertEqual(event.soundName(defaults: defaults), .success)
+            XCTAssertEqual(event.soundName(defaults: defaults)?.systemSound, "Hero")
+            for malformed in ["tabs=true sound_name=unknown", "tabs=true tabs=true", "tabs=true sound=maybe", "tabs=true unknown=false"] {
+                XCTAssertFalse(workspace.perform(action, value: malformed, preferences: defaults), malformed)
+                XCTAssertFalse(event.allows(.tabs, defaults: defaults))
+            }
+            XCTAssertTrue(workspace.perform(action, value: "value=false", preferences: defaults))
+            XCTAssertFalse(event.allows(.sound, defaults: defaults))
+            XCTAssertTrue(workspace.perform(action, value: "value=true", preferences: defaults))
+            XCTAssertTrue(event.allows(.sound, defaults: defaults))
+            XCTAssertFalse(event.allows(.tabs, defaults: defaults))
+        }
+    }
+
+    @MainActor
+    func testWorkingStatusCanDeliverExplicitlyEnabledNotificationAndEffects() throws {
+        let defaults = UserDefaults.standard
+        let event = ActivityNotificationEvent.working
+        let keys = [event.enabledKey, event.key(.alerts), event.key(.badge), NotificationPreference.activityAlerts]
+        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in previous { defaults.set(value, forKey: key) } }
+        defaults.set(true, forKey: NotificationPreference.activityAlerts)
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        XCTAssertTrue(workspace.perform("client.setting.notifications.activity.status_working",
+                                        value: "value=true notifications=true dock_badge=true"))
+        let effects = expectation(description: "Working status delivers effects")
+        workspace.deliverActivityEffects = { status in
+            XCTAssertEqual(status, .working)
+            effects.fulfill()
+        }
+        let alerts = expectation(description: "Working status delivers notification")
+        workspace.deliverTerminalNotification = { tab, notice in
+            XCTAssertEqual(tab, workspace.selection)
+            XCTAssertEqual(notice.title, "Parity")
+            alerts.fulfill()
+        }
+        defer { workspace.deliverTerminalNotification = nil }
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.activePane == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let pane = try XCTUnwrap(workspace.activePane)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]7501;id=build:state=working:title=UGFyaXR5\\007'\r"])
+        wait(for: [effects, alerts], timeout: 8)
+    }
+
+    @MainActor
     func testPaletteActivityStatusEnableMutesChannelsWithoutOverwritingTheirSettings() throws {
         let suite = "SpotTests.ActivityStatus.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

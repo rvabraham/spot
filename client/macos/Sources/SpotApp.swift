@@ -82,7 +82,7 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
             NSApp.dockTile.badgeLabel = String(badgeCount)
         }
         if event.allows(.sound), defaults.object(forKey: NotificationPreference.sound) as? Bool ?? true,
-           let sound = NSSound(named: "Glass")?.copy() as? NSSound {
+           let sound = NSSound(named: (event.soundName(defaults: defaults) ?? .attention).systemSound)?.copy() as? NSSound {
             activitySound?.stop()
             sound.volume = Float(defaults.object(forKey: NotificationPreference.volume) as? Double ?? NotificationPreference.defaultVolume)
             activitySound = sound

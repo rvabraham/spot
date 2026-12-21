@@ -1367,11 +1367,13 @@ final class Workspace: ObservableObject {
             guard changed, let tab = source,
                   !mutedTabs.contains(tab.id),
                   let notification = ActivityNotificationEvent(rawValue: item.state),
-                  notification != .working, notification.isEnabled() else { return }
+                  notification.isEnabled() else { return }
             if notification == .done, notification.allows(.tabs), tab.id != selection {
                 markTabUnread(tab.id)
             }
-            deliverActivityEffects?(notification)
+            if notification != .working || notification.allows(.badge) || notification.allows(.sound) {
+                deliverActivityEffects?(notification)
+            }
             if notification.allows(.alerts),
                UserDefaults.standard.object(forKey: NotificationPreference.activityAlerts) as? Bool ?? true {
                 let notice = makeTerminalNotice(item.title, item.message ?? notification.rawValue.capitalized,
