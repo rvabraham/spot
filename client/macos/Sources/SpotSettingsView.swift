@@ -1346,7 +1346,7 @@ struct SpotSettingsView: View {
         case .integrations: integrationsSettings
         case .shortcuts:
             searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
-            Text("Search for a key, such as cmd+k, to see what it does, or enter an action name to find its shortcuts.")
+            Text("Shortcuts you set here override the defaults. Search for a key, such as cmd+k, to see what it does.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .padding(.horizontal, 10).padding(.top, -16)
             let globalTitles = GlobalShortcutSettings.titles(matching: shortcutSearch)
@@ -1370,7 +1370,7 @@ struct SpotSettingsView: View {
                                 }
                             }
                         }
-                        Text("The Quick Terminal shortcut works from any app, even when Spot isn’t in front.")
+                        Text("These shortcuts work from any app, even when Spot isn’t in front.")
                             .font(.system(size: 10)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
                     }
@@ -1387,7 +1387,7 @@ struct SpotSettingsView: View {
                             }
                             row(entry.title) {
                                 let chord = ShortcutPreferences.chord(for: entry.binding)
-                                Button(chord.isEmpty ? "Record Shortcut" : ActionCatalog.display(chord)) {
+                                Button(chord.isEmpty ? "Record Shortcut" : settingsShortcutDisplay(chord)) {
                                     recordingShortcut = entry.binding
                                 }
                                     .buttonStyle(.plain)
@@ -1726,6 +1726,13 @@ struct SpotSettingsView: View {
         return names.map { ($0, groups[$0] ?? []) }
     }
 
+    private func settingsShortcutDisplay(_ chord: String) -> String {
+        let parts = chord.split(separator: "+")
+        guard let key = parts.last else { return "" }
+        let modifiers = ["ctrl", "alt", "shift", "cmd"].filter { parts.dropLast().contains(Substring($0)) }
+        return ActionCatalog.display((modifiers + [String(key)]).joined(separator: "+"))
+    }
+
     private func searchField(_ title: String, text: Binding<String>, outlined: Bool = false) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -1733,7 +1740,7 @@ struct SpotSettingsView: View {
                 TextEditor(text: text)
                     .font(.system(size: 13))
                     .scrollContentBackground(.hidden)
-                    .frame(height: 18)
+                    .frame(height: 16)
                     .overlay(alignment: .leading) {
                         if text.wrappedValue.isEmpty {
                             Text(title).foregroundStyle(.secondary).allowsHitTesting(false).accessibilityHidden(true)
@@ -1786,10 +1793,10 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func percent(_ title: String, _ value: Binding<Double>) -> some View {
+    private func percent(_ title: String, _ value: Binding<Double>, controlSize: ControlSize = .regular) -> some View {
         row(title) {
             Slider(value: value, in: 0...1, step: 0.05) { Text(title) }
-                .labelsHidden().frame(width: 120)
+                .labelsHidden().controlSize(controlSize).frame(width: 120)
             Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
                 .foregroundStyle(.secondary).monospacedDigit().frame(width: 44, alignment: .trailing)
         }
@@ -1903,7 +1910,7 @@ struct SpotSettingsView: View {
     }
 
     private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
-                                  step: Int = 1, symbol: String, unit: String) -> some View {
+                                  step: Int = 1, symbol: String, unit: String? = nil) -> some View {
         let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
         return HStack(spacing: 4) {
             HStack(spacing: 4) {
@@ -1915,7 +1922,7 @@ struct SpotSettingsView: View {
             }
             .padding(.leading, 6)
             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
-            Text(unit).foregroundStyle(.secondary)
+            if let unit { Text(unit).foregroundStyle(.secondary) }
         }
     }
 
@@ -2033,23 +2040,27 @@ struct SpotSettingsView: View {
         section("Padding") {
             card {
                 row("Minimum size") {
-                    Stepper("\(Int(paddingX)) pt", value: $paddingX, in: 0...40).accessibilityLabel("Horizontal padding")
-                    Stepper("\(Int(paddingY)) pt", value: $paddingY, in: 0...40).accessibilityLabel("Vertical padding")
+                    typographyNumber("Horizontal padding", value: Binding(
+                        get: { Int(paddingX) }, set: { paddingX = Double($0) }
+                    ), range: 0...40, symbol: "arrow.left.and.right")
+                    typographyNumber("Vertical padding", value: Binding(
+                        get: { Int(paddingY) }, set: { paddingY = Double($0) }
+                    ), range: 0...40, symbol: "arrow.up.and.down")
                 }
                 rule
                 menu("Fill with program colors", $paddingColor, [("Automatic", ""), ("Always", "extend-always")],
                      subtitle: "Extends background colors into the padding area.")
                 rule
                 toggleRow("Include pane header", value: $tintPaneHeader,
-                          subtitle: "Extends the background color into the pane headers.")
+                          subtitle: "Extends the background color into the pane headers.", controlSize: .mini)
             }
         }
-        section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder) } }
+        section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder, controlSize: .mini) } }
         section("Inactive Panes") {
             card {
-                percent("Content opacity", $inactiveContent)
+                percent("Content opacity", $inactiveContent, controlSize: .small)
                 rule
-                percent("Surface opacity", $inactiveSurface)
+                percent("Surface opacity", $inactiveSurface, controlSize: .small)
             }
         }
         section("Splits & Focus") {
@@ -2353,8 +2364,9 @@ struct SpotSettingsView: View {
         .frame(minHeight: subtitle == nil ? 38 : 45)
     }
 
-    private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil) -> some View {
-        row(title, subtitle: subtitle) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small) }
+    private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
+                           controlSize: ControlSize = .small) -> some View {
+        row(title, subtitle: subtitle) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize) }
     }
 
     private func iconColor(_ page: SettingsDestination) -> Color {
