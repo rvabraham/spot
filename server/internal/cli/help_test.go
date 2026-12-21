@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rvabraham/spot/server/internal/server"
 )
@@ -15,6 +16,18 @@ func TestPairingApprovalPrompt(t *testing.T) {
 	want := "\n\"workspace\" asks to pair. It shows the code 123 456.\nAllow it only if your device shows the same code. Allow? [y/N] "
 	if got := pairingApprovalPrompt(request); got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestInteractivePairInvite(t *testing.T) {
+	var out bytes.Buffer
+	invite := server.ServerPairingOpenOutput{
+		Link:    "rex://pair?a=example",
+		Pairing: server.ServerPairingStatus{OpenUntil: time.Date(2026, 1, 1, 15, 4, 0, 0, time.Local)},
+	}
+	const want = "Scan this code with Spot on the other device:\n\n<qr>\n\nOr run this there:\n\n  spot pair 'rex://pair?a=example'\n\nThe link pairs one device, and works until 15:04.\nWaiting for a device to ask. Press Ctrl-C to stop.\n"
+	if err := writeInteractivePairInvite(&out, "<qr>\n", invite); err != nil || out.String() != want {
+		t.Fatalf("invite: %q (%v)", out.String(), err)
 	}
 }
 

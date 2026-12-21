@@ -262,17 +262,8 @@ func (c *Controller) PairingOpen(_ context.Context, name string) (server.ServerP
 	if err := c.allowed(); err != nil {
 		return server.ServerPairingOpenOutput{}, fmt.Errorf("forbidden: pairing is turned off by this machine's device policy: %w", err)
 	}
-	c.expireLocked()
-	if c.invite == "" {
-		if name == "" {
-			name, _ = os.Hostname()
-		}
-		if !validLabel(name) {
-			return server.ServerPairingOpenOutput{}, errors.New("bad_request: invalid pairing name")
-		}
-		var token [16]byte
-		rand.Read(token[:])
-		c.invite, c.name, c.until = base64.RawURLEncoding.EncodeToString(token[:]), name, time.Now().UTC().Add(window)
+	if err := c.openInvitationLocked(name); err != nil {
+		return server.ServerPairingOpenOutput{}, err
 	}
 	if err := c.startLocked(); err != nil {
 		c.closeInvitationLocked()
@@ -284,6 +275,21 @@ func (c *Controller) PairingOpen(_ context.Context, name string) (server.ServerP
 	}
 	address := pairAddress{info: info, relays: []uint16{c.state.RelayID}}
 	return server.ServerPairingOpenOutput{Pairing: c.statusLocked(), Link: invitationLink(address.encode(), c.name, c.invite)}, nil
+}
+
+func (c *Controller) openInvitationLocked(name string) error {
+	if name == "" {
+		name, _ = os.Hostname()
+	}
+	if !validLabel(name) {
+		return errors.New("bad_request: invalid pairing name")
+	}
+	c.expireLocked()
+	c.closeInvitationLocked()
+	var token [16]byte
+	rand.Read(token[:])
+	c.invite, c.name, c.until = base64.RawURLEncoding.EncodeToString(token[:]), name, time.Now().UTC().Add(window)
+	return nil
 }
 
 func (c *Controller) PairingClose(context.Context) (server.ServerPairingStatus, error) {
@@ -318,7 +324,7 @@ func (c *Controller) decide(selector string, accept bool) (server.ServerPairingS
 	}
 	code := strings.ReplaceAll(pending.status.Code, " ", "")
 	if !deviceMatches(pending.status.DeviceID, selector) && strings.ReplaceAll(selector, " ", "") != code {
-		return c.statusLocked(), errors.New("not_found: the device waiting to pair doesn't match that ID or code")
+		return c.statusLocked(), errors.New("not_found: the device waiting to pair has a different ID and code")
 	}
 	if accept && c.deviceLocked(pending.peer) < 0 {
 		next := c.state

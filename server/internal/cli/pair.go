@@ -165,7 +165,7 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Scan this code with Spot on the other device:\n\n%s\nOr run this there:\n\n  spot pair %s\n\nWaiting for a device to ask. Press Ctrl-C to stop.\n", qr, shellQuote(invite.Link)); err != nil {
+	if err := writeInteractivePairInvite(cmd.OutOrStdout(), qr, invite); err != nil {
 		return err
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
@@ -205,6 +205,11 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 		}
 	}
 	return nil
+}
+
+func writeInteractivePairInvite(out io.Writer, qr string, invite server.ServerPairingOpenOutput) error {
+	_, err := fmt.Fprintf(out, "Scan this code with Spot on the other device:\n\n%s\nOr run this there:\n\n  spot pair %s\n\nThe link pairs one device, and works until %s.\nWaiting for a device to ask. Press Ctrl-C to stop.\n", qr, shellQuote(invite.Link), invite.Pairing.OpenUntil.Local().Format("15:04"))
+	return err
 }
 
 func pairingApprovalPrompt(request server.ServerPairingRequest) string {

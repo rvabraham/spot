@@ -121,6 +121,8 @@ func TestPairingConfirmationAndRevocation(t *testing.T) {
 	}
 	if _, err := c.PairingConfirm(ctx, "incorrect"); err == nil {
 		t.Fatal("wrong code accepted")
+	} else if err.Error() != "not_found: the device waiting to pair has a different ID and code" {
+		t.Fatal(err)
 	}
 	denied.Store(true)
 	if _, err := c.PairingConfirm(ctx, first.Code); err == nil {
@@ -167,5 +169,20 @@ func TestPairingCloseReportsPreviousState(t *testing.T) {
 	}
 	if status := c.PairingStatus(); status.State != "off" || !status.OpenUntil.IsZero() {
 		t.Fatalf("closed pairing status: %+v", status)
+	}
+}
+
+func TestOpenPairingReplacesActiveInvitation(t *testing.T) {
+	c, err := New(t.Context(), t.TempDir(), "unix:///run/spot.sock", nil, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.name, c.invite, c.until = "studio", "previous", time.Now().Add(time.Minute)
+	oldUntil := c.until
+	if err := c.openInvitationLocked("studio"); err != nil {
+		t.Fatal(err)
+	}
+	if c.name != "studio" || c.invite == "previous" || !c.until.After(oldUntil) {
+		t.Fatal("opening pairing did not replace and renew the invitation")
 	}
 }
