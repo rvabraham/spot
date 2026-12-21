@@ -53,20 +53,76 @@ Tailnet listeners and tailscaled identity lookup are not implemented.
 
 ## macOS verification
 
-The Rex 1.0.1 DMG's helper CLI documents local `server install` as
-Linux/systemd and Windows only. Its detached server uses launchd; the DMG
-does not ship a server LaunchAgent plist (its embedded LaunchDaemon is for
-the microphone helper). Spot uses a per-socket GUI-domain job for
-`server start`, not a persistent `server install` service on macOS.
+Compared on Apple silicon (macOS 26.6.2). The official Stable and Preview
+app feeds both served app build 2429 (Rex 1.0.1) at their head. The app's
+independent **Server Channel → Preview** offered Rex Server 1.1.0-preview.1;
+that helper, not the Stable helper bundled in build 2429, is the reference
+for the Preview server lifecycle.
 
-Still needed on macOS: run `rex server install --user --json` and
-`rex server uninstall --json` and compare Spot's rejection; start both
-servers and compare `launchctl print gui/$(id -u)`, socket permissions,
-logs, and stop/restart behavior. Test the Spot formula on Intel and ARM
-with `brew install` and `spot version`; no upstream Rex Homebrew formula
-or cask was established. In the Rex app exercise **Update Server** and
-**Use Bundled Server**, checking the selected helper before and after
-restart. The Rex DMG embeds `Contents/Helpers/Rex Server.rex`; downloaded
-builds live under `~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current`.
-Spot's GUI source lives on a separate branch; its embedded-server update
-and rollback are not implemented here.
+- Preview `server start` bootstraps and explicitly starts a LaunchAgent in
+  `gui/$UID`, with label `com.superlogical.rex.server.<hash>`, where
+  `<hash>` is the full SHA-256 hex of the escaped Unix URL. The job's plist
+  path is in the endpoint's state directory (not `~/Library/LaunchAgents`);
+  the staged plist is gone after startup. There is no launchd socket
+  activation, `RunAtLoad`, or `KeepAlive`. The interactive job relinquishes
+  the process group and redirects both output streams to `servers/<hash>.log`
+  under the application-support root. The server binds a mode-0600 socket.
+  Stop removes the socket and unloads the job. SIGKILL leaves a stale socket
+  and a stopped job; another explicit start recovers. Spot matches this
+  lifecycle under its own namespace and data root, `~/Library/Application
+  Support/spot`. The Stable helper started a detached process without that
+  job when invoked directly from the terminal; the Stable app did use launchd.
+  Spot still reports API revision 31 (Preview reports 57) and does not
+  implement Preview's device-policy status or native snapshot format.
+- On both Rex helpers, local `server install --user --json` and
+  `server uninstall --json` exit 1 without JSON or changes, and direct
+  users to `server start`. Spot does the same. It does not install a job
+  that loads on login or boot. Logout and reboot were not tested.
+- The generated Spot formula was installed, upgraded and tested from a
+  local Apple silicon Homebrew tap. It installs `spot`, `spot-open` and
+  Bash, Zsh and Fish completions. Intel archives were built but not
+  installed or executed. The Rex cask is `brew install --cask rex-app`;
+  `rex-app@snapshot` also exists. The Homebrew formula named `rex` is a
+  different project. The Rex cask links the CLI out of the app's helper
+  bundle and generates completions, as verified by installing the Stable
+  cask; it does not install a server service.
+- The Rex app requires a signed Sparkle feed and verifies archives before
+  extraction. Both official feed signatures and their latest downloaded
+  DMG enclosures verified with the app's public key. No Spot app archive
+  or production feed was published or tested here.
+  Sparkle upgraded the previous Preview app (2426) to 2429 and relaunched
+  it. The app staged the 2429 bundled helper but left the existing 2426
+  helper running at the same PID through `Current`. The full 2426 Preview
+  DMG also verified against its own appcast enclosure signature.
+
+### Bundled helper handoff for the macOS client
+
+Rex ships its signed helper at `Contents/Helpers/Rex Server.rex`, with
+`Contents/MacOS/rex` inside it. The app copies a whole helper bundle to
+`~/Library/Application Support/com.superlogical.rex/RexServer/Versions/2429/Rex Server.app`
+and launches through `Versions/Current/Rex Server.app/Contents/MacOS/rex`.
+`Current` was a directory, not a symlink. The separate server update
+staged a signed `download-1.1.0-preview.1/Rex Server.app`, replaced
+`Current` and restarted the same endpoint with a new PID.
+**Use Bundled Server** warned that running processes would stop, then
+restored the bundled 1.0.1 helper and restarted with another new PID.
+
+The Spot macOS client should ship a signed nested helper with separate
+app build and helper version/API metadata. Install a versioned copy
+outside the outer app, then start from a stable `Current` path so the
+launchd job does not depend on the app's installation path. Keep the
+bundled copy available even when selecting a separate server channel.
+For a channel update, verify the downloaded helper and check API
+compatibility before replacing anything. Warn that restarting ends
+running processes; after confirmation, stage the complete bundle, stop
+and unload the old job, atomically replace `Current`, restart the same
+endpoint and confirm the selected version/PID. Do not discard persisted
+sessions. Offer **Use Bundled Server** as an explicit restart back to
+the shipped version. For outer app updates keep Sparkle verification
+enabled and stage the new app's bundled helper on relaunch without
+restarting a compatible running server. When the bundled channel is
+selected, activate the staged helper on the next server restart, not
+merely because the app was replaced. Retain the
+previous known-good helper until the replacement is healthy; automated
+rollback after a failed launch was not observed in Rex. This branch does
+not change the app.
