@@ -24,6 +24,8 @@ final class TerminalSurface {
     private let controlPrefix: Data
     private let controlEnd = Data([27, 92])
     private let onChange: () -> Void
+    private var synchronizedOutputTimeout: DispatchWorkItem?
+    var holdsPresentation: Bool { synchronizedOutputTimeout != nil }
     private(set) var childExited = false
     var defaultCursorShape = TerminalCursorShape.block {
         didSet { if defaultCursorShape != oldValue { applyDefaultCursorShape() } }
@@ -44,6 +46,7 @@ final class TerminalSurface {
     }
 
     deinit {
+        synchronizedOutputTimeout?.cancel()
         if let search { ghostty_search_free(search) }
         if let images { ghostty_render_state_image_iterator_free(images) }
         if let cells { ghostty_render_state_row_cells_free(cells) }
@@ -111,6 +114,7 @@ final class TerminalSurface {
                 }
                 applyDefaultCursorShape()
                 applyThemePalette()
+                updateSynchronizedOutput(wasEnabled: false)
                 discard(end)
                 return true
             }
@@ -120,9 +124,34 @@ final class TerminalSurface {
 
     private func write(_ bytes: Data) {
         guard let terminal, !bytes.isEmpty else { return }
+        let wasEnabled = synchronizedOutputEnabled
         bytes.withUnsafeBytes {
             ghostty_terminal_vt_write(terminal, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
         }
+        updateSynchronizedOutput(wasEnabled: wasEnabled)
+    }
+
+    private var synchronizedOutputEnabled: Bool {
+        guard let terminal else { return false }
+        var mode = GhosttyTerminalModeConfig()
+        mode.mode = ghostty_mode_new(2026, false)
+        return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &mode) == GHOSTTY_SUCCESS && mode.value
+    }
+
+    private func updateSynchronizedOutput(wasEnabled: Bool) {
+        guard synchronizedOutputEnabled else {
+            synchronizedOutputTimeout?.cancel()
+            synchronizedOutputTimeout = nil
+            return
+        }
+        guard !wasEnabled else { return }
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.synchronizedOutputTimeout = nil
+            self.onChange()
+        }
+        synchronizedOutputTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: timeout)
     }
 
     private func discard(_ count: Int) {

@@ -67,9 +67,8 @@ struct WorkspaceView: View {
                 if customQuickTerminalStyle {
                     Color(nsColor: TerminalColors.background).opacity(1 - Double(quickTerminalTransparency) / 100)
                 } else if interfaceStyle == .glass {
-                    let tint = Self.glassBackdropTint(scheme: scheme, placement: toolbarPlacement)
-                    Color(nsColor: TerminalColors.background).opacity(tint.theme)
-                    Color.black.opacity(tint.black)
+                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
+                    Color.black.opacity(scheme == .dark ? 0.26 : 0.04)
                 } else if !interfaceStyle.isGlass {
                     chrome
                 }
@@ -316,11 +315,6 @@ struct WorkspaceView: View {
         placement.vertical ? CGPoint(x: 18, y: 18) : CGPoint(x: 16, y: 16)
     }
 
-    static func glassBackdropTint(scheme: ColorScheme, placement: WorkspaceToolbarPlacement) -> (theme: Double, black: Double) {
-        if scheme == .dark { return (placement == .right ? 0.31 : 0.52, 0.26) }
-        return placement == .right ? (0.74, 0.016) : (0.55, 0.04)
-    }
-
     static func keyboardShortcut(_ chord: String) -> KeyboardShortcut? {
         let pieces = chord.split(separator: "+")
         guard let key = pieces.last else { return nil }
@@ -552,7 +546,7 @@ struct WorkspaceView: View {
             let active = session.id == workspace.currentSession
             let collapsed = workspace.collapsedSessions.contains(session.id)
             Button {
-                if active { workspace.setSessionCollapsed(!collapsed) }
+                if toolbarPlacement.vertical || active { workspace.setSessionCollapsed(!collapsed, id: session.id) }
                 else { workspace.switchSession(session.id) }
             } label: {
                 if toolbarPlacement.vertical {
@@ -562,6 +556,7 @@ struct WorkspaceView: View {
                 }
             }
             .buttonStyle(.plain).font(.caption)
+            .accessibilityHint(toolbarPlacement.vertical ? (collapsed ? "Expand Session" : "Collapse Session") : "")
             .padding(.horizontal, toolbarPlacement.vertical ? 20 : 9)
             .padding(.vertical, toolbarPlacement.vertical ? 2 : 0)
             .contextMenu {
@@ -595,6 +590,22 @@ struct WorkspaceView: View {
                 ForEach(workspace.sidebarTabs) { tab in
                     tabButton(tab, width: sidebarWidth - 16)
                         .padding(.leading, toolbarPlacement.vertical ? 8 : 0)
+                }
+            } else if toolbarPlacement.vertical {
+                ForEach(workspace.inactiveSidebarTabs(in: session.id)) { tab in
+                    Button { workspace.selectSidebarTab(tab, in: session.id) } label: {
+                        HStack(spacing: 8) {
+                            if let program = tab.program { ProgramGlyph(program: program, badge: true) }
+                            Text(tab.title)
+                            Spacer(minLength: 0)
+                        }
+                        .font(.system(size: 13))
+                        .padding(.horizontal, 10)
+                        .frame(width: sidebarWidth - 16, height: 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 8)
                 }
             }
         }
@@ -1082,8 +1093,15 @@ struct WorkspaceView: View {
         @ObservedObject var pane: TerminalPane
         let badge: Bool
 
+        var body: some View { ProgramGlyph(program: pane.programName, badge: badge) }
+    }
+
+    private struct ProgramGlyph: View {
+        let program: String
+        let badge: Bool
+
         var body: some View {
-            let glyph = switch pane.programName {
+            let glyph = switch program {
             case "zsh": "WorkspaceZshGlyph"
             case "sleep": "WorkspaceSleepGlyph"
             default: "WorkspaceTerminalGlyph"
@@ -1095,7 +1113,7 @@ struct WorkspaceView: View {
                 .padding(.horizontal, badge ? 3 : 0)
                 .background {
                     if badge {
-                        RoundedRectangle(cornerRadius: 4).fill(pane.programName == "zsh" ? Color(white: 0.14) : Color.primary.opacity(0.07))
+                        RoundedRectangle(cornerRadius: 4).fill(program == "zsh" ? Color(white: 0.14) : Color.primary.opacity(0.07))
                     }
                 }
                 .accessibilityHidden(true)

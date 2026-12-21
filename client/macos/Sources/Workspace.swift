@@ -76,18 +76,23 @@ final class TerminalPane: ObservableObject, Identifiable {
            ownerPID != foregroundPID || owner["name"] as? String != foreground?["name"] as? String {
             reportedTitle = nil
         }
+        let identity = Self.identity(foreground: foreground, child: child, homes: [home, resolvedHome], report: reportedTitle)
+        if programName != identity.program { programName = identity.program }
+        if automaticTitle != identity.title { automaticTitle = identity.title }
+    }
+
+    static func identity(foreground: ControlConnection.Object?, child: ControlConnection.Object?, homes: [String?],
+                         report: ControlConnection.Object?) -> (title: String, program: String) {
         let name = foreground?["name"] as? String ?? "zsh"
-        if programName != name { programName = name }
         let cwd = (foreground?["cwd"] ?? child?["cwd"]) as? String ?? "~"
         let directory: String
-        if let base = [home, resolvedHome].compactMap({ $0 }).first(where: { cwd == $0 || cwd.hasPrefix($0 + "/") }) {
+        if let base = homes.compactMap({ $0 }).first(where: { cwd == $0 || cwd.hasPrefix($0 + "/") }) {
             directory = "~" + cwd.dropFirst(base.count)
         } else {
             directory = cwd
         }
-        let report = reportedTitle?["title"] as? String ?? ""
-        let title = report.isEmpty ? "\(name == "vim" ? "Vim" : name) \(directory)" : report
-        if automaticTitle != title { automaticTitle = title }
+        let title = report?["title"] as? String ?? ""
+        return (title.isEmpty ? "\(name == "vim" ? "Vim" : name) \(directory)" : title, name)
     }
 
     deinit { stream?.shutdown() }
@@ -207,6 +212,12 @@ struct WorkspaceSession: Identifiable {
     var title: String { label.isEmpty ? "Untitled Session" : label }
 }
 
+struct WorkspaceSidebarTab: Identifiable {
+    let id: String
+    let title: String
+    let program: String?
+}
+
 struct WorkspacePaletteDestination: Identifiable {
     let session: String
     let tab: String?
@@ -321,6 +332,7 @@ final class Workspace: ObservableObject {
     @Published var fontSize: CGFloat = 12
     @Published var zoom = false
     @Published private(set) var sessions: [WorkspaceSession] = []
+    @Published private var backgroundTabs: [String: [WorkspaceSidebarTab]] = [:]
     @Published private(set) var currentSession: String?
     private(set) var connectedServerVersion: String?
     var emptySessionTitle: String? {
@@ -389,6 +401,8 @@ final class Workspace: ObservableObject {
     private var creatingLocalSession = false
     private var modifying = false
     private var tabRefreshTask: DispatchWorkItem?
+    private var sidebarRefreshTask: DispatchWorkItem?
+    private var dirtySidebarSessions = Set<String>()
     private var toolbarRevealTask: DispatchWorkItem?
     private var paneHeaderRevealTask: DispatchWorkItem?
     private let worker = DispatchQueue(label: "spot.control", qos: .userInitiated)
@@ -405,6 +419,16 @@ final class Workspace: ObservableObject {
     var sidebarTabs: [WorkspaceTab] {
         if let currentSession, collapsedSessions.contains(currentSession) { return [] }
         return tabFilter.isEmpty ? tabs : tabs.filter { $0.title.localizedCaseInsensitiveContains(tabFilter) }
+    }
+
+    func inactiveSidebarTabs(in session: String) -> [WorkspaceSidebarTab] {
+        guard session != currentSession, !collapsedSessions.contains(session) else { return [] }
+        return (backgroundTabs[session] ?? []).filter { tabFilter.isEmpty || $0.title.localizedCaseInsensitiveContains(tabFilter) }
+    }
+
+    func selectSidebarTab(_ tab: WorkspaceSidebarTab, in session: String) {
+        if session == currentSession { select(tab.id) }
+        else { switchSession(session, selecting: tab.id) }
     }
 
     func focusTabFilter() {
@@ -543,6 +567,7 @@ final class Workspace: ObservableObject {
             self.activity = []
             self.unreadTabSessions.removeAll()
             self.sessions = []
+            self.backgroundTabs = [:]
             self.localServerStatus = nil
             self.serverStopped = true
         }
@@ -828,11 +853,42 @@ final class Workspace: ObservableObject {
         worker.async { [weak self, runtime] in
             do {
                 let sessions = try runtime.listSessions()
-                DispatchQueue.main.async { self?.sessions = sessions }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.sessions = sessions
+                    let ids = Set(sessions.map(\.id))
+                    self.backgroundTabs = self.backgroundTabs.filter { ids.contains($0.key) }
+                    self.scheduleSidebarRefresh(ids.subtracting([self.currentSession].compactMap { $0 }))
+                }
             } catch {
                 DispatchQueue.main.async { self?.failure = error.localizedDescription }
             }
         }
+    }
+
+    private func scheduleSidebarRefresh(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        dirtySidebarSessions.formUnion(ids)
+        guard sidebarRefreshTask == nil else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.sidebarRefreshTask = nil
+            let requested = self.dirtySidebarSessions.intersection(self.sessions.map(\.id))
+            self.dirtySidebarSessions.removeAll()
+            let runtime = self.runtime
+            self.worker.async { [weak self] in
+                let rows = requested.compactMap { id in
+                    (try? runtime.readSidebarTabs(id)).map { (id, $0) }
+                }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let available = Set(self.sessions.map(\.id))
+                    for (id, tabs) in rows where available.contains(id) { self.backgroundTabs[id] = tabs }
+                }
+            }
+        }
+        sidebarRefreshTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: task)
     }
 
     func refreshWorkspace() {
@@ -1078,7 +1134,7 @@ final class Workspace: ObservableObject {
     }
 
     private func receiveEvent(_ envelope: ControlConnection.Object) {
-        if envelope["type"] as? String == "session_moved" {
+        if ["session_created", "session_destroyed", "session_moved"].contains(envelope["type"] as? String ?? "") {
             refreshSessions()
             return
         }
@@ -1087,9 +1143,14 @@ final class Workspace: ObservableObject {
               let sessionID = session["session_id"] as? String,
               let event = session["event"] as? ControlConnection.Object,
               let data = event["payload"] as? ControlConnection.Object else { return }
-        if sessionID == currentSession,
-           ["session_view_changed", "window_created", "window_label_changed", "window_closed"].contains(event["type"] as? String ?? "") {
-            scheduleTabRefresh()
+        switch event["type"] as? String {
+        case "session_label_changed":
+            refreshSessions()
+        case "session_view_changed", "window_created", "window_label_changed", "window_closed":
+            if sessionID == currentSession { scheduleTabRefresh() }
+            else { scheduleSidebarRefresh([sessionID]) }
+        default:
+            break
         }
         if event["type"] as? String == "window_closed", let tab = data["window_id"] as? String {
             tabBack.removeAll { $0.session == sessionID && $0.tab == tab }
@@ -1107,6 +1168,10 @@ final class Workspace: ObservableObject {
               let payload = data["payload"] as? ControlConnection.Object else { return }
         switch data["name"] as? String {
         case let name? where name == "title_changed" || name == "process_changed":
+            if sessionID != currentSession {
+                scheduleSidebarRefresh([sessionID])
+                return
+            }
             guard currentSession == sessionID,
                   let pane = tabs.lazy.flatMap(\.panes).first(where: { $0.id == block }) else { return }
             let previousTitle = pane.automaticTitle
@@ -1882,7 +1947,7 @@ final class Workspace: ObservableObject {
         func attach(_ id: String, reusing panes: [String: TerminalPane] = [:]) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
             if control !== sessionEventsControl {
-                _ = try control.request("session.attach_all", ["event_scope": "session"])
+                _ = try control.request("session.attach_all", ["event_scope": "all"])
                 sessionEventsControl = control
             }
             if let label = UserDefaults.standard.string(forKey: WorkspacePreference.clientLabel), !label.isEmpty {
@@ -1912,6 +1977,24 @@ final class Workspace: ObservableObject {
             guard let control else { throw SpotError.message("Spot is not connected") }
             let view = try request("session.view", [:], sessionID: id)
             return try readTabs(view, control: control, session: id, reusing: panes)
+        }
+
+        func readSidebarTabs(_ id: String) throws -> [WorkspaceSidebarTab] {
+            let view = try request("session.view", [:], sessionID: id)
+            return (view["windows"] as? [ControlConnection.Object] ?? []).compactMap { window in
+                guard let windowID = window["window_id"] as? String else { return nil }
+                let label = window["label"] as? String ?? ""
+                let block = window["focused_block_id"] as? String
+                let process = block.flatMap { try? request("com.superlogical.terminal.process", ["block_id": $0], sessionID: id) }
+                let child = process?["child"] as? ControlConnection.Object
+                let foreground = process?["foreground"] as? ControlConnection.Object ?? child
+                let report = block.flatMap { try? request("com.superlogical.terminal.title", ["block_id": $0], sessionID: id) }
+                let home = process?["home"] as? String
+                let resolvedHome = control === localControl ? home.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } : nil
+                let identity = TerminalPane.identity(foreground: foreground, child: child, homes: [home, resolvedHome], report: report)
+                let title = label.isEmpty || label == "Window " + windowID.suffix(8) ? identity.title : label
+                return WorkspaceSidebarTab(id: windowID, title: title, program: block == nil ? nil : identity.program)
+            }
         }
 
         private func readTabs(_ view: ControlConnection.Object, control: ControlConnection, session id: String,
