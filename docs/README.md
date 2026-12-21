@@ -25,6 +25,13 @@ On Linux with a running systemd user manager, `spot server install` enables
 lingering. The socket starts the persistent server on demand. Uninstall stops
 both units, removes the generated unit files, and leaves lingering alone.
 
+Linux audio uses `pactl` and a running PulseAudio server or PipeWire with
+`pipewire-pulse` and a session manager. The sound server must support loading
+`module-pipe-sink` and `module-pipe-source`. Use `spot speaker record recording.wav`
+to record from the 48 kHz stereo Spot Speaker, or `spot microphone send --wait input.wav`
+to send signed 16-bit, 16 kHz mono audio into Spot Microphone. Use `-` instead of
+a WAV path to send raw microphone PCM from stdin.
+
 The standalone Linux smoke checks use the real Rex CLI and a raw control peer
 against private real Rex and Spot servers. They do not require the sibling
 `rex-map` checkout and do not replace the full shell and wire replays.

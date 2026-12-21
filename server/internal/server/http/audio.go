@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rvabraham/spot/server/internal/netapi"
@@ -18,14 +19,31 @@ import (
 
 const audioCreatorName = "com.superlogical.audio"
 
-type audioBlock string
+type audioBlock struct {
+	ctx    context.Context
+	flavor string
+	device *audioDevice
+	mu     sync.Mutex
+	owner  string
+	stop   context.CancelFunc
+}
 
-func (audioBlock) Close() error { return nil }
+func (b *audioBlock) Close() error {
+	b.device.release()
+	return nil
+}
 
 func audioCreator() session.Option {
+	microphone, speaker := &audioDevice{flavor: "microphone"}, &audioDevice{flavor: "speaker"}
 	return session.WithCreators(session.NewCreator(audioCreatorName,
-		func(_ context.Context, record session.BlockRecord) (session.BlockImplementation, error) {
-			return audioBlock(strings.TrimPrefix(record.Flavor, audioCreatorName+".")), nil
+		func(ctx context.Context, record session.BlockRecord) (session.BlockImplementation, error) {
+			flavor := strings.TrimPrefix(record.Flavor, audioCreatorName+".")
+			device := microphone
+			if flavor == "speaker" {
+				device = speaker
+			}
+			device.retain()
+			return &audioBlock{ctx: ctx, flavor: flavor, device: device}, nil
 		}, session.CreatorInfo{Title: "Audio"},
 		map[string]session.CreatorFlavor{
 			audioCreatorName + ".microphone": {Title: "Microphone"},
@@ -53,35 +71,68 @@ func (s *SessionControl) audioStatus(ctx context.Context, sess *session.Session,
 
 type audioOwnerKey struct{}
 
-func (b audioBlock) CallAPI(ctx context.Context, method string, args json.RawMessage) (any, error) {
+func (b *audioBlock) CallAPI(ctx context.Context, method string, args json.RawMessage) (any, error) {
 	if method != "status" {
 		return nil, &session.MethodNotFoundError{Method: method}
 	}
 	if err := netapi.DecodeArgs(args, &struct{}{}); err != nil {
 		return nil, err
 	}
+	owner, _ := ctx.Value(audioOwnerKey{}).(string)
+	return b.status(ctx, owner), nil
+}
+
+func (b *audioBlock) status(ctx context.Context, owner string) map[string]any {
 	backend := "none"
+	ready, active := false, false
 	code, message := "unsupported", "This Spot build does not support audio on this platform."
 	if runtime.GOOS == "linux" {
 		backend = "pipe_source"
-		if b == "speaker" {
+		if b.flavor == "speaker" {
 			backend = "pipe_sink"
 		}
 		if localSoundServer(ctx) {
-			code, message = "unsupported", "This Spot build does not support streaming to the local sound server."
+			var err error
+			active, err = b.device.status(ctx)
+			if err == nil {
+				ready = true
+			} else {
+				code, message = "unsupported", fmt.Sprintf("Could not open the audio device: %v", err)
+			}
 		} else {
 			code = "sound_server_unavailable"
 			message = "No PipeWire or PulseAudio server is running for this account. Install PipeWire with its PulseAudio service and WirePlumber, start them for this account, and enable lingering so they keep running while you are logged out."
 		}
 	}
 	result := map[string]any{
-		"flavor": b, "backend": backend, "ready": false, "listening": false,
-		"problems": []map[string]string{{"code": code, "message": message}},
+		"flavor": b.flavor, "backend": backend, "ready": ready, "listening": active && b.flavor == "microphone",
 	}
-	if owner, _ := ctx.Value(audioOwnerKey{}).(string); owner != "" {
-		result["source"] = map[string]any{"client_id": owner, "streaming": false}
+	if ready {
+		result["device"] = b.device.description()
+	} else {
+		result["problems"] = []map[string]string{{"code": code, "message": message}}
 	}
-	return result, nil
+	if b.flavor == "speaker" && active {
+		result["playing"] = true
+	}
+	if owner != "" {
+		b.mu.Lock()
+		result["source"] = map[string]any{"client_id": owner, "streaming": b.owner == owner}
+		b.mu.Unlock()
+	}
+	return result
+}
+
+func (b *audioBlock) SessionEvent(_ context.Context, event apitypes.SessionEventPayload) {
+	change, ok := event.(apitypes.BlockOwnerChanged)
+	if !ok {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stop != nil && b.owner != change.Owner {
+		b.stop()
+	}
 }
 
 func localSoundServer(ctx context.Context) bool {

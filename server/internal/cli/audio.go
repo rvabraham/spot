@@ -20,8 +20,10 @@ const audioFlavorPrefix = "com.superlogical.audio."
 func (t *endpoint) newAudioCommand(flavor string) *cobra.Command {
 	root := &cobra.Command{Use: flavor, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
 	var statusSession, streamSession string
+	var wait bool
+	var duration time.Duration
 	status := &cobra.Command{Use: "status", Short: "Show whether the device is ready", Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return t.audio(cmd, statusSession, flavor, false) }}
+		RunE: func(cmd *cobra.Command, _ []string) error { return t.audio(cmd, statusSession, flavor, nil) }}
 	status.Flags().StringVarP(&statusSession, "session", "s", "", "use session SESSION")
 	root.AddCommand(status)
 	action := "record"
@@ -48,39 +50,33 @@ func (t *endpoint) newAudioCommand(flavor string) *cobra.Command {
 		}
 		return nil
 	}, RunE: func(cmd *cobra.Command, args []string) error {
-		if flavor == "microphone" && args[0] != "-" {
-			if err := checkAudioWAV(args[0]); err != nil {
-				return commandUsageError(cmd, err)
+		opts := &audioStreamOptions{path: args[0], wait: wait, duration: duration}
+		if flavor == "microphone" {
+			opts.input = cmd.InOrStdin()
+			if args[0] != "-" {
+				input, closeInput, err := openMicrophoneWAV(args[0])
+				if err != nil {
+					return commandUsageError(cmd, err)
+				}
+				defer closeInput()
+				opts.input = input
 			}
 		}
-		return t.audio(cmd, streamSession, flavor, true)
+		return t.audio(cmd, streamSession, flavor, opts)
 	}}
 	stream.Flags().StringVarP(&streamSession, "session", "s", "", "use session SESSION")
 	if flavor == "microphone" {
 		stream.Short = "Play a WAV file, or raw PCM from stdin with -, into Spot Microphone"
-		stream.Flags().Bool("wait", false, "wait until a program records from the microphone before playing")
+		stream.Flags().BoolVar(&wait, "wait", false, "wait until a program records from the microphone before playing")
 	} else {
 		stream.Short = "Save what plays on Spot Speaker to a WAV file"
-		stream.Flags().Duration("duration", 10*time.Second, "record for DURATION")
+		stream.Flags().DurationVar(&duration, "duration", 10*time.Second, "record for DURATION")
 	}
 	root.AddCommand(stream)
 	return root
 }
 
-func checkAudioWAV(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	var h [12]byte
-	if _, err := io.ReadFull(f, h[:]); err != nil || string(h[:4]) != "RIFF" || string(h[8:]) != "WAVE" {
-		return fmt.Errorf("%s is not a WAV file", path)
-	}
-	return nil
-}
-
-func (t *endpoint) audio(cmd *cobra.Command, selector, flavor string, take bool) error {
+func (t *endpoint) audio(cmd *cobra.Command, selector, flavor string, opts *audioStreamOptions) error {
 	if selector == "" {
 		selector = os.Getenv("SPOT_SESSION")
 	}
@@ -98,12 +94,14 @@ func (t *endpoint) audio(cmd *cobra.Command, selector, flavor string, take bool)
 		}
 		return err
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
-	defer cancel()
-	client, err := t.openControl(ctx, control.PreviewRevision)
+	ctx := cmd.Context()
+	dialCtx, cancel := context.WithTimeout(ctx, t.timeout)
+	client, err := t.openControl(dialCtx, control.PreviewRevision)
 	if err != nil {
-		return t.connectTimeoutError(ctx, err)
+		defer cancel()
+		return t.connectTimeoutError(dialCtx, err)
 	}
+	cancel()
 	defer client.Close()
 	sessionID := ids[0]
 	call := func(method string, fields map[string]any) (json.RawMessage, error) {
@@ -115,7 +113,9 @@ func (t *endpoint) audio(cmd *cobra.Command, selector, flavor string, take bool)
 		if err != nil {
 			return nil, err
 		}
-		return client.Call(ctx, method, raw)
+		callCtx, cancel := context.WithTimeout(ctx, t.timeout)
+		defer cancel()
+		return client.Call(callCtx, method, raw)
 	}
 	if _, err := call("session.attach", nil); err != nil {
 		return err
@@ -146,7 +146,7 @@ func (t *endpoint) audio(cmd *cobra.Command, selector, flavor string, take bool)
 		action = "send"
 	}
 	if id == "" {
-		if !take {
+		if opts == nil {
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "No %s in this session yet. spot %s %s, or the %s in Spot on another device, adds one.\n", flavor, flavor, action, flavor)
 			return err
 		}
@@ -162,29 +162,77 @@ func (t *endpoint) audio(cmd *cobra.Command, selector, flavor string, take bool)
 		}
 		id = created.ID
 	}
-	if take {
+	if opts != nil {
 		if _, err := call("session.own_block", map[string]any{"block_ids": []string{id}, "mode": "take"}); err != nil {
 			return err
 		}
 	}
-	raw, err = call(audioFlavorPrefix+"status", map[string]any{"block_id": id, "args": struct{}{}})
+	readStatus := func() (audioDeviceStatus, error) {
+		raw, err := call(audioFlavorPrefix+"status", map[string]any{"block_id": id, "args": struct{}{}})
+		var status audioDeviceStatus
+		if err != nil {
+			return status, err
+		}
+		err = json.Unmarshal(raw, &status)
+		return status, err
+	}
+	status, err := readStatus()
 	if err != nil {
 		return err
 	}
-	var status audioDeviceStatus
-	if err := json.Unmarshal(raw, &status); err != nil {
+	if opts == nil || !status.Ready {
+		if err := status.render(cmd.OutOrStdout(), flavor); err != nil {
+			return err
+		}
+		if opts != nil {
+			return fmt.Errorf("%s isn't ready", device)
+		}
+		return nil
+	}
+	protocol := control.SpeakerProtocol
+	if flavor == "microphone" {
+		protocol = control.MicrophoneProtocol
+	}
+	raw, err = call("data.connect", map[string]any{"block_id": id, "data_ref_id": "audio", "subprotocol": protocol})
+	if err != nil {
 		return err
 	}
-	if err := status.render(cmd.OutOrStdout(), flavor); err != nil {
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(raw, &ticket); err != nil {
 		return err
 	}
-	if take && !status.Ready {
-		return fmt.Errorf("%s isn't ready", device)
+	streamCtx := ctx
+	if flavor == "speaker" {
+		if opts.duration < 0 {
+			return errors.New("recording duration cannot be negative")
+		}
+		var stop context.CancelFunc
+		streamCtx, stop = context.WithTimeout(ctx, opts.duration+2*t.timeout)
+		defer stop()
 	}
-	if take {
-		return errors.New("audio streaming is not supported by this Spot client")
+	stream, err := t.openAudioStream(streamCtx, protocol, ticket.Ticket)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer stream.Close()
+	if flavor == "speaker" {
+		return recordSpeaker(cmd, stream, opts)
+	}
+	if opts.wait && !status.Listening {
+		cmd.PrintErrln("waiting for a program to record from Spot Microphone…")
+		for !status.Listening {
+			if err := waitAudioTick(ctx, 100*time.Millisecond); err != nil {
+				return err
+			}
+			status, err = readStatus()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return sendMicrophone(cmd, stream, opts.input)
 }
 
 type audioDeviceStatus struct {
