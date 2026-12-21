@@ -3327,6 +3327,19 @@ final class SpotTests: HelperOwningTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = Workspace()
         let socketAction = "client.setting.remote_hosts.ssh.custom_path"
+        for (action, key) in [
+            ("client.setting.interface.keyboard_trackpad.use_gestures", WorkspacePreference.trackpadGestures),
+            ("client.setting.interface.launch.show_window", WorkspacePreference.showWindowAtLaunch)
+        ] {
+            XCTAssertFalse(workspace.perform(action, value: "invalid", preferences: defaults))
+            XCTAssertNil(defaults.object(forKey: key))
+            XCTAssertTrue(workspace.perform(action, preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+            XCTAssertTrue(workspace.perform(action, value: "true", preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, true)
+            XCTAssertTrue(workspace.perform(action, value: "false", preferences: defaults))
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+        }
         let socketPath = "~/Library/Application Support/Agent/agent.sock"
         XCTAssertTrue(workspace.perform(socketAction, value: socketPath, preferences: defaults))
         let persistedSocket = try XCTUnwrap(defaults.string(forKey: SSHAgentChoice.socketPreferenceKey))
