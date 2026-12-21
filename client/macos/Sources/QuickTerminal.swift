@@ -59,7 +59,7 @@ final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
                 var id = EventHotKeyID()
                 let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                                EventParamType(typeEventHotKeyID), nil,
-                                               UInt32(MemoryLayout<EventHotKeyID>.size), nil, &id)
+                                               MemoryLayout<EventHotKeyID>.size, nil, &id)
                 guard status == noErr, id.signature == 0x53505154, id.id == 1 else {
                     return OSStatus(eventNotHandledErr)
                 }
