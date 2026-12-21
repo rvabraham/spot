@@ -1054,16 +1054,24 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Interface style").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                             HStack(alignment: .top, spacing: 10) {
-                                appearanceOption("Classic", symbol: "circle.fill", selected: !interfaceStyle.isGlass) {
+                                appearanceOption("Classic", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
+                                } preview: {
+                                    Circle().fill(color(dark: (9, 14, 20), light: (248, 249, 251)))
+                                        .frame(width: 38, height: 38)
                                 }
-                                appearanceOption("Glass", symbol: "circle.lefthalf.filled", selected: interfaceStyle.isGlass) {
+                                appearanceOption("Glass", selected: interfaceStyle.isGlass) {
                                     interfaceStyle = .glass
+                                } preview: {
+                                    Circle().fill(color(dark: (19, 26, 38), light: (219, 236, 250)))
+                                        .overlay { Circle().strokeBorder(.white.opacity(0.12)) }
+                                        .frame(width: 38, height: 38)
                                 }
                             }
                         }
                     }
-                    .padding(.vertical, 10)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
                     rule
                     row("Tint with theme") {
                         Toggle("Tint with theme", isOn: Binding(
@@ -1078,34 +1086,15 @@ struct SpotSettingsView: View {
             section("Toolbar") {
                 card {
                     row("Toolbar layout") {
-                        HStack(spacing: 8) {
+                        Picker("Toolbar layout", selection: $toolbarPlacement) {
                             ForEach(WorkspaceToolbarPlacement.allCases, id: \.self) { placement in
-                                Button { toolbarPlacement = placement } label: {
-                                    VStack(spacing: 4) {
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(.primary.opacity(0.08))
-                                            .overlay(alignment: placement.alignment) {
-                                                Rectangle().fill(.primary.opacity(0.30))
-                                                    .frame(width: placement.vertical ? 7 : 44,
-                                                           height: placement.vertical ? 26 : 7)
-                                            }
-                                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                                            .frame(width: 44, height: 26)
-                                            .overlay {
-                                                RoundedRectangle(cornerRadius: 4)
-                                                    .strokeBorder(toolbarPlacement == placement ? Color.accentColor : .clear, lineWidth: 2)
-                                            }
-                                        Text(placement.rawValue.capitalized).font(.caption)
-                                    }
-                                    .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(placement.rawValue.capitalized)
-                                .accessibilityAddTraits(toolbarPlacement == placement ? .isSelected : [])
+                                Label(placement.rawValue.capitalized, systemImage: toolbarPlacementSymbol(placement))
+                                    .tag(placement)
                             }
                         }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Toolbar layout")
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 295)
                     }
                     rule
                     row("Toolbar behavior") {
@@ -1596,8 +1585,49 @@ struct SpotSettingsView: View {
 
     private func colorSchemeOption(_ option: SpotAppearance) -> some View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
-        let symbol = option == .system ? "circle.lefthalf.filled" : option == .light ? "sun.max" : "moon.stars"
-        return appearanceOption(title, symbol: symbol, selected: appearance == option) { appearance = option }
+        return appearanceOption(title, selected: appearance == option) {
+            appearance = option
+        } preview: {
+            if option == .system {
+                appearanceWindow(dark: true)
+                    .overlay {
+                        appearanceWindow(dark: false)
+                            .mask {
+                                Rectangle().rotationEffect(.degrees(15)).offset(x: -22)
+                            }
+                    }
+            } else {
+                appearanceWindow(dark: option == .dark)
+            }
+        }
+    }
+
+    private func toolbarPlacementSymbol(_ placement: WorkspaceToolbarPlacement) -> String {
+        switch placement {
+        case .above: "rectangle.topthird.inset.filled"
+        case .left: "rectangle.leftthird.inset.filled"
+        case .right: "rectangle.rightthird.inset.filled"
+        case .below: "rectangle.bottomthird.inset.filled"
+        }
+    }
+
+    private func appearanceWindow(dark: Bool) -> some View {
+        let detail = dark ? Color(white: 0.14) : Color(white: 0.91)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 2) {
+                ForEach([Color.red, .yellow, .green], id: \.self) { color in
+                    Circle().fill(color).frame(width: 3, height: 3)
+                }
+            }
+            RoundedRectangle(cornerRadius: 2).strokeBorder(detail)
+            HStack(spacing: 2) {
+                RoundedRectangle(cornerRadius: 2).strokeBorder(detail)
+                RoundedRectangle(cornerRadius: 2).strokeBorder(detail)
+            }
+        }
+        .padding(3)
+        .frame(width: 45, height: 40)
+        .background(dark ? Color(white: 0.045) : .white, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func setLoginItem(_ enabled: Bool) {
@@ -1628,18 +1658,23 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func appearanceOption(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func appearanceOption<Preview: View>(_ title: String, selected: Bool, action: @escaping () -> Void,
+                                                  @ViewBuilder preview: () -> Preview) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.title2.weight(.medium))
-                    .foregroundStyle(.white)
+                preview()
                     .frame(width: 76, height: 60)
                     .background {
-                        RoundedRectangle(cornerRadius: 12).fill(
-                            LinearGradient(colors: [.cyan, .blue, Color(red: 0, green: 0.31, blue: 0.71)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
+                        ZStack {
+                            color(dark: (5, 59, 110), light: (10, 120, 220))
+                            Ellipse().fill(color(dark: (3, 31, 71), light: (0, 95, 195)))
+                                .frame(width: 60, height: 80).rotationEffect(.degrees(36)).offset(x: -22, y: -12)
+                            Ellipse().fill(color(dark: (5, 79, 145), light: (15, 160, 252)))
+                                .frame(width: 78, height: 27).rotationEffect(.degrees(-38)).offset(y: 17)
+                        }
+                        .frame(width: 76, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)) }
                     }
                     .overlay {
                         if selected {
