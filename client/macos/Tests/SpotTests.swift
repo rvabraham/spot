@@ -83,7 +83,10 @@ final class SpotTests: XCTestCase {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let atlas = TerminalGlyphAtlas(device: device, fontSize: 16, cellSize: CGSize(width: 10, height: 22))
         let text = try XCTUnwrap(atlas.glyph("A", flags: 0))
-        let emoji = try XCTUnwrap(atlas.glyph("😀", flags: 0))
+        let emoji = try XCTUnwrap(atlas.glyph("😀", flags: 0, columns: 2))
+        let combined = try XCTUnwrap(atlas.glyph("A\u{301}", flags: 0))
+        XCTAssertEqual(combined.size.x, 10)
+        XCTAssertEqual(emoji.size.x, 20)
         XCTAssertFalse(text.color)
         XCTAssertTrue(emoji.color)
         XCTAssertEqual(atlas.texture(page: text.page, color: text.color).pixelFormat, .r8Unorm)
@@ -258,7 +261,7 @@ final class SpotTests: XCTestCase {
             try surface.append(stream.receive())
             rendered = ""
             var lastRow = -1
-            surface.forEachCell { _, row, text, _, _, _ in
+            surface.forEachCell { _, row, text, _, _, _, _ in
                 if lastRow != row { rendered += "\n"; lastRow = row }
                 rendered += text
             }
@@ -338,5 +341,11 @@ final class SpotTests: XCTestCase {
                                                       cellSize: CGSize(width: 8, height: 8), fontSize: 12,
                                                       origin: CGPoint(x: 2, y: 2), foreground: .white, background: .black)
         XCTAssertEqual(pixel(13, 5, in: pngFrame), [255, 0, 0, 255])
+
+        try surface.append(Data("\u{1b}[2;1HA\u{301}界".utf8))
+        var widths: [String: Int] = [:]
+        surface.forEachCell { _, _, text, _, _, _, width in widths[text] = width }
+        XCTAssertEqual(widths["A\u{301}"], 1)
+        XCTAssertEqual(widths["界"], 2)
     }
 }

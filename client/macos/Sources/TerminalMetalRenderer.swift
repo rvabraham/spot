@@ -166,6 +166,7 @@ final class TerminalMetalRenderer {
             atlas = (fontSize, cellSize, TerminalGlyphAtlas(device: device, fontSize: fontSize, cellSize: cellSize))
         }
         guard let glyphAtlas = atlas?.value else { throw SpotError.message("Missing terminal glyph atlas") }
+        glyphAtlas.beginFrame()
         let clear = Self.components(background)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -179,8 +180,8 @@ final class TerminalMetalRenderer {
             SIMD4(Float(origin.x + CGFloat(column) * cellSize.width),
                   Float(origin.y + CGFloat(row) * cellSize.height), Float(cellSize.width), Float(cellSize.height))
         }
-        var glyphCells: [(column: Int, row: Int, string: String, tint: NSColor, flags: UInt16)] = []
-        surface?.forEachCell { column, row, string, fg, bg, flags in
+        var glyphCells: [(column: Int, row: Int, string: String, tint: NSColor, flags: UInt16, columns: Int)] = []
+        surface?.forEachCell { column, row, string, fg, bg, flags, columns in
             let rect = bounds(column, row)
             guard rect.x < Float(target.width), rect.y < Float(target.height) else { return }
             let inverse = flags & 16 != 0
@@ -189,7 +190,7 @@ final class TerminalMetalRenderer {
             }
             guard !string.isEmpty, flags & 32 == 0 else { return }
             let tint = inverse ? (bg ?? background) : (fg ?? foreground)
-            glyphCells.append((column, row, string, tint, flags))
+            glyphCells.append((column, row, string, tint, flags, columns))
             let color = Self.components(tint)
             if flags & 0x700 != 0 {
                 cells.append(CellBackground(bounds: SIMD4(rect.x, rect.y + rect.w - 2, rect.z, 1), color: color))
@@ -217,10 +218,29 @@ final class TerminalMetalRenderer {
             default: append(SIMD4(rect.x, rect.y, 2, rect.w))
             }
         }
-        for glyph in glyphCells {
-            guard let entry = glyphAtlas.glyph(glyph.string, flags: glyph.flags) else { continue }
-            let underBlock = cursorStyle == GHOSTTY_CURSOR_STYLE_BLOCK &&
-                Int(cursor?.viewport_x ?? .max) == glyph.column && Int(cursor?.viewport_y ?? .max) == glyph.row
+        func blockCovers(column: Int, row: Int) -> Bool {
+            cursorStyle == GHOSTTY_CURSOR_STYLE_BLOCK &&
+                Int(cursor?.viewport_x ?? .max) == column && Int(cursor?.viewport_y ?? .max) == row
+        }
+        var glyphIndex = 0
+        while glyphIndex < glyphCells.count {
+            var glyph = glyphCells[glyphIndex]
+            glyphIndex += 1
+            let underBlock = blockCovers(column: glyph.column, row: glyph.row)
+            if glyph.columns == 1, glyph.string.utf8.count == 1, !underBlock {
+                let maxColumns = max(1, min(12, Int(1022 / cellSize.width)))
+                while glyphIndex < glyphCells.count, glyph.columns < maxColumns {
+                    let next = glyphCells[glyphIndex]
+                    guard next.row == glyph.row, next.column == glyph.column + glyph.columns,
+                          next.flags == glyph.flags, next.tint == glyph.tint,
+                          next.columns == 1, next.string.utf8.count == 1,
+                          !blockCovers(column: next.column, row: next.row) else { break }
+                    glyph.string += next.string
+                    glyph.columns += 1
+                    glyphIndex += 1
+                }
+            }
+            guard let entry = glyphAtlas.glyph(glyph.string, flags: glyph.flags, columns: glyph.columns) else { continue }
             var color = Self.components(underBlock ? background : glyph.tint)
             if glyph.flags & 4 != 0 { color.w *= 0.6 }
             let bytes = SIMD4<UInt8>(clamping: SIMD4<Int32>((color * 255).rounded(.toNearestOrAwayFromZero)))

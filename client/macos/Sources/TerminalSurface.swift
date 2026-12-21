@@ -143,7 +143,7 @@ final class TerminalSurface {
         onChange()
     }
 
-    func forEachCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16) -> Void) {
+    func forEachCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int) -> Void) {
         guard let terminal, let render, let iterator, let cells,
               ghostty_render_state_update(render, terminal) == GHOSTTY_SUCCESS else { return }
         var iteratorRef: GhosttyRenderStateRowIterator? = iterator
@@ -155,17 +155,36 @@ final class TerminalSurface {
             guard ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cellsRef) == GHOSTTY_SUCCESS else { break }
             var x = 0
             while ghostty_render_state_row_cells_next(cells) {
-                let text = buffer.withUnsafeMutableBufferPointer { pointer -> String in
-                    var utf8 = GhosttyBuffer(ptr: pointer.baseAddress, cap: pointer.count, len: 0)
-                    guard ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &utf8) == GHOSTTY_SUCCESS else { return "" }
-                    return String(decoding: pointer.prefix(utf8.len), as: UTF8.self)
+                func readGrapheme() -> (String, Int) {
+                    buffer.withUnsafeMutableBufferPointer { pointer in
+                        var utf8 = GhosttyBuffer(ptr: pointer.baseAddress, cap: pointer.count, len: 0)
+                        let result = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &utf8)
+                        if result == GHOSTTY_OUT_OF_SPACE { return ("", utf8.len) }
+                        guard result == GHOSTTY_SUCCESS else { return ("", 0) }
+                        return (String(decoding: pointer.prefix(utf8.len), as: UTF8.self), 0)
+                    }
+                }
+                var (text, required) = readGrapheme()
+                if required > buffer.count {
+                    buffer = [UInt8](repeating: 0, count: required)
+                    (text, _) = readGrapheme()
                 }
                 var fg = GhosttyColorRgb(), bg = GhosttyColorRgb()
                 let background = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil
                 let foreground = !text.isEmpty && ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil
                 var style = GhosttyStyle()
                 ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
-                if !text.isEmpty || background != nil || style.flags & 16 != 0 { draw(x, y, text, foreground, background, style.flags) }
+                if !text.isEmpty || background != nil || style.flags & 16 != 0 {
+                    var width = 1
+                    if !text.isEmpty {
+                        var raw = GhosttyCell()
+                        var wide = GHOSTTY_CELL_WIDE_NARROW
+                        if ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw) == GHOSTTY_SUCCESS,
+                           ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide) == GHOSTTY_SUCCESS,
+                           wide == GHOSTTY_CELL_WIDE_WIDE { width = 2 }
+                    }
+                    draw(x, y, text, foreground, background, style.flags, width)
+                }
                 x += 1
             }
             y += 1

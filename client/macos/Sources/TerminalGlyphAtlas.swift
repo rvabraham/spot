@@ -13,6 +13,7 @@ final class TerminalGlyphAtlas {
     private struct Key: Hashable {
         let text: String
         let style: UInt16
+        let columns: Int
     }
 
     private struct Page {
@@ -40,13 +41,21 @@ final class TerminalGlyphAtlas {
         color ? colorPages[page].texture : pages[page].texture
     }
 
-    func glyph(_ text: String, flags: UInt16) -> Entry? {
-        let key = Key(text: text, style: flags & 3)
+    func beginFrame() {
+        if pages.count + colorPages.count > 16 {
+            cache.removeAll(keepingCapacity: true)
+            pages.removeAll()
+            colorPages.removeAll()
+        }
+    }
+
+    func glyph(_ text: String, flags: UInt16, columns: Int = 1) -> Entry? {
+        let key = Key(text: text, style: flags & 3, columns: columns)
         if let existing = cache[key] { return existing }
         let defaultFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: flags & 1 == 0 ? .regular : .bold)
         let font = flags & 2 == 0 ? defaultFont : NSFontManager.shared.convert(defaultFont, toHaveTrait: .italicFontMask)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: NSColor.white
+            .font: font, .foregroundColor: NSColor.white, .ligature: 2
         ]))
         let textWidth = CTLineGetTypographicBounds(line, nil, nil, nil)
         let color = (CTLineGetGlyphRuns(line) as NSArray).contains { run in
@@ -54,7 +63,7 @@ final class TerminalGlyphAtlas {
             guard let font = attributes[kCTFontAttributeName] as? NSFont else { return false }
             return CTFontGetSymbolicTraits(font).rawValue & (1 << 13) != 0
         }
-        let width = max(1, Int(ceil(max(cellSize.width, textWidth))))
+        let width = max(1, Int(ceil(cellSize.width * CGFloat(columns))))
         let height = max(1, Int(ceil(cellSize.height)))
         let bytesPerRow = width * (color ? 4 : 1)
         let bitmapInfo = color ? CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
@@ -67,6 +76,9 @@ final class TerminalGlyphAtlas {
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(gray: 1, alpha: 1)
         context.setShouldSmoothFonts(false)
+        if textWidth > 0, textWidth > CGFloat(width) || text.utf8.count == columns && columns > 1 {
+            context.scaleBy(x: CGFloat(width) / textWidth, y: 1)
+        }
         context.textPosition = CGPoint(x: 0, y: max(0, -font.descender))
         CTLineDraw(line, context)
         let region = color ? Self.allocate(width: width, height: height, color: true, device: device, pages: &colorPages)
