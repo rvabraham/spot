@@ -78,15 +78,18 @@ func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
 	if socket, local := strings.CutPrefix(target.server, "unix://"); home.Endpoint != "" || t.server != "" || os.Getenv("SPOT_SERVER") != "" || (local && socketExists(socket)) {
 		if home.Endpoint != "" {
 			err = target.replayPairedHosts(cmd, root, home)
-		}
-		var raw json.RawMessage
-		if err == nil {
-			raw, err = target.callHostsStore(cmd, home, "hosts.list", nil)
-		}
-		if err != nil && (!errors.Is(err, errHomeUnreachable) || len(paired) == 0) {
-			return nil, err
-		}
-		if err == nil {
+			if err != nil && !errors.Is(err, errHomeUnreachable) {
+				return nil, err
+			}
+			response.Hosts, err = target.configuredHomeHosts(cmd, root, home)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			raw, err := target.callHostsStore(cmd, home, "hosts.list", nil)
+			if err != nil {
+				return nil, err
+			}
 			if err := json.Unmarshal(raw, &response); err != nil {
 				return nil, err
 			}
@@ -311,9 +314,12 @@ func (t *endpoint) hostsRemove(cmd *cobra.Command, label string) error {
 		}
 		return removeClientPairing(cmd, root, host.field("label"), true)
 	}
-	raw, err := t.changeHost(cmd, "hosts.remove", map[string]string{"id": host.field("id")})
+	raw, err := t.changeHost(cmd, "hosts.remove", host)
 	if err != nil {
 		return err
+	}
+	if raw == nil {
+		return nil
 	}
 	var result struct{ Removed bool }
 	if err := json.Unmarshal(raw, &result); err != nil {
@@ -365,20 +371,42 @@ func (t *endpoint) findHost(cmd *cobra.Command, label string) (hostRecord, error
 }
 
 func (t *endpoint) putHost(cmd *cobra.Command, host hostRecord) error {
-	_, err := t.changeHost(cmd, "hosts.put", map[string]hostRecord{"host": host})
+	_, err := t.changeHost(cmd, "hosts.put", host)
 	return err
 }
 
-func (t *endpoint) changeHost(cmd *cobra.Command, method string, input any) (json.RawMessage, error) {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
-	}
+func (t *endpoint) changeHost(cmd *cobra.Command, method string, host hostRecord) (json.RawMessage, error) {
 	target, home, err := t.hostsTarget()
 	if err != nil {
 		return nil, err
 	}
-	return target.callHostsStore(cmd, home, method, raw)
+	remove := method == "hosts.remove"
+	var input any = map[string]hostRecord{"host": host}
+	if remove {
+		input = heldHostRemoval{ID: host.field("id")}
+	} else if home.Endpoint != "" && host.field("id") == "" {
+		if name, _ := os.Hostname(); name != "" {
+			host.set("added_from", name)
+		}
+	}
+	if home.Endpoint != "" && !remove && host.field("id") == "" {
+		root, err := serverStateRoot("")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := target.configuredHomeHosts(cmd, root, home); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	result, err := target.callHostsStore(cmd, home, method, raw)
+	if home.Endpoint != "" && errors.Is(err, errHomeUnreachable) {
+		return nil, t.holdHomeHost(cmd, home, host, remove)
+	}
+	return result, err
 }
 
 type hostsCheckJSONAttempt struct {

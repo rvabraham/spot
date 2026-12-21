@@ -96,6 +96,13 @@ func (t *endpoint) pairEndpoint() endpoint {
 	return local
 }
 
+func (t *endpoint) pairInvocation(cmd *cobra.Command) string {
+	if !cmd.Flags().Changed("server") && os.Getenv("SPOT_SERVER") == "" {
+		return "spot"
+	}
+	return t.networkInvocation()
+}
+
 func (t *endpoint) joinPairedServer(cmd *cobra.Command, link, label string) error {
 	if err := devicepolicy.Current().AllowPairing(); err != nil {
 		return fmt.Errorf("pairing is turned off by this machine's device policy: %w", err)
@@ -109,6 +116,10 @@ func (t *endpoint) joinPairedServer(cmd *cobra.Command, link, label string) erro
 		return err
 	})
 	if err != nil {
+		var invalid devicepair.InvalidLinkError
+		if errors.As(err, &invalid) {
+			return withExitStatus(2, err)
+		}
 		return err
 	}
 	if err := t.syncPairedLabel(cmd, root, peer.Label); err != nil {
@@ -141,7 +152,7 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 	}
 	stdin, ok := cmd.InOrStdin().(*os.File)
 	if noWait || !ok || !(systemWorldEnv{}).IsTerminal(stdin) {
-		cmdPrefix := t.networkInvocation()
+		cmdPrefix := t.pairInvocation(cmd)
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Run this on the other device:\n\n  spot pair %s\n\nThe link pairs one device, and works until %s.\nWhen the device asks, see its code with '%s pair list', and answer with '%s pair confirm CODE' or '%s pair reject CODE'.\n", shellQuote(invite.Link), invite.Pairing.OpenUntil.Local().Format("15:04"), cmdPrefix, cmdPrefix, cmdPrefix)
 		return err
 	}
@@ -150,7 +161,7 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 		defer cancel()
 		_, _ = t.invokeAPI(ctx, "", "server.pairing.close", nil)
 	}()
-	qr, err := renderQRCode(invite.Link)
+	qr, err := renderQRCode(invite.Link, colorEnabled(t.color, t.env, cmd.OutOrStdout()))
 	if err != nil {
 		return err
 	}
@@ -240,7 +251,7 @@ func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSO
 			}
 		}
 		if len(status.Devices) == 0 {
-			_, err = fmt.Fprintf(out, "\nNo devices are paired. Pair one with: %s pair\n", t.networkInvocation())
+			_, err = fmt.Fprintf(out, "\nNo devices are paired. Pair one with: %s pair\n", t.pairInvocation(cmd))
 			return err
 		}
 		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)

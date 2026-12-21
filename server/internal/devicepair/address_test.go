@@ -2,12 +2,40 @@ package devicepair
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/tailscale/tailcat"
 	"tailscale.com/types/key"
 )
+
+func TestRelayCacheRead(t *testing.T) {
+	dir := t.TempDir()
+	valid := relayEntry{ID: 1002, Name: "fixture", Host: "relay.example", State: "active"}
+	cache := relayCache{URL: relayListURL, FetchedAt: time.Now().UTC(),
+		List: relayList{MaxAgeSeconds: 60, Relays: []relayEntry{valid, {ID: 0, Host: "ignored.example"}}}}
+	raw, err := json.Marshal(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "relay-list.json"), raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fetchRelays(t.Context(), dir)
+	if err != nil || !slices.Equal(got, []relayEntry{valid}) {
+		t.Fatalf("relays: %v (%v)", got, err)
+	}
+}
+
+func TestInvitationLinkEscapesName(t *testing.T) {
+	if got := invitationLink("rxaddress", "Lab + Name", "token"); got != "rex://pair?a=rxaddress&n=Lab%20%2B%20Name&t=token" {
+		t.Fatalf("link: %s", got)
+	}
+}
 
 func TestPairingAddress(t *testing.T) {
 	keys := tailcat.NewPrivateKey()

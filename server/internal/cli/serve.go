@@ -327,7 +327,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		name, _ := devicepair.Principal(r.Context())
 		handler.ServeHTTP(w, r.WithContext(control.SetPairedPrincipal(r.Context(), name)))
 	})
-	pairing, err := devicepair.New(ctx, netState, pairedHandler, func() error { return devicepolicy.Current().AllowPairing() })
+	pairing, err := devicepair.New(ctx, netState, "unix://"+socket, pairedHandler, func() error { return devicepolicy.Current().AllowPairing() })
 	if err != nil {
 		return err
 	}

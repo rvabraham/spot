@@ -102,6 +102,19 @@ func TestTailscaleCommands(t *testing.T) {
 	if out, err := run("", "pair"); err != nil || !strings.Contains(out, "▀") || !strings.Contains(out, "https://demo.tail.test") {
 		t.Fatalf("pair: expected address and QR code; error: %v", err)
 	}
+	if out, err := run("", "pair", "--color", "always"); err != nil ||
+		!strings.Contains(out, "\x1b[38;5;231m█\x1b[38;5;16;48;5;231m") {
+		t.Fatalf("pair: expected the color QR quiet-zone styling; error: %v", err)
+	}
+}
+
+func TestPairLinkWithoutAddressUsage(t *testing.T) {
+	var stderr bytes.Buffer
+	app := App{IO: IO{Stderr: &stderr}}
+	err := app.Run(t.Context(), "spot", []string{"--color", "never", "pair", "rex://pair"})
+	if ExitStatus(err) != 2 || !strings.Contains(stderr.String(), "Error: not a valid Spot pairing link: it has no server address. Copy the whole link again from the server\n\nUsage:") {
+		t.Fatalf("missing address: %q (%v)", stderr.String(), err)
+	}
 }
 
 func TestPairOverSSH(t *testing.T) {
@@ -276,6 +289,80 @@ func TestPairedHostsReplayWhenHomeReturns(t *testing.T) {
 	}
 	if pending, err := os.ReadDir(pairedHostChangesDir(root, home)); err != nil || len(pending) != 0 {
 		t.Fatalf("successful change was not cleared: %v, %v", pending, err)
+	}
+}
+
+func TestOrdinaryHostsReplayWhenHomeReturns(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	store.SetUnixStatus("/fixture", "fixture-home")
+	var offline atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var stdout, stderr bytes.Buffer
+	app := App{IO: IO{Stdout: &stdout, Stderr: &stderr}}
+	run := func(args ...string) string {
+		t.Helper()
+		stdout.Reset()
+		if err := app.Run(t.Context(), "spot", args); err != nil {
+			t.Fatal(err)
+		}
+		return stdout.String()
+	}
+	run("home", "set", srv.URL, "--label", "home")
+	run("hosts", "add", "edit", "https://edit.example")
+	run("hosts", "add", "remove", "https://remove.example")
+	run("hosts", "--json")
+	offline.Store(true)
+	if got := run("hosts", "add", "added", "https://added.example"); got != "home is not reachable. Holding \"added\" on this machine. It will be sent to home the next time spot hosts can reach it.\n" {
+		t.Fatalf("offline notice: %q", got)
+	}
+	run("hosts", "edit", "edit", "--label", "changed")
+	run("hosts", "remove", "remove")
+	list := func(args ...string) {
+		t.Helper()
+		var hosts []hostRecord
+		raw := run(args...)
+		if err := json.Unmarshal([]byte(raw), &hosts); err != nil || len(hosts) != 2 {
+			t.Fatalf("hosts: %s (%v)", raw, err)
+		}
+		labels := map[string]bool{hosts[0].field("label"): true, hosts[1].field("label"): true}
+		if !labels["added"] || !labels["changed"] {
+			t.Fatalf("hosts: %s", raw)
+		}
+	}
+	list("hosts", "--json")
+	dir := filepath.Join(state, "spot", "homes", "fixture-home", "hosts")
+	for _, path := range []string{filepath.Join(dir, homeHostsWaitingFile), filepath.Join(dir, "..", ".lock")} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("private queue file %s: %v (%v)", path, info, err)
+		}
+	}
+	waiting, err := readHomeHostsFile(dir, homeHostsWaitingFile)
+	if err != nil || len(waiting.Entries) != 2 || len(waiting.Removals) != 1 {
+		t.Fatalf("waiting: %+v (%v)", waiting, err)
+	}
+	offline.Store(false)
+	stderr.Reset()
+	list("hosts", "--json")
+	if got := stderr.String(); got != "Sent 3 held changes to home.\n" {
+		t.Fatalf("replay notice: %q", got)
+	}
+	list("-S", srv.URL, "hosts", "--json")
+	if _, err := os.Stat(filepath.Join(dir, homeHostsWaitingFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("waiting file was not cleared: %v", err)
 	}
 }
 

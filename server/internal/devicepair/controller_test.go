@@ -81,6 +81,7 @@ func TestRexPairingRecord(t *testing.T) {
 }
 
 func TestPairingConfirmationAndRevocation(t *testing.T) {
+	const endpoint = "unix:///run/spot.sock"
 	var denied atomic.Bool
 	root := t.TempDir()
 	allowed := func() error {
@@ -89,7 +90,7 @@ func TestPairingConfirmationAndRevocation(t *testing.T) {
 		}
 		return nil
 	}
-	c, err := New(t.Context(), root, nil, allowed)
+	c, err := New(t.Context(), root, endpoint, nil, allowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +138,11 @@ func TestPairingConfirmationAndRevocation(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&last); err != nil || last.State != "allowed" || !res.Close {
 		t.Fatalf("approval not sent: %v", err)
 	}
-	info, err := os.Stat(filepath.Join(root, "pairing", "server.json"))
+	info, err := os.Stat(filepath.Join(serverPairingDir(root, endpoint), "devices.json"))
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("private state is missing or has the wrong mode: %v", err)
 	}
-	c, err = New(t.Context(), root, nil, allowed)
+	c, err = New(t.Context(), root, endpoint, nil, allowed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestPairingConfirmationAndRevocation(t *testing.T) {
 }
 
 func TestPairingCloseReportsPreviousState(t *testing.T) {
-	c, err := New(t.Context(), t.TempDir(), nil, func() error { return nil })
+	c, err := New(t.Context(), t.TempDir(), "unix:///run/spot.sock", nil, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,7 +55,7 @@ type decision struct {
 
 type Controller struct {
 	mu           sync.Mutex
-	path         string
+	dir          string
 	ctx          context.Context
 	allowed      func() error
 	handler      http.Handler
@@ -70,14 +70,16 @@ type Controller struct {
 	decisions    map[key.NodePublic]decision
 }
 
-func New(ctx context.Context, root string, handler http.Handler, allowed func() error) (*Controller, error) {
+func New(ctx context.Context, root, endpoint string, handler http.Handler, allowed func() error) (*Controller, error) {
+	dir := serverPairingDir(root, endpoint)
+	state, err := loadServerPairing(root, dir)
+	if err != nil {
+		return nil, err
+	}
 	c := &Controller{
-		path: filepath.Join(root, "pairing", "server.json"), ctx: ctx, handler: handler, allowed: allowed,
+		dir: dir, state: state, ctx: ctx, handler: handler, allowed: allowed,
 		connections: make(map[key.NodePublic]map[net.Conn]struct{}),
 		decisions:   make(map[key.NodePublic]decision),
-	}
-	if err := readPrivate(c.path, &c.state); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
 	}
 	return c, nil
 }
@@ -129,13 +131,13 @@ func (c *Controller) startLocked() error {
 	start, stop := context.WithTimeout(ctx, 8*time.Second)
 	defer stop()
 	if c.state.RelayID == 0 || tc.Region == nil {
-		relays, err := fetchRelays(start)
+		relays, err := fetchRelays(start, c.dir)
 		if err != nil {
 			cancel()
 			return err
 		}
 		for _, relay := range relays {
-			if relay.State == "active" {
+			if c.state.RelayID != 0 && relay.ID == c.state.RelayID || c.state.RelayID == 0 && relay.State == "active" {
 				tc.Region, c.state.RelayID = relay.region(), relay.ID
 				break
 			}
@@ -157,7 +159,9 @@ func (c *Controller) startLocked() error {
 			err = errors.New("pairing transport did not provide a relay region")
 		} else {
 			c.state.RelayRegion = tc.Region
-			err = writePrivate(c.path, &c.state)
+			err = writeFormattedPrivate(filepath.Join(c.dir, "tunnel.json"), tunnelFile{
+				Key: c.state.Key, PSK: c.state.PSK, Relays: []uint16{c.state.RelayID},
+			}, true)
 		}
 	}
 	if err != nil {
@@ -321,7 +325,7 @@ func (c *Controller) decide(selector string, accept bool) (server.ServerPairingS
 		next.Devices = append(slices.Clone(next.Devices), Device{pending.peer, server.ServerPairingDevice{
 			ID: pending.status.DeviceID, Name: pending.status.Name, PairedAt: time.Now().UTC(),
 		}})
-		if err := writePrivate(c.path, &next); err != nil {
+		if err := writePairedDevices(c.dir, next.Devices); err != nil {
 			return c.statusLocked(), err
 		}
 		c.state = next
@@ -366,7 +370,7 @@ func (c *Controller) PairingRemove(_ context.Context, selector string) (server.S
 	peer := c.state.Devices[index].Key
 	next := c.state
 	next.Devices = slices.Delete(slices.Clone(next.Devices), index, index+1)
-	if err := writePrivate(c.path, &next); err != nil {
+	if err := writePairedDevices(c.dir, next.Devices); err != nil {
 		return c.statusLocked(), err
 	}
 	c.state = next

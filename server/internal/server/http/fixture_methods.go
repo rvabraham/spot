@@ -33,12 +33,13 @@ type fixtureState struct {
 }
 
 type fixturePrincipal struct {
-	Kind      string `json:"kind"`
-	Transport string `json:"transport"`
-	Display   string `json:"display"`
-	UID       *int   `json:"uid,omitempty"`
-	GID       *int   `json:"gid,omitempty"`
-	PID       *int   `json:"pid,omitempty"`
+	Kind       string `json:"kind"`
+	Transport  string `json:"transport"`
+	Display    string `json:"display"`
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	UID        *int   `json:"uid,omitempty"`
+	GID        *int   `json:"gid,omitempty"`
+	PID        *int   `json:"pid,omitempty"`
 }
 
 var localPrincipal = fixturePrincipal{Kind: "anonymous", Transport: "tcp", Display: "anonymous"}
@@ -64,7 +65,8 @@ func SetPeerPrincipal(ctx context.Context, conn net.Conn) context.Context {
 	if uid, gid, pid, ok := unixPeer(conn); ok {
 		return context.WithValue(ctx, fixturePrincipalKey{}, fixturePrincipal{
 			Kind: "peer", Transport: "unix", Display: fmt.Sprintf("uid %d", uid),
-			UID: &uid, GID: &gid, PID: &pid,
+			RemoteAddr: conn.RemoteAddr().String(),
+			UID:        &uid, GID: &gid, PID: &pid,
 		})
 	}
 	return ctx

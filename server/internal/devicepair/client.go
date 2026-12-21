@@ -29,6 +29,13 @@ type Peer struct {
 	Label   string
 	address tailcat.Addr
 	key     key.NodePrivate
+	root    string
+}
+
+type InvalidLinkError string
+
+func (e InvalidLinkError) Error() string {
+	return "not a valid Spot pairing link: " + string(e) + ". Copy the whole link again from the server"
 }
 
 type peerFile struct {
@@ -61,6 +68,9 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 	}
 	query := u.Query()
 	address, token, name := tailcat.Addr(query.Get("a")), query.Get("t"), query.Get("n")
+	if address == "" {
+		return Peer{}, InvalidLinkError("it has no server address")
+	}
 	parsed, err := parseAddress(string(address))
 	tokenBytes, tokenErr := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil || tokenErr != nil || len(tokenBytes) != 16 || len(token) != 22 || !validLabel(name) {
@@ -72,7 +82,7 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 	if !validLabel(label) {
 		return Peer{}, errors.New("invalid host label")
 	}
-	p := Peer{Label: label, address: address, key: key.NewNode()}
+	p := Peer{Label: label, address: address, key: key.NewNode(), root: root}
 	node := parsed.info.ServerPublic.UntypedHexString()
 	if old, err := Lookup(root, label); err == nil {
 		oldAddress, err := parseAddress(string(old.address))
@@ -136,7 +146,7 @@ poll:
 		}
 	}
 	record := pairingFile{Address: address, DeviceKey: p.key, PairedAt: time.Now().UTC(), ServerName: name}
-	if err := writePrivate(pairingPath(root, node), &record); err != nil {
+	if err := writeFormattedPrivate(pairingPath(root, node), &record, true); err != nil {
 		return Peer{}, err
 	}
 	saved := peerFile{Label: label, Node: node, AddedFrom: device}
@@ -209,9 +219,9 @@ func Lookup(root, label string) (Peer, error) {
 		if err != nil || address.info.ServerPublic.UntypedHexString() != saved.Node || record.DeviceKey.IsZero() {
 			return Peer{}, errors.New("invalid paired server record")
 		}
-		return Peer{Label: saved.Label, address: record.Address, key: record.DeviceKey}, nil
+		return Peer{Label: saved.Label, address: record.Address, key: record.DeviceKey, root: root}, nil
 	}
-	return Peer{Label: saved.Label, address: saved.Address, key: saved.Key}, nil
+	return Peer{Label: saved.Label, address: saved.Address, key: saved.Key, root: root}, nil
 }
 
 func (p Peer) HTTPClient() (*http.Client, func()) {
@@ -236,7 +246,7 @@ func (p Peer) HTTPClient() (*http.Client, func()) {
 				return tc.DialTCPPort(ctx, 80)
 			}
 			defer mu.Unlock()
-			addresses, err := transportAddresses(ctx, p.address)
+			addresses, err := p.transportAddresses(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -272,7 +282,8 @@ func (p Peer) HTTPClient() (*http.Client, func()) {
 		}
 }
 
-func transportAddresses(ctx context.Context, address tailcat.Addr) ([]tailcat.Addr, error) {
+func (p Peer) transportAddresses(ctx context.Context) ([]tailcat.Addr, error) {
+	address := p.address
 	if strings.HasPrefix(string(address), "tc") {
 		return []tailcat.Addr{address}, nil
 	}
@@ -282,7 +293,11 @@ func transportAddresses(ctx context.Context, address tailcat.Addr) ([]tailcat.Ad
 	}
 	req, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	relays, err := fetchRelays(req)
+	dir := ""
+	if p.root != "" {
+		dir = filepath.Join(p.root, "relay-list")
+	}
+	relays, err := fetchRelays(req, dir)
 	if err != nil {
 		return nil, err
 	}
