@@ -74,7 +74,7 @@ struct NativeTerminalView: NSViewRepresentable {
             workspace?.terminal("resize", pane: pane.id, args: geometry)
         }
         view.wantsFocus = focused && !workspace.palette && !workspace.activityVisible
-        view.needsDisplay = true
+        view.invalidateFrame()
         view.needsLayout = true
     }
 }
@@ -114,6 +114,7 @@ final class PlatformRenderView: NSView {
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var resize: (([String: Int]) -> Void)?
+    var observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)?
     var wantsFocus = false {
         didSet {
             guard wantsFocus && !oldValue else { return }
@@ -129,6 +130,7 @@ final class PlatformRenderView: NSView {
     var focusFollowsMouse = false
     private var focusTracking: NSTrackingArea?
     private var renderer: TerminalMetalRenderer?
+    private var framePending = false
     private var resizeUpdatePending = false
     private var cursorTimer: Timer?
     private var cursorBlinkVisible = true
@@ -136,7 +138,6 @@ final class PlatformRenderView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -174,10 +175,10 @@ final class PlatformRenderView: NSView {
                                                    name: NSWindow.didResignKeyNotification, object: window)
         }
         if wantsFocus { window?.makeFirstResponder(self) }
-        needsDisplay = true
+        invalidateFrame()
     }
 
-    @objc private func windowFocusChanged(_ notification: Notification) { needsDisplay = true }
+    @objc private func windowFocusChanged(_ notification: Notification) { invalidateFrame() }
 
     private func updateCursorTimer(blinking: Bool) {
         if cursorTimer == nil, let delay = Self.cursorBlinkDelay(blinking: blinking, visible: cursorBlinkVisible) {
@@ -185,7 +186,7 @@ final class PlatformRenderView: NSView {
                 guard let self else { return }
                 self.cursorTimer = nil
                 self.cursorBlinkVisible.toggle()
-                self.needsDisplay = true
+                self.invalidateFrame()
                 self.updateCursorTimer(blinking: self.cursorShouldBlink)
             }
             cursorTimer = timer
@@ -204,13 +205,18 @@ final class PlatformRenderView: NSView {
     func resetCursorBlink() {
         updateCursorTimer(blinking: false)
         updateCursorTimer(blinking: cursorShouldBlink)
-        needsDisplay = true
+        invalidateFrame()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         needsLayout = true
-        needsDisplay = true
+        invalidateFrame()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        invalidateFrame()
     }
 
     override func makeBackingLayer() -> CALayer {
@@ -224,6 +230,7 @@ final class PlatformRenderView: NSView {
 
     override func layout() {
         super.layout()
+        invalidateFrame()
         guard let geometry = gridGeometry else { return }
         DispatchQueue.main.async { [weak self] in self?.resize?(geometry) }
     }
@@ -237,12 +244,23 @@ final class PlatformRenderView: NSView {
                         "cell_width_px": Int(cell.width * scale), "cell_height_px": Int(cell.height * scale)]
     }
 
-    override func updateLayer() {
-        guard let window, let layer = layer as? CAMetalLayer, let device = layer.device,
+    func invalidateFrame() {
+        guard window != nil, !framePending else { return }
+        framePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.framePending = false
+            self.renderFrame()
+        }
+    }
+
+    private func renderFrame() {
+        guard let window, window.isVisible, let layer = layer as? CAMetalLayer, let device = layer.device,
               bounds.width > 0, bounds.height > 0 else { return }
         let scale = window.backingScaleFactor
         layer.contentsScale = scale
-        layer.drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
+        let drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
+        if layer.drawableSize != drawableSize { layer.drawableSize = drawableSize }
         do {
             if renderer == nil { renderer = try TerminalMetalRenderer(device: device, pixelFormat: layer.pixelFormat) }
             guard let renderer, let drawable = layer.nextDrawable() else { return }
@@ -268,13 +286,14 @@ final class PlatformRenderView: NSView {
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
-                                                cometEnabled: cometEnabled, fontOptions: fontOptions)
+                                                cometEnabled: cometEnabled, fontOptions: fontOptions,
+                                                observeDrawable: observeDrawable)
             updateCursorTimer(blinking: cursorShouldBlink)
             if animating && !resizeUpdatePending {
                 resizeUpdatePending = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
                     self?.resizeUpdatePending = false
-                    self?.needsDisplay = true
+                    self?.invalidateFrame()
                 }
             }
         } catch {

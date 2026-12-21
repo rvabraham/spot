@@ -100,6 +100,7 @@ struct SpotApp: App {
     @State private var didOpenWorkspace = false
     @State private var settingsDestination = SettingsDestination.general
     @State private var aboutWorkspaceFrame: CGRect?
+    @State private var additionalWindows: [UUID: Workspace] = [:]
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.workspace) private var focusedWorkspace
 
@@ -159,7 +160,7 @@ struct SpotApp: App {
             CommandGroup(replacing: .newItem) {
                 menuAction("New Session", "session.new", shortcut: "cmd+n")
                 Button("New Window") {
-                    if activeWorkspace.currentSession == nil || workspace.window?.isVisible != true {
+                    if activeWorkspace.currentSession == nil || activeWorkspace.window?.isVisible != true {
                         openWindow(id: "workspace")
                     }
                     else { activeWorkspace.perform("client.window.new") }
@@ -223,8 +224,13 @@ struct SpotApp: App {
             }
         }
 
-        WindowGroup("Spot", id: "additional-workspace") {
-            AdditionalWorkspace(primary: workspace, content: workspaceContent)
+        WindowGroup("Spot", id: "additional-workspace", for: UUID.self) { id in
+            if let key = id.wrappedValue, let target = additionalWindows[key] {
+                workspaceContent(target)
+                    .onDisappear { additionalWindows.removeValue(forKey: key) }
+            } else {
+                AdditionalWorkspace(primary: workspace, content: workspaceContent)
+            }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 720)
@@ -292,7 +298,14 @@ struct SpotApp: App {
                 notifications.reopenWorkspace = { openWindow(id: "workspace") }
                 target.fontSize = fontSize
                 target.openSettings = showSettings
-                target.openNewWindow = { openWindow(id: "additional-workspace") }
+                target.openNewWindow = { [weak target] in
+                    guard let target else { return }
+                    let id = UUID()
+                    let next = Workspace(remoteHosts: target.remoteHosts)
+                    next.start(sharingLocalServerWith: target)
+                    additionalWindows[id] = next
+                    openWindow(id: "additional-workspace", value: id)
+                }
                 target.deliverTerminalNotification = notifications.deliver
                 target.deliverActivityEffects = notifications.deliverEffects
             }
