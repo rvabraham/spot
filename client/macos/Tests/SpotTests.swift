@@ -554,6 +554,8 @@ final class SpotTests: XCTestCase {
     func testPaneHeaderHeightPreservesCompactDensity() {
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: true), 18)
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: false), 28)
+        XCTAssertEqual(WorkspaceView.paneHeaderTerminalGap(compact: true), 0)
+        XCTAssertEqual(WorkspaceView.paneHeaderTerminalGap(compact: false), 3)
     }
 
     func testRightLayoutReservesTrafficLightSpaceForTheLeadingOrZoomedPane() {
