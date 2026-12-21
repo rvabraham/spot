@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -42,7 +45,33 @@ func (t *endpoint) newServerStatusCommand() *cobra.Command {
 }
 
 func (t *endpoint) serverStatus(cmd *cobra.Command, asJSON bool) error {
-	raw, err := t.readServerStatus(cmd)
+	resolved := *t
+	var state string
+	if runtime.GOOS == "darwin" && resolved.server == "" {
+		resolved.server = os.Getenv("SPOT_SERVER")
+		if resolved.server == "" {
+			var err error
+			state, err = serverStateRoot("")
+			if err != nil {
+				return err
+			}
+			resolved.server = "unix://" + filepath.Join(state, "server.sock")
+		}
+	}
+	raw, err := resolved.readServerStatus(cmd)
+	if missingServerSocket(err) && state != "" && resolved.autostart() {
+		if err := os.MkdirAll(state, 0700); err != nil {
+			return err
+		}
+		if err := requirePrivateDirectory(state); err != nil {
+			return err
+		}
+		opts := defaultServerStartOptions()
+		opts.stateDir = state
+		ctx, cancel := context.WithTimeout(cmd.Context(), resolved.timeout)
+		defer cancel()
+		raw, err = startServerAndReadStatus(ctx, strings.TrimPrefix(resolved.server, "unix://"), opts)
+	}
 	if err != nil {
 		return err
 	}
@@ -53,7 +82,7 @@ func (t *endpoint) serverStatus(cmd *cobra.Command, asJSON bool) error {
 	if err := json.Unmarshal(raw, &report); err != nil {
 		return err
 	}
-	return renderServerStatus(cmd.OutOrStdout(), t.server, report)
+	return renderServerStatus(cmd.OutOrStdout(), resolved.server, report)
 }
 
 func (t *endpoint) readServerStatus(cmd *cobra.Command) (json.RawMessage, error) {
