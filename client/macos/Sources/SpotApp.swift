@@ -101,6 +101,7 @@ struct SpotApp: App {
     @AppStorage(NotificationPreference.badge) private var notificationBadge = true
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
     @State private var didOpenWorkspace = false
+    @State private var firstRunOnboarding = SpotOnboarding.isRequested(in: ProcessInfo.processInfo.arguments)
     @State private var settingsDestination = SettingsDestination.general
     @State private var aboutWorkspaceFrame: CGRect?
     @State private var additionalWindows: [UUID: Workspace] = [:]
@@ -139,27 +140,32 @@ struct SpotApp: App {
     }
 
     var body: some Scene {
-        Window("Spot", id: "workspace") {
-            workspaceContent(workspace)
-                .onOpenURL { url in
-                    guard let id = WorkspaceSessionLink.sessionID(from: url) else { return }
-                    pendingSessionLink = id
-                    openPendingSessionLink()
-                }
-                .onChange(of: workspace.currentSession) { _, _ in openPendingSessionLink() }
-                .onChange(of: workspace.sessions.map(\.id)) { _, _ in openPendingSessionLink() }
-                .onAppear {
-                    appUpdates.start()
-                    quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
-                    quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
-                    if !showWindowAtLaunch && !didOpenWorkspace {
-                        DispatchQueue.main.async { workspace.window?.orderOut(nil) }
+        Window(firstRunOnboarding ? SpotOnboarding.windowTitle : "Spot", id: "workspace") {
+            if firstRunOnboarding {
+                SpotOnboarding(appearance: $appearance, showSettings: showSettings) { firstRunOnboarding = false }
+                    .preferredColorScheme(appearance.colorScheme)
+            } else {
+                workspaceContent(workspace)
+                    .onOpenURL { url in
+                        guard let id = WorkspaceSessionLink.sessionID(from: url) else { return }
+                        pendingSessionLink = id
+                        openPendingSessionLink()
                     }
-                    didOpenWorkspace = true
-                }
+                    .onChange(of: workspace.currentSession) { _, _ in openPendingSessionLink() }
+                    .onChange(of: workspace.sessions.map(\.id)) { _, _ in openPendingSessionLink() }
+                    .onAppear {
+                        appUpdates.start()
+                        quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
+                        quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
+                        if !didOpenWorkspace && !showWindowAtLaunch {
+                            DispatchQueue.main.async { workspace.window?.orderOut(nil) }
+                        }
+                        didOpenWorkspace = true
+                    }
+            }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1040, height: 720)
+        .defaultSize(width: firstRunOnboarding ? 1120 : 1040, height: firstRunOnboarding ? 760 : 720)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Spot") {
@@ -179,6 +185,9 @@ struct SpotApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { showSettings(.general) }
                     .keyboardShortcut(menuShortcut("client.settings", "cmd+,"))
+            }
+            CommandGroup(after: .help) {
+                menuAction("Open Onboarding Session…", "client.onboarding")
             }
             CommandGroup(replacing: .newItem) {
                 menuAction("New Session", "session.new", shortcut: "cmd+n")
@@ -261,6 +270,13 @@ struct SpotApp: App {
         .defaultSize(width: 1040, height: 720)
         .commandsRemoved()
 
+        Window(SpotOnboarding.windowTitle, id: "onboarding") {
+            SpotOnboardingWindow(appearance: $appearance, showSettings: showSettings)
+                .preferredColorScheme(appearance.colorScheme)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1120, height: 760)
+
         Window("Settings", id: "settings") {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize,
                              remoteHosts: workspace.remoteHosts, serverStatus: workspace.localServerStatus,
@@ -326,6 +342,7 @@ struct SpotApp: App {
                 target.fontSize = fontSize
                 target.openSettings = showSettings
                 target.appUpdates = appUpdates
+                target.openOnboarding = { openWindow(id: "onboarding") }
                 target.toggleQuickTerminal = toggleQuickTerminal
                 target.openNewWindow = { [weak target] in
                     guard let target else { return }
@@ -347,6 +364,7 @@ struct SpotApp: App {
             target.fontSize = fontSize
             target.openSettings = showSettings
             target.appUpdates = appUpdates
+            target.openOnboarding = { openWindow(id: "onboarding") }
             target.toggleQuickTerminal = toggleQuickTerminal
             target.deliverTerminalNotification = notifications.deliver
             target.deliverActivityEffects = notifications.deliverEffects
@@ -359,6 +377,20 @@ struct SpotApp: App {
         else { return }
         self.pendingSessionLink = nil
         workspace.switchSession(session.id)
+    }
+}
+
+private struct SpotOnboardingWindow: View {
+    @Binding var appearance: SpotAppearance
+    let showSettings: (SettingsDestination) -> Void
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        SpotOnboarding(appearance: $appearance, showSettings: showSettings) {
+            openWindow(id: "workspace")
+            dismissWindow(id: "onboarding")
+        }
     }
 }
 

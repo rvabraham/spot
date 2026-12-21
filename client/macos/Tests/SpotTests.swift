@@ -45,6 +45,24 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testOnboardingFlagAndPaletteAction() {
+        XCTAssertFalse(SpotOnboarding.isRequested(in: ["Spot"]))
+        XCTAssertTrue(SpotOnboarding.isRequested(in: ["Spot", "--onboarding-first-run"]))
+        XCTAssertEqual(SpotOnboarding.Step.welcome.next, .appearance)
+        XCTAssertEqual(SpotOnboarding.Step.ready.previous, .remote)
+        XCTAssertNil(SpotOnboarding.Step.ready.next)
+        let workspace = Workspace()
+        XCTAssertFalse(workspace.supports("client.onboarding"))
+        var opened = false
+        workspace.openOnboarding = { opened = true }
+        workspace.palette = true
+        XCTAssertTrue(workspace.perform("client.onboarding"))
+        XCTAssertTrue(opened)
+        XCTAssertFalse(workspace.palette)
+        creditPaletteEffects("client.onboarding")
+    }
+
+    @MainActor
     func testWorkspaceGlassSwitchesWindowCompositing() {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 420),
                               styleMask: .titled, backing: .buffered, defer: true)
