@@ -99,6 +99,7 @@ struct SpotApp: App {
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
     @State private var didOpenWorkspace = false
     @State private var settingsDestination = SettingsDestination.general
+    @State private var aboutWorkspaceFrame: CGRect?
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.workspace) private var focusedWorkspace
 
@@ -146,7 +147,10 @@ struct SpotApp: App {
         .defaultSize(width: 1040, height: 720)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About Spot") { openWindow(id: "about") }
+                Button("About Spot") {
+                    aboutWorkspaceFrame = activeWorkspace.window?.frame
+                    openWindow(id: "about")
+                }
             }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { showSettings(.general) }
@@ -247,26 +251,29 @@ struct SpotApp: App {
         .defaultSize(width: 740, height: 520)
 
         Window("About Spot", id: "about") {
-            VStack(spacing: 7) {
+            VStack(spacing: 3) {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable().frame(width: 64, height: 64)
+                    .resizable().frame(width: 72, height: 72)
                     .accessibilityLabel("Spot icon")
-                    .padding(.bottom, 7)
+                    .padding(.bottom, 9)
                 Text("Spot").font(.headline)
+                    .padding(.bottom, 3)
                 Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development")")
                 if let version = Bundle(url: ServerVersions.bundledHelper(in: .main))?
                     .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                    Text("Bundled Spot Server \(version)").foregroundStyle(.secondary)
+                    Text("Spot Server \(version)").foregroundStyle(.secondary)
                 }
                 Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
                 Button("Copy Version Info", systemImage: "document.on.clipboard") {
                     workspace.perform("client.version.copy")
                 }
-                .padding(.top, 6)
+                .controlSize(.small)
+                .padding(.top, 8)
             }
             .font(.system(size: 12))
-            .frame(width: 280, height: 244)
+            .frame(width: 280, height: 212, alignment: .top)
             .background(Color(nsColor: .windowBackgroundColor))
+            .background(AboutWindowAnchor(workspaceFrame: aboutWorkspaceFrame))
             .preferredColorScheme(appearance.colorScheme)
         }
         .windowStyle(.hiddenTitleBar)

@@ -103,6 +103,48 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(PlatformRenderView.glassTint(scheme: .light, style: .glass, focused: false), 0)
     }
 
+    @MainActor
+    func testAboutWindowPositionsRelativeToWorkspace() {
+        let workspace = CGRect(x: 160, y: 100, width: 1120, height: 760)
+        let window = CGRect(x: 660, y: 300, width: 280, height: 244)
+        XCTAssertEqual(AboutWindowAnchor.topLeft(in: workspace, windowFrame: window), CGPoint(x: 660, y: 780))
+    }
+
+    func testLocalServerStopWaitsForGracefulHelperExit() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appendingPathComponent("helper")
+        try """
+            #!/bin/sh
+            trap ': > "$SPOT_RUNTIME_DIR/stopped"; exit' TERM
+            : > "$SPOT_RUNTIME_DIR/ready"
+            for i in 1 2 3 4 5; do /bin/sleep 1; done
+            """
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let run = root.appendingPathComponent("run")
+        let server = try LocalSpotServer(executable: script, runtimeDirectory: run)
+        let ready = run.appendingPathComponent("ready").path
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        while !FileManager.default.fileExists(atPath: ready), ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ready))
+        server.stop()
+        server.stop()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: run.appendingPathComponent("stopped").path))
+        XCTAssertEqual(Darwin.kill(pid_t(server.pid), 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testOnlyDarkClassicPaletteUsesAnOpaqueFill() {
+        XCTAssertNotNil(ActionPalette.classicDarkFill(scheme: .dark, style: .classic))
+        XCTAssertNil(ActionPalette.classicDarkFill(scheme: .dark, style: .glass))
+        XCTAssertNil(ActionPalette.classicDarkFill(scheme: .dark, style: .untintedGlass))
+        XCTAssertNil(ActionPalette.classicDarkFill(scheme: .light, style: .classic))
+    }
+
     func testBundledCatalogIncludesAllObservedRegistrations() throws {
         let bundle = try appBundle()
         func read<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
@@ -649,6 +691,46 @@ final class SpotTests: XCTestCase {
         let vertical = try XCTUnwrap(view.gridGeometry)
         XCTAssertLessThan(try XCTUnwrap(vertical["rows"]), try XCTUnwrap(initial["rows"]))
         XCTAssertEqual(vertical["columns"], initial["columns"])
+    }
+
+    @MainActor
+    func testTransferTabMovesSplitWindowBetweenSessions() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+
+        workspace.start()
+        waitFor { workspace.currentSession != nil }
+        let source = try XCTUnwrap(workspace.currentSession)
+        let original = try XCTUnwrap(workspace.selection)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        let moved = try XCTUnwrap(workspace.selection)
+        workspace.split(.right)
+        waitFor { workspace.tab?.panes.count == 2 }
+        let panes = try XCTUnwrap(workspace.tab?.panes.map(\.id))
+        workspace.newSession()
+        waitFor { workspace.currentSession != source && workspace.sessions.count == 2 }
+        let destination = try XCTUnwrap(workspace.currentSession)
+        workspace.switchSession(source)
+        waitFor { workspace.currentSession == source }
+        XCTAssertEqual(workspace.tabDestinations.map(\.id), [destination])
+        workspace.transferTab(moved, to: destination)
+        waitFor { workspace.currentSession == source && workspace.tabs.map(\.id) == [original] }
+        workspace.switchSession(destination)
+        waitFor { workspace.currentSession == destination }
+        XCTAssertEqual(workspace.tabs.first { $0.id == moved }?.panes.map(\.id), panes)
+        workspace.switchSession(source)
+        waitFor { workspace.currentSession == source }
+        workspace.transferTab(original, to: destination)
+        waitFor { workspace.currentSession == destination && workspace.tabs.count == 3 }
+        XCTAssertTrue(workspace.tabs.contains { $0.id == original })
     }
 
     @MainActor

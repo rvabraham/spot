@@ -22,15 +22,7 @@ struct AXNode: Encodable {
     var children: [AXNode] = []
 
     init(_ element: AXUIElement, depth: Int = 0) {
-        if let position: AXValue = attribute(element, kAXPositionAttribute),
-           let size: AXValue = attribute(element, kAXSizeAttribute) {
-            var origin = CGPoint.zero
-            var dimensions = CGSize.zero
-            if AXValueGetValue(position, .cgPoint, &origin),
-               AXValueGetValue(size, .cgSize, &dimensions) {
-                frame = Frame(x: origin.x, y: origin.y, width: dimensions.width, height: dimensions.height)
-            }
-        }
+        frame = Self.frame(of: element)
         for key in ["AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXDescription", "AXHelp",
                     "AXEnabled", "AXFocused", "AXSelected"] {
             if let value: NSObject = attribute(element, key) { attributes[key] = value.description }
@@ -43,6 +35,33 @@ struct AXNode: Encodable {
             let descendants: [AXUIElement] = attribute(element, kAXChildrenAttribute) ?? []
             children = descendants.map { AXNode($0, depth: depth + 1) }
         }
+    }
+
+    private static func frame(of element: AXUIElement) -> Frame? {
+        if let position: AXValue = attribute(element, kAXPositionAttribute),
+           let size: AXValue = attribute(element, kAXSizeAttribute) {
+            var origin = CGPoint.zero
+            var dimensions = CGSize.zero
+            if AXValueGetValue(position, .cgPoint, &origin),
+               AXValueGetValue(size, .cgSize, &dimensions) {
+                return Frame(x: origin.x, y: origin.y, width: dimensions.width, height: dimensions.height)
+            }
+        }
+        var rect = CGRect.zero
+        if let value: AXValue = attribute(element, "AXFrame"), AXValueGetValue(value, .cgRect, &rect) {
+            return Frame(x: rect.origin.x, y: rect.origin.y, width: rect.width, height: rect.height)
+        }
+        return nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case attributes, frame, actions, children }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(attributes, forKey: .attributes)
+        try container.encode(frame, forKey: .frame)
+        try container.encode(actions, forKey: .actions)
+        try container.encode(children, forKey: .children)
     }
 
     struct Frame: Encodable {

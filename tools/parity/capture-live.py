@@ -10,6 +10,15 @@ APPS = {"rex": "com.superlogical.rex", "before": "com.rvabraham.spot", "after": 
 MODES = ("dark-classic", "dark-glass", "light-classic", "light-glass")
 
 
+def validate_ax_geometry(node):
+    if "frame" not in node:
+        raise ValueError("AX dump is missing frame fields; rebuild live-window.swift")
+    has_frame = node["frame"] is not None
+    for child in node["children"]:
+        has_frame = validate_ax_geometry(child) or has_frame
+    return has_frame
+
+
 def capture(args, directory):
     bundle = APPS[args.phase]
     directory.mkdir(parents=True, exist_ok=True)
@@ -20,6 +29,8 @@ def capture(args, directory):
     anchor = [str(dimension) for dimension in args.anchor_size or ()]
     frame = json.loads(subprocess.check_output([args.window_tool, "bounds", bundle, *anchor]))
     ax = subprocess.check_output([args.window_tool, "ax", bundle], text=True)
+    if not validate_ax_geometry(json.loads(ax)):
+        raise ValueError("AX dump has no measured element frames")
     region = ",".join(str(frame[key]) for key in ("x", "y", "width", "height"))
     subprocess.run(["screencapture", "-x", "-R", region, paths[0]], check=True)
     subprocess.run(["screencapture", "-x", "-o", "-l", str(frame["id"]), paths[1]], check=True)
