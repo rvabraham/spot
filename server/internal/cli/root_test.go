@@ -998,15 +998,18 @@ func TestHostCommandsOverFixture(t *testing.T) {
 	if direct := run("hosts", "--json"); direct != raw {
 		t.Fatal(direct, raw)
 	}
-	var items []hostRecord
-	if err := json.Unmarshal([]byte(raw), &items); err != nil || len(items) != 1 || items[0].field("icon") != "star" {
+	var listed hostsListOutput
+	if err := json.Unmarshal([]byte(raw), &listed); err != nil || len(listed.Hosts) != 1 ||
+		listed.Hosts[0].Host.field("icon") != "star" || listed.Hosts[0].From != "home" || listed.Hosts[0].Held ||
+		!listed.Home.Reached || listed.Home.Endpoint != srv.URL || listed.Warnings == nil {
 		t.Fatal(raw, err)
 	}
-	id := items[0].field("id")
+	id := listed.Hosts[0].Host.field("id")
 	run("hosts", "edit", "lab", "--label", "Studio", "--endpoint", "https://studio.example", "--icon=")
 	raw = run("hosts", "list", "--json")
-	items = nil
-	if err := json.Unmarshal([]byte(raw), &items); err != nil || len(items) != 1 || items[0].field("id") != id || items[0].field("label") != "Studio" || items[0]["icon"] != nil || !strings.Contains(raw, "https://studio.example") {
+	listed = hostsListOutput{}
+	if err := json.Unmarshal([]byte(raw), &listed); err != nil || len(listed.Hosts) != 1 || listed.Hosts[0].Host.field("id") != id ||
+		listed.Hosts[0].Host.field("label") != "Studio" || listed.Hosts[0].Host["icon"] != nil || !strings.Contains(raw, "https://studio.example") {
 		t.Fatal(raw, err)
 	}
 	run("hosts", "edit", "studio", "--endpoint", srv.URL)
@@ -1022,7 +1025,8 @@ func TestHostCommandsOverFixture(t *testing.T) {
 		t.Fatal(report)
 	}
 	run("hosts", "remove", "studio")
-	if raw := run("hosts", "list", "--json"); raw != "[]\n" {
+	listed = hostsListOutput{}
+	if raw := run("hosts", "list", "--json"); json.Unmarshal([]byte(raw), &listed) != nil || listed.Hosts == nil || len(listed.Hosts) != 0 {
 		t.Fatal(raw)
 	}
 	socket := filepath.Join(t.TempDir(), "spot.sock")

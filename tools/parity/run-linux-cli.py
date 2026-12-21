@@ -147,7 +147,26 @@ def workflows(client, server, root, flags=()):
         probe("version-json", ("version", "--json"), member("platform", "linux_" + os.uname().machine.replace("x86_64", "amd64").replace("aarch64", "arm64")))
         probe("client-list-json", ("client", "ls", "--json"), lambda p: bool(json.loads(p.stdout)))
         probe("actions-json", ("actions", "--json"), lambda p: bool(json.loads(p.stdout)))
-        probe("hosts-list-empty", ("hosts", "list", "--json"), member("hosts", []))
+
+        def hosts_home(p, labels):
+            value = json.loads(p.stdout)
+            home = value["home"]
+            return (home["this_machine"] and home["reached"] and
+                    Path(home["endpoint"].removeprefix("unix://")).resolve() == root / "s" and
+                    value["warnings"] == [] and [item["host"]["label"] for item in value["hosts"]] == labels)
+
+        def stored_host(p):
+            if not hosts_home(p, ["LocalTest"]):
+                return False
+            item, = json.loads(p.stdout)["hosts"]
+            return (item["from"] == "home" and item["held"] is False and item["host"]["icon"] == "star" and
+                    item["host"]["endpoints"] == ["127.0.0.1:7297"])
+
+        probe("hosts-list-empty", ("hosts", "list", "--json"), lambda p: hosts_home(p, []))
+        probe("hosts-add", ("hosts", "add", "LocalTest", "127.0.0.1:7297", "--icon", "star"))
+        probe("hosts-list-stored", ("hosts", "list", "--json"), stored_host)
+        probe("hosts-remove", ("hosts", "remove", "LocalTest"))
+        probe("hosts-list-removed", ("hosts", "--json"), lambda p: hosts_home(p, []))
         probe("config-check", ("config", "check", "--json"), lambda p: isinstance(json.loads(p.stdout), dict))
         probe("config-reload", ("config", "reload", "--json"), lambda p: isinstance(json.loads(p.stdout), dict))
         for shell in ("bash", "zsh", "fish", "powershell", "nu"):
