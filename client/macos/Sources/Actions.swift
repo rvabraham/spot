@@ -277,7 +277,7 @@ extension Workspace {
         }
         if let input = PaletteInput.actions[action] {
             let argument = value ?? (action == "client.tab.goto" ? chord?.split(separator: "+").last.map(String.init) : nil)
-            guard let argument, let apply = input.operation(argument, self) else { return false }
+            guard let argument, let apply = input.operation(argument, self, preferences) else { return false }
             apply(preferences)
             palette = false
             return true
@@ -475,7 +475,19 @@ extension Workspace {
 struct PaletteInput {
     let prompt: String
     var available: (Workspace) -> Bool = { _ in true }
-    let operation: (String, Workspace) -> ((UserDefaults) -> Void)?
+    let operation: (String, Workspace, UserDefaults) -> ((UserDefaults) -> Void)?
+
+    private init(prompt: String, available: @escaping (Workspace) -> Bool = { _ in true },
+                 operation: @escaping (String, Workspace) -> ((UserDefaults) -> Void)?) {
+        self.prompt = prompt
+        self.available = available
+        self.operation = { text, workspace, _ in operation(text, workspace) }
+    }
+
+    private init(prompt: String, operation: @escaping (String, Workspace, UserDefaults) -> ((UserDefaults) -> Void)?) {
+        self.prompt = prompt
+        self.operation = operation
+    }
 
     private static func setting(_ key: String, prompt: String, parse: @escaping (String) -> Any?) -> Self {
         Self(prompt: prompt) { text, _ in
@@ -590,6 +602,16 @@ struct PaletteInput {
             guard let family = manager.availableFontFamilies.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
             else { return nil }
             return manager.font(withFamily: family, traits: [], weight: 5, size: 12)?.fontName
+        },
+        "client.setting.terminal.typography.style": Self(prompt: "Enter an installed style of the terminal font") { text, _, preferences in
+            let style = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = preferences.string(forKey: WorkspacePreference.terminalFontName) ?? TerminalFontOptions.defaultFace
+            guard let face = TerminalFontOptions.installedFace(style: style, of: name) else { return nil }
+            return { defaults in
+                defaults.set(face, forKey: WorkspacePreference.terminalFontName)
+                defaults.set(false, forKey: WorkspacePreference.terminalBaseItalic)
+                defaults.set(TerminalFontWeight.regular.rawValue, forKey: WorkspacePreference.terminalFontWeight)
+            }
         },
         "client.setting.terminal.advanced_fonts.character_spacing": Self(prompt: "Enter a number") { text, _ in
             guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), value.isFinite else { return nil }

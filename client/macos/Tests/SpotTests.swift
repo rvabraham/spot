@@ -3231,6 +3231,28 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testTerminalFontStyleSelectsAnInstalledFaceOfTheCurrentFamily() throws {
+        let suite = "SpotTests.FontStyle.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let action = "client.setting.terminal.typography.style"
+        defaults.set(true, forKey: WorkspacePreference.terminalBaseItalic)
+        defaults.set("medium", forKey: WorkspacePreference.terminalFontWeight)
+        XCTAssertTrue(workspace.perform(action, value: " Bold ", preferences: defaults))
+        let face = try XCTUnwrap(defaults.string(forKey: WorkspacePreference.terminalFontName))
+        XCTAssertEqual(face, "Menlo-Bold")
+        XCTAssertEqual(TerminalFontOptions(fontName: face).font(size: 12).fontName, face)
+        XCTAssertFalse(defaults.bool(forKey: WorkspacePreference.terminalBaseItalic))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontWeight), "regular")
+        XCTAssertFalse(workspace.perform(action, value: "Helvetica-Bold", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), face)
+        XCTAssertTrue(workspace.perform(action, value: "Regular", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), "Menlo-Regular")
+        creditPaletteEffects(action)
+    }
+
+    @MainActor
     func testTerminalFontSizeActionsReachRexMaximum() throws {
         let suite = "SpotTests.FontSize.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

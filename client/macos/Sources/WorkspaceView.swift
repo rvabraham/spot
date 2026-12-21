@@ -1839,7 +1839,7 @@ struct ActionPalette: View {
                         Button("Back") { self.inputAction = nil; searchFocused = true }
                         Spacer()
                         Button("Apply") { submit(inputAction) }
-                            .disabled(input.operation(inputValue, workspace) == nil)
+                            .disabled(input.operation(inputValue, workspace, .standard) == nil)
                     }
                 }
                 .padding(12)
