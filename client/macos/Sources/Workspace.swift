@@ -533,7 +533,7 @@ final class Workspace: ObservableObject {
         serverStartupFailure = nil
         update(taking: { runtime in
             let onEvent: (ControlConnection.Object) -> Void = { [weak self] event in
-                DispatchQueue.main.async { self?.receiveActivity(event) }
+                DispatchQueue.main.async { self?.receiveEvent(event) }
             }
             return try operation(runtime, onEvent)
         }, onFailure: { [weak self] error in
@@ -650,7 +650,7 @@ final class Workspace: ObservableObject {
                         self.scheduleRemoteRetry(host, password: password)
                     }
                 }) { [weak self] event in
-                    DispatchQueue.main.async { self?.receiveActivity(event) }
+                    DispatchQueue.main.async { self?.receiveEvent(event) }
                 }
             }
             DispatchQueue.main.async {
@@ -992,7 +992,11 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func receiveActivity(_ envelope: ControlConnection.Object) {
+    private func receiveEvent(_ envelope: ControlConnection.Object) {
+        if envelope["type"] as? String == "session_moved" {
+            refreshSessions()
+            return
+        }
         guard envelope["type"] as? String == "session_event",
               let session = envelope["payload"] as? ControlConnection.Object,
               let sessionID = session["session_id"] as? String,
@@ -1497,6 +1501,7 @@ final class Workspace: ObservableObject {
         var control: ControlConnection?
         var session = ""
         private var localControl: ControlConnection?
+        private weak var sessionEventsControl: ControlConnection?
         private var localSession = ""
         private var remote: SSHRemoteTransport?
 
@@ -1729,6 +1734,10 @@ final class Workspace: ObservableObject {
 
         func attach(_ id: String, reusing panes: [String: TerminalPane] = [:]) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
+            if control !== sessionEventsControl {
+                _ = try control.request("session.attach_all", ["event_scope": "session"])
+                sessionEventsControl = control
+            }
             if let label = UserDefaults.standard.string(forKey: WorkspacePreference.clientLabel), !label.isEmpty {
                 try? setClientLabel(label)
             }

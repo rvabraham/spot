@@ -1645,6 +1645,36 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testSessionReorderUpdatesAlreadyAttachedWorkspaces() throws {
+        let bundle = try appBundle()
+        let primary = Workspace(bundle: bundle)
+        let additional = Workspace(bundle: bundle, remoteHosts: primary.remoteHosts)
+        func waitFor(_ predicate: () -> Bool, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), primary.failure == nil, additional.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(primary.failure, line: line)
+            XCTAssertNil(additional.failure, line: line)
+            XCTAssertTrue(predicate(), line: line)
+        }
+        primary.start()
+        waitFor { primary.sessions.count == 1 }
+        let first = try XCTUnwrap(primary.currentSession)
+        primary.newSession()
+        waitFor { primary.sessions.count == 2 }
+        let second = try XCTUnwrap(primary.currentSession)
+        additional.start(sharingLocalServerWith: primary)
+        waitFor { additional.sessions.map(\.id) == [first, second] }
+        primary.moveSession(second, to: 0)
+        waitFor { primary.sessions.map(\.id) == [second, first] && additional.sessions.map(\.id) == [second, first] }
+        additional.moveSession(first, to: 0)
+        waitFor { primary.sessions.map(\.id) == [first, second] && additional.sessions.map(\.id) == [first, second] }
+        XCTAssertEqual(primary.currentSession, second)
+        XCTAssertEqual(additional.currentSession, second)
+    }
+
+    @MainActor
     func testQuickTerminalUsesAnIndependentSessionAndRetainsThePaneWhenHidden() throws {
         let primary = Workspace(bundle: try appBundle())
         let quickTerminal = QuickTerminal()
