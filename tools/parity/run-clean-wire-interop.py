@@ -18,11 +18,11 @@ import os
 import uuid
 
 HERE = Path(__file__).resolve().parent
-ROOT = Path(os.environ.get("SPOT_REX_MAP", HERE.parents[2] / "rex-map"))
+VENDOR = HERE / "vendor"
 CLI_REPLAY = runpy.run_path(str(HERE / "run-clean-interop.py"))
 Fixture = CLI_REPLAY["QUEUE"]["Fixture"]
-WIRE = runpy.run_path(str(ROOT / "spec/data-wire.py"))
-SNAPSHOT = runpy.run_path(str(ROOT / "spec/source/snapshot-check.py"))
+WIRE = runpy.run_path(str(VENDOR / "spec/data-wire.py"))
+SNAPSHOT = runpy.run_path(str(VENDOR / "spec/source/snapshot-check.py"))
 TERMINAL = "rex.data.terminal.v1"
 
 
@@ -135,9 +135,9 @@ def main():
     args = parser.parse_args()
     trace = Path(tempfile.mkdtemp(prefix="wire-", dir=args.trace_dir))
     rows, details = [], []
-    status = json.loads((ROOT / "spec/wire/status-websocket.json").read_text())
-    captured = json.loads((ROOT / "spec/wire/data-channel.json").read_text())
-    operations = json.loads((ROOT / "spec/wire/operations.json").read_text())
+    status = json.loads((VENDOR / "spec/wire/status-websocket.json").read_text())
+    captured = json.loads((VENDOR / "spec/wire/data-channel.json").read_text())
+    operations = json.loads((VENDOR / "spec/wire/operations.json").read_text())
     expected_attach = json.loads(operations["attach-api"]["stdout"])
     hello = status[">"]["frames"][0]["json"]
     resume_baselines = {}
