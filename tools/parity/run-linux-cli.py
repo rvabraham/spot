@@ -136,6 +136,8 @@ def workflows(client, server, root, flags=(), preview=False):
 
         probe("server-status-text", ("server", "status"), has("pid:"))
         probe("server-status-empty", ("server", "status", "--json"), member("session_count", 0))
+        probe("server-start-elevated-linux", ("server", "start", "--elevated"),
+              lambda p: "--elevated is for Windows only" in p.stderr, code=1)
         probe("api-call-status", ("api", "call", "server.status"), member("session_count", 0))
         probe("api-describe-status", ("api", "describe", "server.status"), has("server.status"))
         probe("api-list-quiet", ("api", "list", "-q"), has("server.status\n"))
@@ -246,6 +248,19 @@ def workflows(client, server, root, flags=(), preview=False):
         probe("swap-blocks", ("swap", *s, block, other))
         probe("move-block", ("move", *s, other, "right", block, "--ratio", "35"))
         probe("block-close", ("block", "close", *s, other))
+        if preview:
+            created = probe("block-new-preview-split", ("block", "new", *b, "-w", window, "--split=above",
+                            "--ratio=30", "--focus=false", "--label=advanced", "--json",
+                            "com.superlogical.terminal.shell", '{"command":["sleep","60"],"shell":"none"}'),
+                            member("anchor_id", block))
+            try:
+                advanced, = json.loads(created.stdout)["block_ids"]
+            except (AttributeError, KeyError, TypeError, ValueError):
+                advanced = "missing-advanced"
+            probe("block-new-preview-options", ("block", "inspect", *s, advanced), has("advanced"))
+            probe("block-new-preview-close", ("block", "close", *s, advanced))
+            probe("block-new-preview-bad-ratio", ("block", "new", "--ratio=0", "com.superlogical.terminal.shell"),
+                  lambda p: "ratio must be between 1 and 99" in p.stderr, code=2)
         proc = probe("window-new-no-focus", ("window", "new", *s, "extra", "--focus=false", "--json",
                                              "--", "sleep", "60"), lambda p: json.loads(p.stdout)["window_id"].startswith("window:"))
         other_window = created_id(proc, "window_id")

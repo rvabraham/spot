@@ -10,18 +10,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 type serverStartOptions struct {
 	stateDir      string
 	config        string
 	restore, json bool
+	elevated      bool
 	mode          socketMode
 	format        logFormat
 	level         logLevel
@@ -53,6 +55,7 @@ func addServerStartFlags(cmd *cobra.Command, opts *serverStartOptions) {
 	cmd.Flags().Var(&opts.level, "log-level", "log at debug, info, warn, or error")
 	cmd.Flags().StringArrayVar(&opts.env, "env", nil, "pass NAME or NAME=VALUE to a new server")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "output server information as JSON")
+	cmd.Flags().BoolVar(&opts.elevated, "elevated", false, "keep administrator rights (Windows only)")
 	socketModeFlag(cmd, &opts.mode)
 	addServerLimitFlags(cmd, &opts.limits)
 	addServerListenerFlags(cmd, &opts.listeners)
@@ -88,6 +91,12 @@ func writeUnappliedEnvWarning(out io.Writer, env []string) error {
 
 // ? The fixture does not delegate to service managers or discover a default socket.
 func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) error {
+	if opts.elevated {
+		if runtime.GOOS != "windows" {
+			return errors.New("--elevated is for Windows only. A Spot server here always runs with the rights of the user who starts it")
+		}
+		return errors.New("elevated Spot server start is not implemented")
+	}
 	if err := opts.validate(); err != nil {
 		return err
 	}

@@ -107,7 +107,7 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 	if err != nil {
 		return err
 	}
-	return writeTerminalCreationResult(cmd, reply, opts.json)
+	return writeBlockCreationResult(cmd, reply, opts.json)
 }
 
 func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, method string, raw json.RawMessage, asJSON bool) error {
@@ -153,7 +153,7 @@ func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, metho
 		}
 		reply = formatted.Bytes()
 	}
-	if err := writeTerminalCreationResult(cmd, reply, asJSON); err != nil {
+	if err := writeBlockCreationResult(cmd, reply, asJSON); err != nil {
 		return err
 	}
 	payload, code, err := waitForTerminalBlock(ctx, client, call, targetCandidate{Kind: "block", Session: sessionID, Block: id})
@@ -184,7 +184,7 @@ func createdTerminalID(raw json.RawMessage) (string, error) {
 	return response.Blocks[0], nil
 }
 
-func writeTerminalCreationResult(cmd *cobra.Command, raw json.RawMessage, asJSON bool) error {
+func writeBlockCreationResult(cmd *cobra.Command, raw json.RawMessage, asJSON bool) error {
 	if asJSON {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), string(raw))
 		return err
