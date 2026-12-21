@@ -1,4 +1,5 @@
 import pathlib
+import runpy
 import struct
 import subprocess
 import sys
@@ -134,6 +135,17 @@ class PixelComparisonTest(unittest.TestCase):
         report = root / "metrics.csv"
         subprocess.run([sys.executable, script, root, "compare", self.executable, report], check=True)
         self.assertEqual(report.read_text().splitlines()[-1], "light-classic,workspace,0.0000,1.000000,,")
+
+    def test_live_capture_rejects_legacy_ax_geometry_but_allows_unmeasured_nodes(self):
+        script = pathlib.Path(__file__).with_name("capture-live.py")
+        validate = runpy.run_path(str(script))["validate_ax_geometry"]
+        with self.assertRaisesRegex(ValueError, "missing frame fields"):
+            validate({"frame": None, "children": [{"children": []}]})
+        self.assertFalse(validate({"frame": None, "children": []}))
+        self.assertTrue(validate({
+            "frame": None,
+            "children": [{"frame": {"x": 0, "y": 0, "width": 1, "height": 1}, "children": []}],
+        }))
 
     def test_live_comparison_uses_pinned_rex_reference(self):
         root = self.golden.parent
