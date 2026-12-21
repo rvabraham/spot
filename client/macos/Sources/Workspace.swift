@@ -238,6 +238,10 @@ final class Workspace: ObservableObject {
     @Published var zoom = false
     @Published private(set) var sessions: [WorkspaceSession] = []
     @Published private(set) var currentSession: String?
+    var emptySessionTitle: String? {
+        guard tabs.isEmpty, let currentSession else { return nil }
+        return sessions.first { $0.id == currentSession }?.title
+    }
     @Published var sessionPicker = false
     @Published var sessionPickerPage: SessionPickerPage = .sessions
     @Published var sessionPickerDraft = ""

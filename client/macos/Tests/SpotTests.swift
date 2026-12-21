@@ -1755,16 +1755,22 @@ final class SpotTests: XCTestCase {
         }
         workspace.start()
         waitFor { workspace.activePane != nil }
+        workspace.newSession(label: "Retained workspace")
+        waitFor { workspace.activePane != nil && workspace.sessions.contains {
+            $0.id == workspace.currentSession && $0.label == "Retained workspace"
+        } }
         let session = try XCTUnwrap(workspace.currentSession)
         let original = try XCTUnwrap(workspace.selection)
         XCTAssertTrue(workspace.perform("pane.close", preferences: preferences))
         XCTAssertEqual(workspace.currentSession, session)
         XCTAssertNil(workspace.selection)
         XCTAssertTrue(workspace.tabs.isEmpty)
+        XCTAssertEqual(workspace.emptySessionTitle, "Retained workspace")
         XCTAssertTrue(workspace.perform("client.tab.new"))
         waitFor { workspace.activePane != nil }
         XCTAssertEqual(workspace.currentSession, session)
         XCTAssertEqual(workspace.tabs.count, 1)
+        XCTAssertNil(workspace.emptySessionTitle)
         XCTAssertNotEqual(workspace.selection, original)
     }
 
