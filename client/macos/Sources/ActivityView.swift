@@ -42,6 +42,8 @@ enum NotificationPreference {
     static let badge = "Workspace.notificationDockBadge"
     static let sound = "Workspace.notificationSound"
     static let volume = "Workspace.notificationVolume"
+    static let defaultVolume = 0.5
+    static let volumeStep = 0.125
 }
 
 enum ActivityGrouping: String, CaseIterable {

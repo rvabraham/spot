@@ -86,7 +86,7 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
         if event.allows(.sound), defaults.object(forKey: NotificationPreference.sound) as? Bool ?? true,
            let sound = NSSound(named: "Glass")?.copy() as? NSSound {
             activitySound?.stop()
-            sound.volume = Float(defaults.object(forKey: NotificationPreference.volume) as? Double ?? 0.5)
+            sound.volume = Float(defaults.object(forKey: NotificationPreference.volume) as? Double ?? NotificationPreference.defaultVolume)
             activitySound = sound
             sound.play()
         }

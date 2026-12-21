@@ -683,7 +683,7 @@ struct SpotSettingsView: View {
     @AppStorage(NotificationPreference.activityAlerts) private var activityAlerts = true
     @AppStorage(NotificationPreference.badge) private var notificationBadge = true
     @AppStorage(NotificationPreference.sound) private var notificationSound = true
-    @AppStorage(NotificationPreference.volume) private var notificationVolume = 0.5
+    @AppStorage(NotificationPreference.volume) private var notificationVolume = NotificationPreference.defaultVolume
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
@@ -1850,7 +1850,7 @@ struct SpotSettingsView: View {
                                 Image(systemName: "speaker.fill").frame(width: 9)
                             }
                             .accessibilityLabel("Volume Lower")
-                            Slider(value: $notificationVolume, in: 0...1, step: 0.125)
+                            Slider(value: $notificationVolume, in: 0...1, step: NotificationPreference.volumeStep)
                                 .accessibilityLabel("Sound volume")
                                 .help("Sets how loud the blocked, error, and done sounds play.")
                                 .controlSize(.small)

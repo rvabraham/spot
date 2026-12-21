@@ -521,7 +521,22 @@ struct PaletteInput {
         "client.setting.remote_hosts.ssh.custom_path": setting(SSHAgentChoice.socketPreferenceKey, prompt: "SSH agent socket path") {
             $0
         },
-        "client.setting.notifications.activity.sound_volume": number(NotificationPreference.volume, 0...1),
+        "client.setting.notifications.activity.sound_volume": Self(prompt: "Enter a volume, increase <steps>, decrease <steps>, or reset") { text, _ in
+            let words = text.lowercased().split(whereSeparator: \.isWhitespace)
+            if words == ["reset"] {
+                return { $0.removeObject(forKey: NotificationPreference.volume) }
+            }
+            if words.count == 1, let amount = Double(words[0]), amount.isFinite {
+                return { $0.set(min(1, max(0, amount)), forKey: NotificationPreference.volume) }
+            }
+            guard words.count == 2, let steps = Int(words[1]), steps >= 0,
+                  words[0] == "increase" || words[0] == "decrease" else { return nil }
+            let delta = Double(steps) * NotificationPreference.volumeStep * (words[0] == "increase" ? 1 : -1)
+            return { defaults in
+                let volume = defaults.object(forKey: NotificationPreference.volume) as? Double ?? NotificationPreference.defaultVolume
+                defaults.set(min(1, max(0, volume + delta)), forKey: NotificationPreference.volume)
+            }
+        },
         "client.setting.terminal.shell.command": setting(ShellStartupCommand.preferenceKey, prompt: "Executable and arguments") {
             ShellStartupCommand.arguments($0) == nil ? nil : $0
         },
