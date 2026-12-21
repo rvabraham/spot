@@ -244,10 +244,10 @@ struct RemoteHostEditor: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 18) {
+            HStack(spacing: 20) {
                 Image(systemName: draft.icon.symbol).font(.system(size: 26))
-                    .frame(width: 20).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                    .frame(width: 28).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                     Text("Spot connects to the address and saves it on this Mac.")
@@ -278,7 +278,7 @@ struct RemoteHostEditor: View {
                             .modifier(HostTextFieldBezel(focused: false))
                     }
                     Divider()
-                    field("Icon", trailing: 0) {
+                    field("Icon", spacing: 13) {
                         Picker("Host icon", selection: $draft.icon) {
                             ForEach(SSHRemoteHost.Icon.allCases, id: \.self) { icon in
                                 Label(icon.rawValue, systemImage: icon.symbol).tag(icon)
@@ -384,11 +384,10 @@ struct RemoteHostEditor: View {
         }
     }
 
-    private func field(_ title: String, trailing: CGFloat = 5, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 13) {
+    private func field(_ title: String, spacing: CGFloat = 8, @ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: spacing) {
             Text(title).frame(width: 64, alignment: .leading)
             content()
-                .padding(.trailing, trailing)
         }
         .font(.system(size: 13))
         .frame(height: 38)
