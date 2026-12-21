@@ -152,6 +152,21 @@ struct WorkspaceSession: Identifiable {
     var title: String { label.isEmpty ? "Untitled Session" : label }
 }
 
+enum WorkspaceSessionLink {
+    static func url(for sessionID: String) -> URL? {
+        guard sessionID.hasPrefix("session:"), UUID(uuidString: String(sessionID.dropFirst("session:".count))) != nil else { return nil }
+        return URL(string: "spot://session/\(sessionID)")
+    }
+
+    static func sessionID(from url: URL) -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "spot", parts.host == "session", parts.user == nil, parts.password == nil,
+              parts.port == nil, parts.query == nil, parts.fragment == nil else { return nil }
+        let id = String(parts.path.dropFirst())
+        return Self.url(for: id) == nil ? nil : id
+    }
+}
+
 struct WorkspaceRename {
     enum Target {
         case session(String), tab(String), pane(String)
@@ -424,11 +439,20 @@ final class Workspace: ObservableObject {
 
     func closeSession() {
         guard canCloseSession, let id = currentSession else { return }
+        closeSession(id: id)
+    }
+
+    func closeSession(id: String) {
+        guard canCloseSession else { return }
         modifying = true
         update(taking: { runtime in
-            _ = try runtime.request("session.destroy", ["undoable": true])
+            _ = try runtime.request("session.destroy", ["undoable": true], sessionID: id)
         }, finish: { [weak self] _ in
             guard let self else { return }
+            guard self.currentSession == id else {
+                self.refreshSessions()
+                return
+            }
             self.dismissFind()
             self.mutedTabs.subtract(self.tabs.map(\.id))
             self.unreadTabs.subtract(self.tabs.map(\.id))
@@ -714,6 +738,20 @@ final class Workspace: ObservableObject {
         switchSession(sessions[(index + delta + sessions.count) % sessions.count].id)
     }
 
+    func moveSession(_ id: String, by delta: Int) {
+        guard currentSession != nil, !modifying, delta == -1 || delta == 1 else { return }
+        modifying = true
+        update(taking: { runtime in
+            var order = try runtime.listSessions().map(\.id)
+            guard let index = order.firstIndex(of: id), order.indices.contains(index + delta) else { return }
+            order.remove(at: index)
+            let target = index + delta
+            var arguments: [String: Any] = [:]
+            if order.indices.contains(target) { arguments["before_session_id"] = order[target] }
+            _ = try runtime.request("session.move", arguments, sessionID: id)
+        }, finish: { [weak self] _ in self?.refreshSessions() })
+    }
+
     func renameSession(_ session: WorkspaceSession) {
         sessionPicker = false
         rename = .init(target: .session(session.id), label: session.label)
@@ -834,6 +872,20 @@ final class Workspace: ObservableObject {
             let layout = runtime.shellLayout(inheritingFrom: source)
             return try runtime.openWindow(runtime.request("session.new_window", ["layout": layout]))
         }, finish: { [weak self] opened in self?.add(opened) })
+    }
+
+    func newTab(in id: String) {
+        sessionPicker = false
+        if id == currentSession {
+            newTab()
+            return
+        }
+        guard currentSession != nil, !modifying else { return }
+        modifying = true
+        update(taking: { runtime in
+            _ = try runtime.request("session.new_window", ["layout": Self.shell], sessionID: id)
+            return try runtime.attach(id)
+        }, finish: { [weak self] opened in self?.show(opened) })
     }
 
     func split(_ direction: SplitDirection) {
