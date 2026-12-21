@@ -207,6 +207,20 @@ struct WorkspaceSession: Identifiable {
     var title: String { label.isEmpty ? "Untitled Session" : label }
 }
 
+struct WorkspacePaletteDestination: Identifiable {
+    let session: String
+    let tab: String?
+    let title: String
+    let sessionTitle: String
+
+    var id: String { tab ?? session }
+
+    func matches(_ terms: [Substring]) -> Bool {
+        let name = "\(title) \(sessionTitle)"
+        return terms.allSatisfy { name.localizedCaseInsensitiveContains(String($0)) }
+    }
+}
+
 struct TabHoverPane: Identifiable {
     let id: String
     let title: String
@@ -246,11 +260,17 @@ struct WorkspaceRename {
     let target: Target
     var label: String
     var inline = false
+    var currentTitle: String? = nil
 
     var sessionResultTitle: String? {
         guard case .session = target else { return nil }
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : "Rename to \(name)"
+    }
+
+    var titleResult: String {
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Restore Default Title" : "Rename to \(name)"
     }
 
     var isSession: Bool {
@@ -368,6 +388,7 @@ final class Workspace: ObservableObject {
     private var sharedRemoteHost: UUID?
     private var creatingLocalSession = false
     private var modifying = false
+    private var tabRefreshTask: DispatchWorkItem?
     private var toolbarRevealTask: DispatchWorkItem?
     private var paneHeaderRevealTask: DispatchWorkItem?
     private let worker = DispatchQueue(label: "spot.control", qos: .userInitiated)
@@ -814,6 +835,56 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func refreshWorkspace() {
+        refreshSessions()
+        scheduleTabRefresh()
+    }
+
+    private func scheduleTabRefresh() {
+        guard currentSession != nil else { return }
+        tabRefreshTask?.cancel()
+        let task = DispatchWorkItem { [weak self] in self?.refreshTabs() }
+        tabRefreshTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: task)
+    }
+
+    private func refreshTabs() {
+        if modifying {
+            scheduleTabRefresh()
+            return
+        }
+        guard let session = currentSession else { return }
+        let panes = Dictionary(uniqueKeysWithValues: tabs.flatMap(\.panes).map { ($0.id, $0) })
+        worker.async { [weak self, runtime] in
+            guard runtime.session == session, let result = try? runtime.readTabs(session, reusing: panes) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.currentSession == session else { return }
+                guard !self.modifying else { self.scheduleTabRefresh(); return }
+                self.tabs = result.tabs
+                if !result.tabs.contains(where: { $0.id == self.selection }) {
+                    self.selection = result.active ?? result.tabs.first?.id
+                    self.zoom = false
+                }
+            }
+        }
+    }
+
+    func loadPaletteDestinations(_ completion: @escaping ([WorkspacePaletteDestination]) -> Void) {
+        worker.async { [runtime] in
+            let destinations = (try? runtime.paletteDestinations()) ?? []
+            DispatchQueue.main.async { completion(destinations) }
+        }
+    }
+
+    func openPaletteDestination(_ destination: WorkspacePaletteDestination) {
+        palette = false
+        if destination.session == currentSession {
+            if let tab = destination.tab { select(tab) }
+        } else {
+            switchSession(destination.session, selecting: destination.tab)
+        }
+    }
+
     func refreshLocalServerStatus() {
         worker.async { [weak self, runtime] in
             let status = runtime.readLocalServerStatus()
@@ -947,7 +1018,11 @@ final class Workspace: ObservableObject {
     }
 
     func beginTabRename(_ tab: WorkspaceTab, inline: Bool) {
-        rename = .init(target: .tab(tab.id), label: tab.label, inline: inline)
+        rename = .init(target: .tab(tab.id), label: inline ? tab.label : "", inline: inline, currentTitle: tab.title)
+    }
+
+    func beginPaneRename(_ pane: TerminalPane) {
+        rename = .init(target: .pane(pane.id), label: "", currentTitle: pane.title)
     }
 
     func submitRename(restoringDefault: Bool = false) {
@@ -1012,6 +1087,10 @@ final class Workspace: ObservableObject {
               let sessionID = session["session_id"] as? String,
               let event = session["event"] as? ControlConnection.Object,
               let data = event["payload"] as? ControlConnection.Object else { return }
+        if sessionID == currentSession,
+           ["session_view_changed", "window_created", "window_label_changed", "window_closed"].contains(event["type"] as? String ?? "") {
+            scheduleTabRefresh()
+        }
         if event["type"] as? String == "window_closed", let tab = data["window_id"] as? String {
             tabBack.removeAll { $0.session == sessionID && $0.tab == tab }
             tabForward.removeAll { $0.session == sessionID && $0.tab == tab }
@@ -1749,6 +1828,20 @@ final class Workspace: ObservableObject {
             }
         }
 
+        func paletteDestinations() throws -> [WorkspacePaletteDestination] {
+            try listSessions().flatMap { session in
+                var results = [WorkspacePaletteDestination(session: session.id, tab: nil, title: session.title,
+                                                           sessionTitle: session.title)]
+                guard let view = try? request("session.view", [:], sessionID: session.id),
+                      let windows = view["windows"] as? [ControlConnection.Object] else { return results }
+                results += windows.compactMap { window in
+                    guard let id = window["window_id"] as? String, let title = window["label"] as? String else { return nil }
+                    return WorkspacePaletteDestination(session: session.id, tab: id, title: title, sessionTitle: session.title)
+                }
+                return results
+            }
+        }
+
         func undoClose(reusing panes: [String: TerminalPane]) throws -> OpenedSession? {
             guard let control else { throw SpotError.message("Spot is not connected") }
             let reopened: [String: Any]
@@ -1775,6 +1868,31 @@ final class Workspace: ObservableObject {
             let result = try control.request("session.attach", ["session_id": id])
             do {
                 guard let view = result["view"] as? [String: Any] else { throw SpotError.message("Missing session view") }
+                let (tabs, active) = try readTabs(view, control: control, session: id, reusing: panes)
+                if !session.isEmpty && session != id { _ = try control.request("session.detach", ["session_id": session]) }
+                session = id
+                let activity = tabs.flatMap(\.panes).flatMap { pane -> [TerminalActivity] in
+                    let status = try? request("com.superlogical.terminal.program_status", ["block_id": pane.id])
+                    return (status?["records"] as? [ControlConnection.Object] ?? []).compactMap {
+                        TerminalActivity($0, session: id, block: pane.id, paneLabel: pane.label)
+                    }
+                }
+                let serverVersion = (try? control.request("server.version"))?["rex_version"] as? String
+                return (id, tabs, active, activity, serverVersion)
+            } catch {
+                if session != id { _ = try? control.request("session.detach", ["session_id": id]) }
+                throw error
+            }
+        }
+
+        func readTabs(_ id: String, reusing panes: [String: TerminalPane]) throws -> (tabs: [WorkspaceTab], active: String?) {
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            let view = try request("session.view", [:], sessionID: id)
+            return try readTabs(view, control: control, session: id, reusing: panes)
+        }
+
+        private func readTabs(_ view: ControlConnection.Object, control: ControlConnection, session id: String,
+                              reusing panes: [String: TerminalPane]) throws -> (tabs: [WorkspaceTab], active: String?) {
                 let windows = view["windows"] as? [[String: Any]] ?? []
                 let tabs = try windows.map { window -> WorkspaceTab in
                     guard let windowID = window["window_id"] as? String,
@@ -1809,21 +1927,7 @@ final class Workspace: ObservableObject {
                     tab.focus = tab.visiblePanes.first(where: { $0.id == focused })?.id ?? tab.visiblePanes.first?.id ?? ""
                     return tab
                 }
-                let active = view["active_window_id"] as? String
-                if !session.isEmpty && session != id { _ = try control.request("session.detach", ["session_id": session]) }
-                session = id
-                let activity = tabs.flatMap(\.panes).flatMap { pane -> [TerminalActivity] in
-                    let status = try? request("com.superlogical.terminal.program_status", ["block_id": pane.id])
-                    return (status?["records"] as? [ControlConnection.Object] ?? []).compactMap {
-                        TerminalActivity($0, session: id, block: pane.id, paneLabel: pane.label)
-                    }
-                }
-                let serverVersion = (try? control.request("server.version"))?["rex_version"] as? String
-                return (id, tabs, active, activity, serverVersion)
-            } catch {
-                if session != id { _ = try? control.request("session.detach", ["session_id": id]) }
-                throw error
-            }
+                return (tabs, view["active_window_id"] as? String)
         }
 
         private func openTree(_ node: [String: Any], control: ControlConnection, session: String,

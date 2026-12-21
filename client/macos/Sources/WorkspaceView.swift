@@ -39,6 +39,7 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
+    @AppStorage(ShortcutPreferences.key) private var workspaceShortcutOverrides = Data()
     private let sidebarWidth: CGFloat = 232
     private var effectiveToolbarBehavior: String { isQuickTerminal ? quickTerminalToolbar : toolbarBehavior }
     private var customQuickTerminalStyle: Bool { isQuickTerminal && quickTerminalStyle == "custom" }
@@ -89,6 +90,8 @@ struct WorkspaceView: View {
             if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 44) }
             if workspace.rename?.isSession == true {
                 sessionRenameEditor.padding(.top, 44)
+            } else if let rename = workspace.rename, !rename.inline {
+                titleRenameEditor(rename).padding(.top, 64)
             }
             if let challenge = workspace.sshChallenge, !workspace.palette {
                 if workspace.sshChallengeNotice {
@@ -228,20 +231,6 @@ struct WorkspaceView: View {
                 RemotePasswordView(host: host, wrong: wrong, connect: workspace.connectHost)
             }
         }
-        .alert(workspace.rename?.target.title ?? "", isPresented: Binding(
-            get: { workspace.rename?.inline == false && workspace.rename?.isSession == false },
-            set: { if !$0, workspace.rename?.inline == false, workspace.rename?.isSession == false { workspace.rename = nil } }
-        )) {
-            TextField("Name", text: Binding(
-                get: { workspace.rename?.label ?? "" },
-                set: { workspace.rename?.label = $0 }
-            ))
-            Button("Rename") { workspace.submitRename() }
-            if case .tab = workspace.rename?.target {
-                Button("Restore Default Title") { workspace.submitRename(restoringDefault: true) }
-            }
-            Button("Cancel", role: .cancel) { workspace.rename = nil }
-        }
         .alert("Did you mean to close this tab?", isPresented: Binding(
             get: { workspace.blockedTabClose != nil },
             set: { if !$0 { workspace.resolveBlockedTabClose(false) } }
@@ -271,7 +260,7 @@ struct WorkspaceView: View {
                         return nil
                     }
                     (window.firstResponder as? PlatformRenderView)?.resetCursorBlink()
-                    if workspace.rename?.isSession == true {
+                    if workspace.rename?.inline == false {
                         if event.keyCode == 53 { workspace.rename = nil; return nil }
                         return event
                     }
@@ -316,6 +305,22 @@ struct WorkspaceView: View {
 
     static func trafficLightInset(placement: WorkspaceToolbarPlacement) -> CGPoint {
         placement.vertical ? CGPoint(x: 18, y: 18) : CGPoint(x: 16, y: 16)
+    }
+
+    static func keyboardShortcut(_ chord: String) -> KeyboardShortcut? {
+        let pieces = chord.split(separator: "+")
+        guard let key = pieces.last else { return nil }
+        let special: [Substring: KeyEquivalent] = [
+            "enter": .return, "tab": .tab, "backspace": .delete,
+            "left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow,
+            "home": .home, "end": .end, "pageup": .pageUp, "pagedown": .pageDown
+        ]
+        guard let equivalent = special[key] ?? (key.count == 1 ? key.first.map { KeyEquivalent($0) } : nil)
+        else { return nil }
+        let flags: [Substring: EventModifiers] = ["cmd": .command, "ctrl": .control, "alt": .option, "shift": .shift]
+        return KeyboardShortcut(equivalent, modifiers: pieces.dropLast().reduce(into: []) {
+            if let flag = flags[$1] { $0.insert(flag) }
+        })
     }
 
     private var showsToolbarWithoutHover: Bool {
@@ -370,6 +375,41 @@ struct WorkspaceView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .shadow(radius: 8)
         .onAppear { sessionRenameFocused = true }
+    }
+
+    private func titleRenameEditor(_ rename: WorkspaceRename) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(rename.target.title, text: Binding(
+                    get: { workspace.rename?.label ?? "" },
+                    set: { workspace.rename?.label = $0 }
+                ), prompt: Text(rename.currentTitle ?? rename.target.title))
+                .textFieldStyle(.plain)
+                .focused($tabRenameFocused)
+                .onSubmit { workspace.submitRename() }
+            }
+            .padding(6)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+            Button(action: { workspace.submitRename() }) {
+                HStack {
+                    Text(rename.titleResult)
+                    Spacer()
+                    Image(systemName: "return")
+                }
+                .padding(6)
+                .foregroundStyle(.white)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7))
+            }
+            .buttonStyle(.plain)
+        }
+        .font(.system(size: 13))
+        .padding(6)
+        .frame(width: 330)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 8)
+        .onAppear { tabRenameFocused = true }
+        .onExitCommand { workspace.rename = nil }
     }
 
     private var workspaceBody: some View {
@@ -684,11 +724,13 @@ struct WorkspaceView: View {
         .background(TabHoverCard(id: tab.id, title: tab.title, load: { workspace.loadTabHover(tab, completion: $0) }))
         .contextMenu {
             Button("Rename Tab…", systemImage: "pencil") {
-                workspace.beginTabRename(tab, inline: inline)
+                workspace.beginTabRename(tab, inline: false)
             }
             Button(workspace.mutedTabs.contains(tab.id) ? "Unmute Tab" : "Mute Tab", systemImage: "speaker.slash") {
                 workspace.toggleTabMute(tab.id)
             }
+            .keyboardShortcut(ShortcutPreferences.primaryChord(for: "client.tab.mute",
+                overrides: ShortcutPreferences.overrides(from: workspaceShortcutOverrides)).flatMap(Self.keyboardShortcut))
             Button("Mark as Unread", systemImage: "circle.fill") {
                 workspace.markTabUnread(tab.id)
             }
@@ -858,6 +900,11 @@ struct WorkspaceView: View {
                 PaneHeader(pane: pane, tint: tintPaneHeader) {
                     HStack(spacing: 7) {
                         PaneTitle(pane: pane)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                workspace.focus(pane.id)
+                                workspace.beginPaneRename(pane)
+                            }
                         Spacer()
                         if focused {
                             chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
@@ -881,7 +928,7 @@ struct WorkspaceView: View {
                     .onTapGesture { workspace.focus(pane.id) }
                     .contextMenu {
                         Button("Rename Pane…", systemImage: "pencil") {
-                            workspace.rename = .init(target: .pane(pane.id), label: pane.label)
+                            workspace.beginPaneRename(pane)
                         }
                         Divider()
                         Button("Reset Terminal", systemImage: "arrow.counterclockwise") {
@@ -974,7 +1021,7 @@ struct WorkspaceView: View {
         }
     }
 
-    private struct ProgramIcon: View {
+    fileprivate struct ProgramIcon: View {
         @ObservedObject var pane: TerminalPane
         let badge: Bool
 
@@ -1519,6 +1566,16 @@ private struct TerminalFindBar: View {
 }
 
 struct ActionPalette: View {
+    private enum Row: Identifiable {
+        case action(ClientAction), destination(WorkspacePaletteDestination)
+
+        var id: String {
+            switch self {
+            case let .action(action): action.id
+            case let .destination(destination): destination.id
+            }
+        }
+    }
     static func classicDarkFill(scheme: ColorScheme, style: SettingsInterfaceStyle) -> Color? {
         guard scheme == .dark, !style.isGlass else { return nil }
         return Color(red: 30.0 / 255, green: 32.0 / 255, blue: 35.0 / 255)
@@ -1526,6 +1583,7 @@ struct ActionPalette: View {
 
     @ObservedObject var workspace: Workspace
     @State private var query = ""
+    @State private var destinations: [WorkspacePaletteDestination] = []
     @State private var index = 0
     @State private var inputAction: ClientAction?
     @State private var inputValue = ""
@@ -1547,14 +1605,23 @@ struct ActionPalette: View {
         "session.new", "client.tab.new", "client.window.new", "client.tab.close", "session.refresh"
     ]
 
-    private var rows: [ClientAction] {
+    private var rows: [Row] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         let matches = ActionCatalog.actions.filter { action in
             (action.id == "client.shortcuts.edit" ? !choosingShortcut : workspace.supports(action.id)) && action.matches(terms)
         }
-        guard terms.isEmpty else { return matches }
+        if !terms.isEmpty {
+            let local = destinations.map { destination in
+                guard destination.session == workspace.currentSession,
+                      let tab = workspace.tabs.first(where: { $0.id == destination.tab }) else { return destination }
+                return WorkspacePaletteDestination(session: destination.session, tab: destination.tab,
+                                                   title: tab.title, sessionTitle: destination.sessionTitle)
+            }
+            let targets = choosingShortcut ? [] : local.filter { $0.matches(terms) }.map(Row.destination)
+            return matches.map(Row.action) + targets
+        }
         let suggested = Self.suggested.compactMap { id in matches.first { $0.id == id } }
-        return suggested + matches.filter { !Self.suggested.contains($0.id) }
+        return (suggested + matches.filter { !Self.suggested.contains($0.id) }).map(Row.action)
     }
 
     var body: some View {
@@ -1619,6 +1686,7 @@ struct ActionPalette: View {
         .shadow(radius: scheme == .dark ? 18 : 0, y: scheme == .dark ? 8 : 0)
         .onAppear {
             searchFocused = true
+            workspace.loadPaletteDestinations { destinations = $0 }
             paletteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard let window = workspace.window, window === event.window else { return event }
                 if event.keyCode == 53 {
@@ -1638,8 +1706,9 @@ struct ActionPalette: View {
                     }
                     return handleShortcutEditor(chord, action: editingShortcut) ? nil : event
                 }
-                if chord == "cmd+enter", rows.indices.contains(index), rows[index].id != "client.shortcuts.edit" {
-                    openShortcutEditor(rows[index])
+                if chord == "cmd+enter", rows.indices.contains(index),
+                   case let .action(action) = rows[index], action.id != "client.shortcuts.edit" {
+                    openShortcutEditor(action)
                     return nil
                 }
                 if let next = Self.moveSelection(from: index, chord: chord, count: rows.count, vim: vimListMotions) {
@@ -1781,12 +1850,27 @@ struct ActionPalette: View {
                                 let selected = row.id == selectedID
                                 Button { activate(row) } label: {
                                     HStack(spacing: 8) {
-                                        Text(row.title)
-                                        Spacer()
-                                        let binding = ShortcutPreferences.editableBinding(for: row.id)
-                                        let chord = ShortcutPreferences.overrides(from: shortcutOverrides)[binding.preferenceID] ?? binding.chord
-                                        if !chord.isEmpty {
-                                            Text(ActionCatalog.display(chord)).foregroundStyle(.secondary)
+                                        switch row {
+                                        case let .action(action):
+                                            Text(action.title)
+                                            Spacer()
+                                            let binding = ShortcutPreferences.editableBinding(for: action.id)
+                                            let chord = ShortcutPreferences.overrides(from: shortcutOverrides)[binding.preferenceID] ?? binding.chord
+                                            if !chord.isEmpty {
+                                                Text(ActionCatalog.display(chord)).foregroundStyle(.secondary)
+                                            }
+                                        case let .destination(destination):
+                                            if let tab = workspace.tabs.first(where: { $0.id == destination.tab }),
+                                               let pane = tab.panes.first(where: { $0.id == tab.focus }) ?? tab.panes.first {
+                                                WorkspaceView.ProgramIcon(pane: pane, badge: true)
+                                            } else {
+                                                Image(systemName: destination.tab == nil ? "macwindow" : "terminal")
+                                            }
+                                            Text(destination.title)
+                                            Spacer()
+                                            if destination.tab != nil {
+                                                Text(destination.sessionTitle).foregroundStyle(.secondary)
+                                            }
                                         }
                                     }
                                     .padding(.horizontal, 10).frame(height: 28)
@@ -1822,7 +1906,11 @@ struct ActionPalette: View {
         if rows.indices.contains(index) { activate(rows[index]) }
     }
 
-    private func activate(_ action: ClientAction) {
+    private func activate(_ row: Row) {
+        guard case let .action(action) = row else {
+            if case let .destination(destination) = row { workspace.openPaletteDestination(destination) }
+            return
+        }
         if action.id == "client.shortcuts.edit" {
             previousQuery = query
             choosingShortcut = true

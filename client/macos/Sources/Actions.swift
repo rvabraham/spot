@@ -54,6 +54,11 @@ enum ShortcutPreferences {
         return standard + legacy + slots.map { DefaultShortcut(chord: "", action: action, evidence: "Palette", slot: $0) }
     }
 
+    static func primaryChord(for action: String, overrides: [String: String]) -> String? {
+        editorBindings(for: action, overrides: overrides)
+            .lazy.map { overrides[$0.preferenceID] ?? $0.chord }.first { !$0.isEmpty }
+    }
+
     static func add(_ chord: String, for action: String, defaults: UserDefaults = .standard) -> Bool {
         guard !chord.isEmpty else { return false }
         let existing = editorBindings(for: action, overrides: overrides(from: defaults.data(forKey: key)))
@@ -322,19 +327,19 @@ extension Workspace {
         case "session.undo_close": undoClose()
         case "client.navigate.back", "client.navigate.forward":
             navigateTab(forward: action == "client.navigate.forward")
-        case "session.refresh": refreshSessions()
+        case "session.refresh": refreshWorkspace()
         case "session.rename":
             if let id = currentSession {
                 renameSession(sessions.first { $0.id == id } ?? WorkspaceSession(id: id, label: ""))
             }
         case "client.tab.rename":
-            if let tab { rename = .init(target: .tab(tab.id), label: tab.label) }
+            if let tab { beginTabRename(tab, inline: false) }
         case "client.tab.mute":
             if let tab { toggleTabMute(tab.id) }
         case "client.tab.unread":
             if let tab { markTabUnread(tab.id) }
         case "pane.rename":
-            if let activePane { rename = .init(target: .pane(activePane.id), label: activePane.label) }
+            if let activePane { beginPaneRename(activePane) }
         case "pane.copy_id":
             guard let id = activePane?.id else { return false }
             return copyActionText(id, to: pasteboard)
