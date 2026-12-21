@@ -179,6 +179,7 @@ private struct NotificationDisclosureStyle: DisclosureGroupStyle {
             }
             .buttonStyle(.plain)
             .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            .offset(y: 1)
             .padding(.vertical, 6)
 
             if configuration.isExpanded {
