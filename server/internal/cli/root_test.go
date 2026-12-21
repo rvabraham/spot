@@ -2236,6 +2236,27 @@ func TestDoLuaScriptOverFixture(t *testing.T) {
 	if out := run("", "-e", `return rex.call("session.list").sessions[rex.args.index]`, "index=2", "--json"); out != "\"play\"\n" {
 		t.Fatalf("eval result: %q", out)
 	}
+	if out := run("", "-e", `
+		local encoded = assert(rex.json.encode({a=1,b={"x"}}))
+		return string.format("%q / %s", encoded, assert(rex.json.decode(encoded)).b[1])
+	`); out != "\"{\\\"a\\\":1,\\\"b\\\":[\\\"x\\\"]}\" / x\n" {
+		t.Fatalf("JSON round trip: %q", out)
+	}
+	if out := run("", "-e", `
+		local data = assert(spot.json.decode('{"items":[null,1,null,2],"absent":null}'))
+		assert(data.absent == nil and data.items[1] == 1 and data.items[2] == 2)
+		assert(rex.json.decode("null") == nil)
+		assert(rex.json.encode({}) == "{}")
+		assert(rex.json.encode({[3]="x"}) == '{"3":"x"}')
+		local cycle = {}; cycle.self = cycle
+		local value, err = rex.json.encode(cycle)
+		assert(value == nil and type(err) == "string")
+		value, err = rex.json.decode("invalid")
+		assert(value == nil and type(err) == "string")
+		return rex.json.encode({a=1}, {indent=true})
+	`); out != "{\n  \"a\": 1\n}\n" {
+		t.Fatalf("JSON helpers: %q", out)
+	}
 	if out := run(`return rex.args.name`, "-", "--args", `{"name":"work"}`); out != "work\n" {
 		t.Fatalf("stdin script result: %q", out)
 	}

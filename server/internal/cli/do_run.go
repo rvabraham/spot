@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -46,6 +47,7 @@ func (run actionRun) runLua(cmd *cobra.Command, t *endpoint, name, source string
 	}
 	spot := state.NewTable()
 	spot.RawSetString("args", scriptValueToLua(state, args))
+	spot.RawSetString("json", scriptJSONModule(state))
 	runtime := newScriptRuntime(cmd, state, t, target, run)
 	defer runtime.close()
 	runtime.register(spot)
@@ -234,7 +236,46 @@ func (h *scriptLogHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *scriptLogHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
 func (h *scriptLogHandler) WithGroup(_ string) slog.Handler      { return h }
 
+func scriptJSONModule(state *lua.LState) *lua.LTable {
+	module := state.NewTable()
+	failure := func(l *lua.LState, err error) int {
+		l.Push(lua.LNil)
+		l.Push(lua.LString(err.Error()))
+		return 2
+	}
+	module.RawSetString("encode", state.NewFunction(func(l *lua.LState) int {
+		value, err := convertScriptValue(l.Get(1), 0, true)
+		if err != nil {
+			return failure(l, err)
+		}
+		var data []byte
+		if opts, ok := l.Get(2).(*lua.LTable); ok && opts.RawGetString("indent") == lua.LTrue {
+			data, err = json.MarshalIndent(value, "", "  ")
+		} else {
+			data, err = json.Marshal(value)
+		}
+		if err != nil {
+			return failure(l, err)
+		}
+		l.Push(lua.LString(data))
+		return 1
+	}))
+	module.RawSetString("decode", state.NewFunction(func(l *lua.LState) int {
+		var value any
+		if err := json.Unmarshal([]byte(l.CheckString(1)), &value); err != nil {
+			return failure(l, err)
+		}
+		l.Push(convertJSONToLua(l, value, true))
+		return 1
+	}))
+	return module
+}
+
 func scriptValueToLua(state *lua.LState, value any) lua.LValue {
+	return convertJSONToLua(state, value, false)
+}
+
+func convertJSONToLua(state *lua.LState, value any, dropNulls bool) lua.LValue {
 	switch value := value.(type) {
 	case bool:
 		return lua.LBool(value)
@@ -244,14 +285,19 @@ func scriptValueToLua(state *lua.LState, value any) lua.LValue {
 		return lua.LString(value)
 	case []any:
 		table := state.NewTable()
-		for i, item := range value {
-			table.RawSetInt(i+1, scriptValueToLua(state, item))
+		index := 1
+		for _, item := range value {
+			if dropNulls && item == nil {
+				continue
+			}
+			table.RawSetInt(index, convertJSONToLua(state, item, dropNulls))
+			index++
 		}
 		return table
 	case map[string]any:
 		table := state.NewTable()
 		for key, item := range value {
-			table.RawSetString(key, scriptValueToLua(state, item))
+			table.RawSetString(key, convertJSONToLua(state, item, dropNulls))
 		}
 		return table
 	default:
@@ -260,6 +306,10 @@ func scriptValueToLua(state *lua.LState, value any) lua.LValue {
 }
 
 func scriptValueFromLua(value lua.LValue, depth int) (any, error) {
+	return convertScriptValue(value, depth, false)
+}
+
+func convertScriptValue(value lua.LValue, depth int, allowObjectIndices bool) (any, error) {
 	if depth > 100 {
 		return nil, errors.New("Lua result is nested too deeply or cyclic")
 	}
@@ -281,7 +331,7 @@ func scriptValueFromLua(value lua.LValue, depth int) (any, error) {
 				return
 			}
 			var converted any
-			converted, err = scriptValueFromLua(item, depth+1)
+			converted, err = convertScriptValue(item, depth+1, allowObjectIndices)
 			if err != nil {
 				return
 			}
@@ -291,6 +341,10 @@ func scriptValueFromLua(value lua.LValue, depth int) (any, error) {
 			case lua.LNumber:
 				n := float64(key)
 				if n < 1 || n > math.MaxInt32 || n != math.Trunc(n) {
+					if allowObjectIndices && !math.IsInf(n, 0) && !math.IsNaN(n) {
+						fields[strconv.FormatFloat(n, 'g', -1, 64)] = converted
+						return
+					}
 					err = errors.New("Lua array indices must be positive integers")
 					return
 				}
@@ -304,6 +358,22 @@ func scriptValueFromLua(value lua.LValue, depth int) (any, error) {
 		}
 		if len(elements) == 0 {
 			return fields, nil
+		}
+		if allowObjectIndices {
+			isArray := len(fields) == 0
+			for i := range elements {
+				isArray = isArray && i <= len(elements)
+			}
+			if !isArray {
+				for i, item := range elements {
+					key := strconv.Itoa(i)
+					if _, exists := fields[key]; exists {
+						return nil, fmt.Errorf("duplicate JSON object key %q", key)
+					}
+					fields[key] = item
+				}
+				return fields, nil
+			}
 		}
 		if len(fields) != 0 {
 			return nil, errors.New("cannot encode a Lua table with both fields and array indices")
