@@ -945,7 +945,7 @@ struct SpotSettingsView: View {
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 24) {
                             VStack(alignment: .leading, spacing: 10) {
-                                appIconHeading("Default")
+                                appIconHeading("Dynamic")
                                 appIconButton(.system, width: 184)
                             }
                             VStack(alignment: .leading, spacing: 10) {
@@ -961,7 +961,7 @@ struct SpotSettingsView: View {
                         .padding(.top, 5)
                     }
                     .scrollIndicators(.hidden)
-                    .frame(height: 160)
+                    .frame(height: 121)
                 }
             }
             section("Client Info") {
@@ -1570,23 +1570,37 @@ struct SpotSettingsView: View {
 
     private func appIconButton(_ icon: SpotAppIcon, width: CGFloat) -> some View {
         let selected = icon == appIcon
-        let image = icon.image() ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         return Button {
             appIcon = icon
             icon.apply()
         } label: {
             VStack(spacing: 5) {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 44, height: 44)
-                    .frame(width: width, height: 58)
-                    .background(selected ? Color.accentColor.opacity(0.20) : .primary.opacity(0.07),
-                                in: RoundedRectangle(cornerRadius: 12))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
+                HStack(spacing: 12) {
+                    if icon == .system {
+                        appIconPreview(.system)
+                        appIconPreview(.twilight)
+                        appIconPreview(.mono)
+                    } else {
+                        appIconPreview(icon)
                     }
+                }
+                .frame(width: width, height: 56)
+                .background {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(LinearGradient(colors: [Color(red: 0.02, green: 0.34, blue: 0.63),
+                                                      Color(red: 0.01, green: 0.16, blue: 0.35)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12))
+                        }
+                }
+                .overlay {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .padding(-4)
+                    }
+                }
                 Text(icon == .system ? "Spot – Default" : icon.rawValue)
                     .font(.caption)
                     .foregroundStyle(selected ? .primary : .secondary)
@@ -1595,6 +1609,13 @@ struct SpotSettingsView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(icon == .system ? "Spot – Default" : icon.rawValue)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func appIconPreview(_ icon: SpotAppIcon) -> some View {
+        Image(nsImage: icon.image() ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+            .resizable()
+            .interpolation(.high)
+            .frame(width: 44, height: 44)
     }
 
     private func appUpdateStatus(_ updates: AppUpdates) -> String {
