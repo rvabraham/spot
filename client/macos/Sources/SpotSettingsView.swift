@@ -831,24 +831,22 @@ struct SpotSettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
                         Text(version.map { "Spot \($0)" } ?? "Spot").font(.system(size: 13, weight: .semibold))
-                        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-                            Text("Build \(build)").font(.caption).foregroundStyle(.secondary)
+                        if let appUpdates {
+                            let status = appUpdateStatus(appUpdates)
+                            Text(status).font(.caption).foregroundStyle(.secondary).help(status)
                         }
                     }
                     Spacer()
-                    Button("What’s new") {
-                        NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
+                    if let appUpdates {
+                        appUpdateActions(appUpdates)
                     }
                 }
                 .frame(minHeight: 56)
-                rule
-                row("Version info") {
-                    Button("Copy Version Info") { copyVersionInfo?() }
-                        .disabled(copyVersionInfo == nil)
+                if let appUpdates {
+                    rule
+                    appUpdateSettings(appUpdates)
                 }
-                .padding(.bottom, 6)
             }
-            if let appUpdates { appUpdateSettings(appUpdates) }
             section("Startup") {
                 card {
                     toggleRow("Open Spot at login", value: Binding(get: { loginItemEnabled }, set: setLoginItem))
@@ -893,6 +891,17 @@ struct SpotSettingsView: View {
                     if let clientLabelMessage {
                         Text(clientLabelMessage).font(.caption).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
+                    rule
+                    row("Version info") {
+                        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                            Text("Build \(build)").foregroundStyle(.secondary)
+                        }
+                        Button("What’s new") {
+                            NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
+                        }
+                        Button("Copy Version Info") { copyVersionInfo?() }
+                            .disabled(copyVersionInfo == nil)
                     }
                 }
             }
@@ -1405,72 +1414,76 @@ struct SpotSettingsView: View {
         }
     }
 
+    private func appUpdateStatus(_ updates: AppUpdates) -> String {
+        if !updates.configured { return "App updates are not configured for this build." }
+        switch updates.state {
+        case .failed(let error): return error
+        case .idle:
+            if let date = updates.lastCheck {
+                return "Last checked \(date.formatted(.relative(presentation: .named)))"
+            }
+            return updates.state.title
+        default: return updates.state.title
+        }
+    }
+
+    @ViewBuilder private func appUpdateActions(_ updates: AppUpdates) -> some View {
+        switch updates.state {
+        case .checking, .installing:
+            ProgressView().controlSize(.small)
+        case .downloading:
+            if let progress = updates.progress {
+                ProgressView(value: progress).frame(width: 92)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        case .available:
+            Button("Download") { updates.install(download: true) }
+            Button("Install and Relaunch") { updates.install() }
+        case .ready:
+            Button(updates.idleInstallRequested ? "Waiting for Idle…" : "Relaunch when Idle") {
+                updates.install(whenIdle: true)
+            }
+            .disabled(updates.idleInstallRequested)
+            Button("Install and Relaunch") { updates.install() }
+        default:
+            Button("Check Now") { updates.check(quiet: false) }
+                .buttonBorderShape(.capsule)
+                .disabled(!updates.canCheck)
+        }
+    }
+
     private func appUpdateSettings(_ updates: AppUpdates) -> some View {
-        card {
-            row(updates.state.title) {
-                switch updates.state {
-                case .checking, .installing:
-                    ProgressView().controlSize(.small)
-                case .downloading:
-                    if let progress = updates.progress {
-                        ProgressView(value: progress).frame(width: 92)
-                    } else {
-                        ProgressView().controlSize(.small)
+        row("Update Channel", subtitle: updates.channel.detail) {
+            Picker("Update Channel", selection: Binding(get: { updates.channel }, set: { _ = updates.setChannel($0) })) {
+                ForEach(AppUpdates.Channel.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .labelsHidden().disabled(!updates.canChangeChannel)
+            Button { appUpdateAutomationVisible = true } label: {
+                Image(systemName: "info.circle").frame(width: 17, height: 17)
+            }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Automatic Updates")
+                .help("Automatic Updates")
+                .sheet(isPresented: $appUpdateAutomationVisible) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("Download new updates when available", isOn: Binding(
+                            get: { updates.automation != .notify },
+                            set: { updates.setAutomation($0 ? .download : .notify) }
+                        ))
+                        Text("Downloads updates in the background and asks to install.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Toggle("Install updates automatically", isOn: Binding(
+                            get: { updates.automation == .install },
+                            set: { updates.setAutomation($0 ? .install : .download) }
+                        ))
+                        Text("Relaunches when Spot’s windows are out of sight.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Done") { appUpdateAutomationVisible = false }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                case .available:
-                    Button("Download") { updates.install(download: true) }
-                    Button("Install and Relaunch") { updates.install() }
-                case .ready:
-                    Button(updates.idleInstallRequested ? "Waiting for Idle…" : "Relaunch when Idle") {
-                        updates.install(whenIdle: true)
-                    }
-                    .disabled(updates.idleInstallRequested)
-                    Button("Install and Relaunch") { updates.install() }
-                default:
-                    Button("Check Now") { updates.check(quiet: false) }
-                        .disabled(!updates.canCheck)
+                    .padding()
                 }
-            }
-            if !updates.configured {
-                Text("App updates are not configured for this build.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if case .failed(let error) = updates.state {
-                Text(error).font(.caption).foregroundStyle(.secondary)
-            } else if let date = updates.lastCheck {
-                Text("Last checked \(date.formatted(.relative(presentation: .named)))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            rule
-            row("Update Channel") {
-                Picker("Update Channel", selection: Binding(get: { updates.channel }, set: { _ = updates.setChannel($0) })) {
-                    ForEach(AppUpdates.Channel.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .labelsHidden().disabled(!updates.canChangeChannel)
-            }
-            Text(updates.channel.detail).font(.caption).foregroundStyle(.secondary)
-            rule
-            row("Automatic Updates") {
-                Button("Automatic Updates") { appUpdateAutomationVisible = true }
-                    .sheet(isPresented: $appUpdateAutomationVisible) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Toggle("Download new updates when available", isOn: Binding(
-                                get: { updates.automation != .notify },
-                                set: { updates.setAutomation($0 ? .download : .notify) }
-                            ))
-                            Text("Downloads updates in the background and asks to install.")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Toggle("Install updates automatically", isOn: Binding(
-                                get: { updates.automation == .install },
-                                set: { updates.setAutomation($0 ? .install : .download) }
-                            ))
-                            Text("Relaunches when Spot’s windows are out of sight.")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Button("Done") { appUpdateAutomationVisible = false }
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .padding()
-                    }
-            }
         }
     }
 
