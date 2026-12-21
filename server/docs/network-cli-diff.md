@@ -319,6 +319,6 @@ Error: no paired device has the ID or name "absent"
 exit=3
 ```
 
-The Spot `pair --no-wait` and following close above were recaptured after correcting relay-region persistence. An earlier run could not start Spot's pairing transport. In the captured Rex run, close reported `on` with no devices shown; Spot reported `off`.
+The Spot `pair --no-wait` and following close above were recaptured after correcting relay-region persistence. An earlier run could not start Spot's pairing transport. The historical close difference above is now covered by a Spot regression test: the close response reports `on` without an open window, and the following list reports `off`. A later live certificate test found and corrected the Tailscale pairing URL JSON indentation.
 
-This is not an exhaustive parity result: Tailscale HTTPS success and QR scanning, interactive pairing prompts, paired-device success messages and IDs, and other policy/backend errors still need comparison. `--outbound` requires host-side tailnet routing; the Spot tsnet listener only accepts inbound traffic. Spot does not implement Rex's global color/verbosity controls, and paired labels are stored separately from `spot hosts`.
+This is not an exhaustive parity result. See [the loopback ACME test](tailscale-parity.md#loopback-acme-test) for verified HTTPS and the remaining QR scan gap. Interactive invitation and confirmation wording and named success messages have been aligned to the observed Rex text, but IDs and all interactive paths have not been compared. `--outbound` requires host-side tailnet routing; the Spot tsnet listener only accepts inbound traffic. Spot does not implement Rex's global color/verbosity controls, and paired labels are stored separately from `spot hosts`.

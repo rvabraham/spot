@@ -45,7 +45,15 @@ Tailscale's public signup screen offered Google, Microsoft, GitHub, Apple and OI
 
 Headscale v0.29.8 ran locally at `127.0.0.1:18644` (`/health` returned `{"status":"pass"}`). Both Rex builds enrolled distinct nodes using separate one-time keys. After enrollment both reported that the control server did not issue HTTPS certificates, disabled the listener, and left the local server running. That result did not exercise successful HTTPS, a second-node Rex connection, or a tailnet QR scan. The diagnostic recommends `dns.certificates` and `dns.challenge.provider`; the upstream v0.29.8 example does not provide those settings.
 
-With Headscale v0.30.0-alpha.1, a config enabling `dns.certificates` with the Cloudflare DNS challenge provider failed `headscale check all`: `invalid DNS provider configuration for cloudflare: missing api_token`. No provider credential was available. This config did not start a certificate-capable control server, and no Rex-compatible local ACME override was verified.
+With Headscale v0.30.0-alpha.1, a config enabling `dns.certificates` with the Cloudflare DNS challenge provider failed `headscale check all`: `invalid DNS provider configuration for cloudflare: missing api_token`. No provider credential was available. The local RFC2136 test below did not require a hosted provider.
+
+### Loopback ACME test
+
+- Headscale v0.30.0-alpha.1 listened on `127.0.0.1:18650` with MagicDNS and `dns.certificates.enabled` for `certs.example.test`. It used the `rfc2136` provider with a test-only TSIG key to update a BIND primary on `127.0.0.1:15353`. Pebble 2.3.1 used that same DNS address for validation. None of the lab endpoints was publicly exposed.
+- Rex snapshot and Spot both accepted `TS_DEBUG_ACME_DIRECTORY_URL=https://127.0.0.1:14000/dir`. `SSL_CERT_FILE` pointed at a process-local bundle with the Pebble HTTPS certificate, its issuing root, and the ordinary system roots. Enrollment keys stayed in private local files.
+- Both servers showed `running` with an available URL. `server tailscale pair --json` returned their HTTPS URLs, and the terminal commands printed a QR and the URL. No mobile scan was performed.
+- A third, independently enrolled tsnet node used the Pebble root and the MagicDNS names. Before rename, both URLs returned HTTP 426 on a plain GET of `/api/control` after certificate verification. After rename, the new URLs also negotiated `rex.control.v1` over WSS and returned a successful `server.status` reporting `running`. BIND logged the four DNS-01 challenge names; Pebble logged four issued certificates.
+- Both serving nodes accepted `server tailscale logout --json`, returned `disabled`, and no longer reported HTTPS. Headscale then listed both nodes as offline with expired enrollment. A repeat GET from the third node did not complete for either name before its eight-second timeout.
 
 ## Spot comparison
 
@@ -54,9 +62,9 @@ With Headscale v0.30.0-alpha.1, a config enabling `dns.certificates` with the Cl
 | `on`, enrollment | Enrolled in Headscale, then disabled the HTTPS listener because the server did not offer certificate domains. | Same result. Headscale listed the Spot node after enrollment with a one-time key read from stdin. Both implementations used the same custom-server suffix and mode `0600` files. |
 | `off` | Idempotent; preserves enrollment. | Disabled status observed. Re-enabling on the same control URL reused the saved enrollment. |
 | `login` | Returned a Headscale registration URL when ready. | Reached `needs_login` and returned a URL on retry with a fresh state directory. |
-| `rename` | Accepts a valid name while active. | Accepted a valid name while awaiting login. Enrolled DNS rename was not verified. |
-| `logout` | Returns disabled. | Returned disabled from the interactive login state. Logout of a fully serving node was not verified. |
-| `server tailscale pair`, second-node HTTPS | Pairing needs HTTPS; Headscale did not offer it. | Sign-in-required error verified; QR and URL rendering covered with fixture status. Live QR scanning, HTTPS and second-node API access were not verified. |
+| `rename` | Fully joined node switched to the new MagicDNS name; a separate node reached the API there over WSS. | Same result. |
+| `logout` | Fully serving node returned disabled; Headscale listed the enrollment expired and offline. | Same result. |
+| `server tailscale pair`, second-node HTTPS | Returned live Pebble-backed HTTPS URL and rendered a terminal QR. An independent node verified the certificate and reached the API. | Same result. Neither QR was scanned on a mobile client. |
 | Account-free device pairing | Snapshot matched the six-digit codes on two Rex instances; confirmation registered one device and the client reached the server by host label. | Spot↔Spot displayed matching six-digit codes, confirmed one device, and reached `server status` and `ls` by host label. A later CLI test saw a transport restart error; after storing the full relay region instead of the decoded numeric ID, repeated open/close and `--no-wait` tests passed on that server. |
 | Device policy | Refused `on` with `allow_tailscale: false`. Device approval and Tailnet Lock not exercised. | Refused `on` and stopped an active node after the same restriction was installed. `allow_pairing: false` and `minimum_version: "1.1.0"` on an unversioned build each blocked a new invitation and existing host-label access in the lab. Approval status projection is covered by a unit test, not a hosted approval flow. |
 | WebSocket origins | Same-origin and configured-origin upgrades returned `101`; an unlisted origin returned `403` on both control and data. | Same results. Removing the allowed origin with Spot device policy returned `403` for new connections; an established control connection closing on revocation is covered by a unit test. |
