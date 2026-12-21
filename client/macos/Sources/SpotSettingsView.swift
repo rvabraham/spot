@@ -688,7 +688,8 @@ struct SpotSettingsView: View {
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
                             }
-                            .buttonStyle(.link)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.accentColor)
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
@@ -1104,7 +1105,7 @@ struct SpotSettingsView: View {
                                 .frame(width: 18, height: 18)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .frame(maxWidth: .infinity, minHeight: 37)
                     .background(Color(nsColor: SettingsTheme.color(theme.background)),
                                 in: RoundedRectangle(cornerRadius: 8))
                     .padding(.vertical, 8)
@@ -1455,7 +1456,7 @@ struct SpotSettingsView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 11.5).padding(.horizontal, 5)
+                    .padding(.vertical, 11).padding(.horizontal, 5)
                 }
                 .scrollIndicators(.hidden)
                 rule

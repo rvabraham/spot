@@ -14,6 +14,15 @@ enum TerminalColors {
     }
 }
 
+enum TerminalRenderDiagnostics {
+    static let enabled = ProcessInfo.processInfo.environment["SPOT_DEBUG_TERMINAL_RENDER"] == "1"
+    static let probe = "SPOT_RENDER_PROBE"
+
+    static func log(_ message: @autoclosure () -> String) {
+        if enabled { fputs("terminal-render: \(message())\n", stderr) }
+    }
+}
+
 struct NativeTerminalView: NSViewRepresentable {
     @ObservedObject var pane: TerminalPane
     @ObservedObject var workspace: Workspace
@@ -74,7 +83,7 @@ struct NativeTerminalView: NSViewRepresentable {
             workspace?.terminal("resize", pane: pane.id, args: geometry)
         }
         view.wantsFocus = focused && !workspace.palette && !workspace.activityVisible
-        view.invalidateFrame()
+        view.requestRender()
         view.needsLayout = true
     }
 }
@@ -130,7 +139,7 @@ final class PlatformRenderView: NSView {
     var focusFollowsMouse = false
     private var focusTracking: NSTrackingArea?
     private var renderer: TerminalMetalRenderer?
-    private var framePending = false
+    private var renderPending = false
     private var resizeUpdatePending = false
     private var cursorTimer: Timer?
     private var cursorBlinkVisible = true
@@ -175,10 +184,10 @@ final class PlatformRenderView: NSView {
                                                    name: NSWindow.didResignKeyNotification, object: window)
         }
         if wantsFocus { window?.makeFirstResponder(self) }
-        invalidateFrame()
+        requestRender()
     }
 
-    @objc private func windowFocusChanged(_ notification: Notification) { invalidateFrame() }
+    @objc private func windowFocusChanged(_ notification: Notification) { requestRender() }
 
     private func updateCursorTimer(blinking: Bool) {
         if cursorTimer == nil, let delay = Self.cursorBlinkDelay(blinking: blinking, visible: cursorBlinkVisible) {
@@ -186,7 +195,7 @@ final class PlatformRenderView: NSView {
                 guard let self else { return }
                 self.cursorTimer = nil
                 self.cursorBlinkVisible.toggle()
-                self.invalidateFrame()
+                self.requestRender()
                 self.updateCursorTimer(blinking: self.cursorShouldBlink)
             }
             cursorTimer = timer
@@ -211,12 +220,12 @@ final class PlatformRenderView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         needsLayout = true
-        invalidateFrame()
+        requestRender()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        invalidateFrame()
+        requestRender()
     }
 
     override func makeBackingLayer() -> CALayer {
@@ -230,7 +239,7 @@ final class PlatformRenderView: NSView {
 
     override func layout() {
         super.layout()
-        invalidateFrame()
+        requestRender()
         guard let geometry = gridGeometry else { return }
         DispatchQueue.main.async { [weak self] in self?.resize?(geometry) }
     }
@@ -244,26 +253,32 @@ final class PlatformRenderView: NSView {
                         "cell_width_px": Int(cell.width * scale), "cell_height_px": Int(cell.height * scale)]
     }
 
-    func invalidateFrame() {
-        guard window != nil, !framePending else { return }
-        framePending = true
+    func requestRender() {
+        guard !renderPending else { return }
+        renderPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.framePending = false
+            self.renderPending = false
             self.renderFrame()
         }
     }
 
     private func renderFrame() {
         guard let window, window.isVisible, let layer = layer as? CAMetalLayer, let device = layer.device,
-              bounds.width > 0, bounds.height > 0 else { return }
+              bounds.width > 0, bounds.height > 0 else {
+            TerminalRenderDiagnostics.log("skipped window=\(self.window != nil) bounds=\(bounds) layer=\(type(of: layer))")
+            return
+        }
         let scale = window.backingScaleFactor
         layer.contentsScale = scale
         let drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
         if layer.drawableSize != drawableSize { layer.drawableSize = drawableSize }
         do {
             if renderer == nil { renderer = try TerminalMetalRenderer(device: device, pixelFormat: layer.pixelFormat) }
-            guard let renderer, let drawable = layer.nextDrawable() else { return }
+            guard let renderer, let drawable = layer.nextDrawable() else {
+                TerminalRenderDiagnostics.log("no drawable on \(device.name), size=\(layer.drawableSize)")
+                return
+            }
             let cell = cell
             var fg = NSColor.black
             var bg = NSColor.white
@@ -293,10 +308,11 @@ final class PlatformRenderView: NSView {
                 resizeUpdatePending = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
                     self?.resizeUpdatePending = false
-                    self?.invalidateFrame()
+                    self?.requestRender()
                 }
             }
         } catch {
+            TerminalRenderDiagnostics.log("update failed: \(error)")
             setAccessibilityValue(error.localizedDescription)
         }
     }
