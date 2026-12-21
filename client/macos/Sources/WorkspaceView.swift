@@ -47,7 +47,7 @@ struct WorkspaceView: View {
     private var effectiveInterfaceStyle: SettingsInterfaceStyle { customQuickTerminalStyle ? .glass : interfaceStyle }
 
     private var chrome: Color {
-        return scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(white: 249.0 / 255)
+        return scheme == .dark ? Color(red: 9.0 / 255, green: 13.0 / 255, blue: 19.0 / 255) : Color(white: 249.0 / 255)
     }
 
     var body: some View {
@@ -455,8 +455,9 @@ struct WorkspaceView: View {
                     HStack(spacing: 0) {
                         ForEach(workspace.tabs) { tab in tabButton(tab, width: 242, inline: true) }
                     }
-                    .background(.primary.opacity(0.05), in: Capsule())
+                    .background(.primary.opacity(scheme == .dark ? 0.085 : 0.05), in: Capsule())
                 }
+                .padding(.leading, 3)
                 .scrollIndicators(.hidden)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Tabs")
@@ -469,13 +470,17 @@ struct WorkspaceView: View {
     }
 
     private var workspaceControls: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Self.workspaceControlSpacing(placement: toolbarPlacement)) {
             if toolbarPlacement == .right { chromeButton("plus", label: "New Tab") { workspace.newTab() } }
             if toolbarPlacement != .right { activityButton }
             chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
             if toolbarPlacement == .right { activityButton }
             else { chromeButton("plus", label: "New Tab") { workspace.newTab() } }
         }
+    }
+
+    static func workspaceControlSpacing(placement: WorkspaceToolbarPlacement) -> CGFloat {
+        placement.vertical ? 10 : 16
     }
 
     private var activityButton: some View {
@@ -717,7 +722,7 @@ struct WorkspaceView: View {
             .frame(width: width, height: inline ? 32 : 28)
             .background {
                 if tab.id == workspace.selection {
-                    Capsule().fill(selectedTabFill)
+                    Capsule().fill(selectedTabFill(inline: inline))
                         .overlay { Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.8) }
                 }
             }
@@ -764,7 +769,12 @@ struct WorkspaceView: View {
         }
     }
 
-    private var selectedTabFill: AnyShapeStyle {
+    private func selectedTabFill(inline: Bool) -> AnyShapeStyle {
+        if inline, !customQuickTerminalStyle {
+            if scheme != .dark { return AnyShapeStyle(Color.white.opacity(0.72)) }
+            if effectiveInterfaceStyle == .glass { return AnyShapeStyle(Color.black.opacity(0.33)) }
+            return AnyShapeStyle(Color.white.opacity(0.07))
+        }
         guard effectiveInterfaceStyle == .glass, !customQuickTerminalStyle else {
             return AnyShapeStyle(.background)
         }
@@ -921,8 +931,8 @@ struct WorkspaceView: View {
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
         let compact = (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact"
-        let titleInset: CGFloat = toolbarPlacement == .right && !fullScreen && workspace.tab?.tree.panes.first?.id == pane.id
-            ? 94 : 14
+        let titleInset = Self.paneTitleInset(placement: toolbarPlacement, fullScreen: fullScreen,
+                                            zoomed: workspace.zoom, leadingPane: workspace.tab?.tree.panes.first?.id == pane.id)
         return VStack(alignment: .leading, spacing: 0) {
             if showsPaneHeaders || workspace.revealedPaneHeader == pane.id
                 || (paneHeaderVisibility == "onHover" && hoveredPane == pane.id) {
@@ -1029,6 +1039,10 @@ struct WorkspaceView: View {
     }
 
     static func paneHeaderHeight(compact: Bool) -> CGFloat { compact ? 18 : 28 }
+
+    static func paneTitleInset(placement: WorkspaceToolbarPlacement, fullScreen: Bool, zoomed: Bool, leadingPane: Bool) -> CGFloat {
+        placement == .right && !fullScreen && (zoomed || leadingPane) ? 94 : 14
+    }
 
     private struct PaneHeader<Content: View>: View {
         @ObservedObject var pane: TerminalPane
@@ -1762,8 +1776,11 @@ struct ActionPalette: View {
         }
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
         .shadow(radius: scheme == .dark ? 18 : 0, y: scheme == .dark ? 8 : 0)
+        .defaultFocus($searchFocused, true)
         .onAppear {
-            searchFocused = true
+            DispatchQueue.main.async {
+                if workspace.palette { searchFocused = true }
+            }
             workspace.loadPaletteDestinations { destinations = $0 }
             paletteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard let window = workspace.window, window === event.window else { return event }
