@@ -104,6 +104,12 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
     }
 
+    func testGlobalShortcutRowsAreFilteredByActionTitle() {
+        XCTAssertEqual(GlobalShortcutSettings.titles(matching: ""), ["Toggle Visibility", "Toggle Quick Terminal"])
+        XCTAssertEqual(GlobalShortcutSettings.titles(matching: "quick"), ["Toggle Quick Terminal"])
+        XCTAssertTrue(GlobalShortcutSettings.titles(matching: "cmd+k").isEmpty)
+    }
+
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let queue = try XCTUnwrap(device.makeCommandQueue())
@@ -634,6 +640,53 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testMuteAndUnreadAreScopedToTheTab() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.activePane == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let first = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.tab.mute"))
+        XCTAssertEqual(workspace.mutedTabs, [first])
+        XCTAssertTrue(workspace.perform("client.tab.unread"))
+        XCTAssertEqual(workspace.unreadTabs, [first])
+        workspace.select(first)
+        XCTAssertTrue(workspace.unreadTabs.isEmpty)
+        XCTAssertTrue(workspace.perform("client.tab.mute"))
+        XCTAssertTrue(workspace.mutedTabs.isEmpty)
+    }
+
+    func testFloatedPaneRemainsUsableAndReopens() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let paneID = try XCTUnwrap(workspace.activePane?.id)
+        weak var pane = workspace.activePane
+        XCTAssertTrue(workspace.perform("pane.float"))
+        waitFor { workspace.tab?.floating.first?.tree.panes.first === pane }
+        XCTAssertTrue(workspace.tab?.tree.panes.isEmpty == true)
+        XCTAssertTrue(workspace.activePane === pane)
+        XCTAssertFalse(workspace.supports("pane.float"))
+        workspace.newSession()
+        waitFor { workspace.currentSession != session }
+        waitFor { pane == nil }
+        workspace.switchSession(session)
+        waitFor { workspace.currentSession == session }
+        XCTAssertEqual(workspace.activePane?.id, paneID)
+        XCTAssertEqual(workspace.tab?.floating.first?.tree.panes.map(\.id), [paneID])
+    }
+
     func testPaletteTabOrderPaneFocusAndZoom() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

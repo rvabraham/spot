@@ -15,6 +15,11 @@ struct SpotApp: App {
         openWindow(id: "settings")
     }
 
+    private func menuAction(_ title: String, _ action: String) -> some View {
+        Button(title) { workspace.perform(action) }
+            .disabled(!workspace.supports(action))
+    }
+
     var body: some Scene {
         Window("Spot", id: "workspace") {
             WorkspaceView(workspace: workspace)
@@ -28,9 +33,61 @@ struct SpotApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 720)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Spot") { openWindow(id: "about") }
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { showSettings(.general) }
                     .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(replacing: .newItem) {
+                menuAction("New Session", "session.new").keyboardShortcut("n")
+                menuAction("New Window", "client.window.new").keyboardShortcut("n", modifiers: [.command, .shift])
+                menuAction("Add Remote Host…", "client.host.add")
+                menuAction("New Tab", "client.tab.new").keyboardShortcut("t")
+                menuAction("Go to Directory…", "pane.go_to_directory").keyboardShortcut("g", modifiers: [.command, .shift])
+                Divider()
+                menuAction("Close", "client.close")
+                menuAction("Close Tab", "client.tab.close").keyboardShortcut("w", modifiers: [.option, .command])
+                menuAction("Close Session", "session.close")
+                menuAction("Close Window", "client.window.close").keyboardShortcut("w", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .toolbar) {
+                menuAction("Command Palette…", "client.palette.toggle").keyboardShortcut("p", modifiers: [.command, .shift])
+                menuAction("Change Session…", "session.switch").keyboardShortcut("k")
+                menuAction("Refresh Sessions", "session.refresh").keyboardShortcut("r")
+                Divider()
+                Menu("Pane") {
+                    menuAction("Split Left", "pane.split.left")
+                    menuAction("Split Right", "pane.split.right")
+                    menuAction("Split Up", "pane.split.up")
+                    menuAction("Split Down", "pane.split.down")
+                    menuAction("Split Best Fit", "pane.split.auto")
+                    Divider()
+                    menuAction("Float Pane", "pane.float")
+                    menuAction("Zoom Pane", "pane.zoom")
+                    Divider()
+                    menuAction("Focus Left", "pane.focus.left")
+                    menuAction("Focus Right", "pane.focus.right")
+                    menuAction("Focus Up", "pane.focus.up")
+                    menuAction("Focus Down", "pane.focus.down")
+                    menuAction("Focus Previous Pane", "pane.focus_previous")
+                    menuAction("Focus Next Pane", "pane.focus_next")
+                    Divider()
+                    menuAction("Move Pane Left", "pane.move.left")
+                    menuAction("Move Pane Right", "pane.move.right")
+                    menuAction("Move Pane Up", "pane.move.up")
+                    menuAction("Move Pane Down", "pane.move.down")
+                }
+                Button("Customize View") { showSettings(.appearance) }
+                Divider()
+                menuAction("Reset Font Size", "client.font.reset").keyboardShortcut("0")
+                menuAction("Increase Font Size", "client.font.increase").keyboardShortcut("=")
+                menuAction("Decrease Font Size", "client.font.decrease").keyboardShortcut("-")
+                Divider()
+                menuAction("Toggle Sidebar", "client.sidebar.toggle").keyboardShortcut("/")
+                menuAction("Toggle Activity", "client.sidebar.activity.toggle").keyboardShortcut(".")
+                menuAction("Focus Tab Filter", "client.sidebar.filter.focus").keyboardShortcut("f", modifiers: [.option, .command])
             }
         }
 
@@ -45,5 +102,31 @@ struct SpotApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 740, height: 520)
+
+        Window("About Spot", id: "about") {
+            VStack(spacing: 7) {
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable().frame(width: 64, height: 64)
+                    .accessibilityLabel("Spot icon")
+                    .padding(.bottom, 7)
+                Text("Spot").font(.headline)
+                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development")")
+                if let version = Bundle(url: ServerVersions.bundledHelper(in: .main))?
+                    .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text("Bundled Spot Server \(version)").foregroundStyle(.secondary)
+                }
+                Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
+                Button("Copy Version Info", systemImage: "document.on.clipboard") {
+                    workspace.perform("client.version.copy")
+                }
+                .padding(.top, 6)
+            }
+            .font(.system(size: 12))
+            .frame(width: 280, height: 244)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .preferredColorScheme(appearance.colorScheme)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
     }
 }

@@ -204,6 +204,15 @@ enum TerminalCursorShape: String, CaseIterable {
     }
 }
 
+enum GlobalShortcutSettings {
+    static func titles(matching query: String) -> [String] {
+        ActionCatalog.actions.filter {
+            ($0.id == "client.visibility.toggle" || $0.id == "client.quick_terminal.toggle")
+                && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query))
+        }.map(\.title)
+    }
+}
+
 struct SpotSettingsView: View {
     @Binding var destination: SettingsDestination
     @Binding var appearance: SpotAppearance
@@ -637,9 +646,32 @@ struct SpotSettingsView: View {
         case .integrations: integrationsSettings
         case .shortcuts:
             searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
-            Text("Search for a key, such as cmd+k, or for an action to see its shortcuts.")
+            Text("Search for a key, such as cmd+k, to see what it does, or enter an action name to find its shortcuts.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .padding(.horizontal, 10).padding(.top, -16)
+            let globalTitles = GlobalShortcutSettings.titles(matching: shortcutSearch)
+            if !globalTitles.isEmpty {
+                section("Global") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        card {
+                            ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
+                                if index > 0 { rule }
+                                row(title) {
+                                    Button("Record Shortcut") {}
+                                        .buttonStyle(.plain)
+                                        .frame(width: 160, height: 24)
+                                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                                        .disabled(true)
+                                        .accessibilityLabel("Record Shortcut for \(title)")
+                                }
+                            }
+                        }
+                        Text("Global shortcut recording is not available in Spot yet.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                    }
+                }
+            }
             ForEach(shortcutGroups, id: \.name) { group in
                 section(group.name) {
                     card {

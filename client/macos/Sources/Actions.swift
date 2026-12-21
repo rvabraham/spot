@@ -65,7 +65,7 @@ extension Workspace {
             return activePane != nil
         case "session.switch", "session.select", "session.new", "session.refresh", "session.rename":
             return currentSession != nil
-        case "client.tab.rename":
+        case "client.tab.rename", "client.tab.mute", "client.tab.unread":
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.reset":
             return activePane != nil
@@ -80,7 +80,10 @@ extension Workspace {
         case "client.tab.close_others":
             return tabs.count > 1
         case "pane.close_others":
-            return (tab?.tree.panes.count ?? 0) > 1
+            return activePane != nil && (tab?.panes.count ?? 0) > 1
+        case "pane.float":
+            guard let tab, activePane != nil else { return false }
+            return tab.floatingIndex(containing: tab.focus) == nil
         case "session.next", "session.previous":
             return sessions.count > 1
         case "session.collapse", "session.expand", "session.collapse_others":
@@ -150,6 +153,10 @@ extension Workspace {
             }
         case "client.tab.rename":
             if let tab { rename = .init(target: .tab(tab.id), label: tab.label) }
+        case "client.tab.mute":
+            if let tab { toggleTabMute(tab.id) }
+        case "client.tab.unread":
+            if let tab { markTabUnread(tab.id) }
         case "pane.rename":
             if let activePane { rename = .init(target: .pane(activePane.id), label: activePane.label) }
         case "pane.copy_id":
@@ -204,6 +211,8 @@ extension Workspace {
         case "pane.split.down": split(.down)
         case "pane.split.left": split(.left)
         case "pane.split.up": split(.up)
+        case "pane.float":
+            if let activePane { floatPane(activePane) }
         case "pane.focus_next": cyclePane(1)
         case "pane.focus_previous": cyclePane(-1)
         case "pane.focus.left": focus(.left)
