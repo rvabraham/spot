@@ -243,7 +243,7 @@ struct SpotSettingsView: View {
     @State private var integrationBusy = false
     @State private var integrationError: String?
 
-    private var background: Color { color(dark: (9, 13, 19), light: (238, 238, 238)) }
+    private var background: Color { color(dark: (9, 13, 19), light: (249, 249, 249)) }
     private var sidebarColor: Color { color(dark: (13, 17, 23), light: (255, 255, 255)) }
     private var cardColor: Color { color(dark: (16, 20, 26), light: (242, 242, 242)) }
 
@@ -350,7 +350,7 @@ struct SpotSettingsView: View {
         }
         .frame(width: 207)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 17))
-        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(0.13)).allowsHitTesting(false) }
+        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(scheme == .dark ? 0.13 : 0)).allowsHitTesting(false) }
         .padding(.leading, 8)
         .padding(.vertical, 8)
     }
@@ -360,17 +360,17 @@ struct SpotSettingsView: View {
             HStack(spacing: 0) {
                 Button {
                     if let page = history.popLast() { forward.append(destination); destination = page }
-                } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }
+                } label: { Image(systemName: "chevron.left").frame(width: 37, height: 36) }
                     .disabled(history.isEmpty).accessibilityLabel("Back")
                 Divider().frame(height: 18)
                 Button {
                     if let page = forward.popLast() { history.append(destination); destination = page }
-                } label: { Image(systemName: "chevron.right").frame(width: 35, height: 36) }
+                } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }
                     .disabled(forward.isEmpty).accessibilityLabel("Forward")
             }
             .buttonStyle(.plain)
-            .background(.primary.opacity(0.04), in: Capsule())
-            .overlay { Capsule().strokeBorder(.primary.opacity(0.10)).allowsHitTesting(false) }
+            .background(scheme == .dark ? .white.opacity(0.04) : .white.opacity(0.8), in: Capsule())
+            .overlay { Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.10 : 0.9)).allowsHitTesting(false) }
             Text(destination.rawValue).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
         }
@@ -440,7 +440,19 @@ struct SpotSettingsView: View {
             }
         case .general:
             card {
-                row("Spot") { Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(.secondary) }
+                HStack(spacing: 10) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable().frame(width: 32, height: 32)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Spot").font(.system(size: 13, weight: .semibold))
+                        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                            Text("Version \(version)").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                .frame(minHeight: 56)
             }
         case .remoteHosts:
             card {
@@ -478,14 +490,14 @@ struct SpotSettingsView: View {
                 card {
                     HStack(alignment: .top, spacing: 14) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Color scheme").font(.subheadline).foregroundStyle(.secondary)
+                            Text("Color scheme").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                             HStack(spacing: 10) {
                                 ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
                             }
                         }
                         Divider().frame(height: 92)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Interface style").font(.subheadline).foregroundStyle(.secondary)
+                            Text("Interface style").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                             HStack(spacing: 10) {
                                 appearanceOption("Classic", symbol: "circle.fill", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
@@ -516,6 +528,8 @@ struct SpotSettingsView: View {
                         }
                         .labelsHidden().frame(width: 152)
                     }
+                    rule
+                    settingsLink("Customize tabs", to: .customizeTabs)
                 }
             }
             section("Padding") {
@@ -539,8 +553,6 @@ struct SpotSettingsView: View {
                 card {
                     settingsLink("Panes", to: .customizePanes)
                     rule
-                    settingsLink("Tabs", to: .customizeTabs)
-                    rule
                     settingsLink("Quick Terminal", to: .customizeQuickTerminal)
                 }
             }
@@ -552,10 +564,13 @@ struct SpotSettingsView: View {
         case .fontSize:
             section("Typography") {
                 card {
-                    row("Font size") { Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32) }
+                    row("Terminal font") { Text(NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular).familyName ?? "") }
                     rule
-                    settingsLink("Advanced Font Settings", to: .advancedFont)
+                    row("Font size") { Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32) }
+                    terminalPreview
+                        .padding(.bottom, 6)
                 }
+                card { settingsLink("Advanced font settings", to: .advancedFont) }
             }
             section("Cursor") {
                 card {
@@ -591,9 +606,9 @@ struct SpotSettingsView: View {
         case .customizeTabs: tabsSettings
         case .integrations: integrationsSettings
         case .shortcuts:
-            searchField("Filter Shortcuts…", text: $shortcutSearch)
-            Text("Search for an action or a key, such as cmd+k, to see its shortcuts.")
-                .font(.caption).foregroundStyle(.secondary)
+            searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
+            Text("Search for a key, such as cmd+k, or for an action to see its shortcuts.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
                 .padding(.horizontal, 10).padding(.top, -16)
             ForEach(shortcutGroups, id: \.name) { group in
                 section(group.name) {
@@ -604,7 +619,7 @@ struct SpotSettingsView: View {
                                 Text(ActionCatalog.display(entry.chord))
                                     .font(.system(size: 13, weight: .medium))
                                     .frame(width: 160, height: 24)
-                                    .background(.primary.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                                    .background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
                             }
                         }
                     }
@@ -650,12 +665,20 @@ struct SpotSettingsView: View {
                 Image(systemName: symbol)
                     .font(.title2.weight(.medium))
                     .foregroundStyle(.white)
-                    .frame(width: 76, height: 55)
-                    .background(Color.blue.opacity(0.25).gradient, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay {
-                        if selected { RoundedRectangle(cornerRadius: 12).strokeBorder(.blue, lineWidth: 2) }
+                    .frame(width: 76, height: 60)
+                    .background {
+                        RoundedRectangle(cornerRadius: 12).fill(
+                            LinearGradient(colors: [.cyan, .blue, Color(red: 0, green: 0.31, blue: 0.71)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
                     }
-                Text(title).font(.caption).foregroundStyle(.secondary)
+                    .overlay {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 15).strokeBorder(.blue, lineWidth: 2).padding(-4)
+                        }
+                    }
+                Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .primary : .secondary)
             }
         }
         .buttonStyle(.plain)
@@ -677,13 +700,14 @@ struct SpotSettingsView: View {
         return names.map { ($0, groups[$0] ?? []) }
     }
 
-    private func searchField(_ title: String, text: Binding<String>) -> some View {
+    private func searchField(_ title: String, text: Binding<String>, outlined: Bool = false) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(title, text: text).textFieldStyle(.plain)
         }
         .padding(.horizontal, 10).frame(height: 28)
-        .background(.primary.opacity(0.07), in: Capsule())
+        .background(.primary.opacity(outlined ? 0.025 : 0.07), in: Capsule())
+        .overlay { if outlined { Capsule().strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) } }
     }
 
     private func navigate(to page: SettingsDestination) {
@@ -779,18 +803,21 @@ struct SpotSettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private var terminalPreview: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("~/spot ❯ main $ swift build && swift test")
+            Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
+            Text("Build complete!").foregroundStyle(.green)
+        }
+        .font(.system(size: fontSize, design: .monospaced))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8).background(sidebarColor, in: RoundedRectangle(cornerRadius: 8))
+    }
+
     private var advancedFontSettings: some View {
         VStack(spacing: 10) {
             card {
-                VStack(alignment: .leading) {
-                    Text("~/spot ❯ main $ swift build && swift test")
-                    Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
-                    Text("Build complete!").foregroundStyle(.green)
-                }
-                .font(.system(size: 12, design: .monospaced))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8).background(background, in: RoundedRectangle(cornerRadius: 8))
-                .padding(.top, 6)
+                terminalPreview.padding(.top, 6)
                 row("Character spacing") {
                     Stepper("\(characterSpacing) px", value: Binding(
                         get: { Int(characterSpacing) ?? 0 },

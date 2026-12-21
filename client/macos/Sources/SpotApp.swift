@@ -34,13 +34,14 @@ struct SpotApp: App {
             }
         }
 
-        Window("Settings", id: "settings") {
+        Window("Settings - \(settingsDestination.rawValue)", id: "settings") {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize,
                              remoteHosts: workspace.remoteHosts, serverStatus: workspace.localServerStatus,
                              retryRemoteHost: { workspace.connectHost($0) },
                              useBundledServer: workspace.useBundledServer,
                              serverUpdateMessage: workspace.serverUpdateMessage)
                 .preferredColorScheme(appearance.colorScheme)
+                .ignoresSafeArea(.container, edges: .top)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 740, height: 520)

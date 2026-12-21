@@ -23,10 +23,6 @@ struct WorkspaceView: View {
             HStack(spacing: 0) {
                 if workspace.sidebar { sidebar }
                 content.padding(.horizontal, 5).padding(.bottom, 5)
-                if workspace.activityVisible {
-                    ActivityView(activity: activityRecords,
-                                 sessions: workspace.sessions, grouping: $workspace.activityGrouping)
-                }
             }
         }
         .frame(minWidth: 640, minHeight: 420)
@@ -34,7 +30,7 @@ struct WorkspaceView: View {
             ZStack {
                 WorkspaceChrome(style: interfaceStyle)
                 if interfaceStyle == .glass {
-                    Color(nsColor: TerminalColors.background).opacity(0.22)
+                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.48 : 0.55)
                 } else if !interfaceStyle.isGlass {
                     chrome
                 }
@@ -52,7 +48,7 @@ struct WorkspaceView: View {
             }
         }
         .overlay(alignment: .top) {
-            if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 64) }
+            if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 76) }
             if let connecting = workspace.connectingHost, workspace.reconnectingHost?.id != connecting,
                let host = workspace.remoteHosts.hosts.first(where: { $0.id == connecting }) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -84,6 +80,15 @@ struct WorkspaceView: View {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.top, 64)
                 .onExitCommand { workspace.perform("client.notice.dismiss") }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if workspace.activityVisible {
+                ActivityView(activity: activityRecords,
+                             sessions: workspace.sessions, grouping: $workspace.activityGrouping)
+                    .padding(.top, 46)
+                    .padding(.trailing, 68)
+                    .onExitCommand { workspace.activityVisible = false }
             }
         }
         .popover(isPresented: $workspace.sessionPicker) {
@@ -171,10 +176,12 @@ struct WorkspaceView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Tabs")
             }
             Spacer(minLength: 2)
             chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
-            chromeButton("waveform", label: "Toggle Activity") { workspace.perform("client.sidebar.activity.toggle") }
+            chromeButton("eye", label: "Activity") { workspace.perform("client.sidebar.activity.toggle") }
             chromeButton("plus", label: "New Tab") { workspace.newTab() }
         }
         .padding(.trailing, 8)
@@ -263,6 +270,8 @@ struct WorkspaceView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Split layout")
             .overlay(alignment: .bottomLeading) {
                 if let error = workspace.failure {
                     Text(error).font(.caption).padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
@@ -459,64 +468,80 @@ private struct ActionPalette: View {
     @State private var query = ""
     @State private var index = 0
     @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private static let suggested = [
+        "session.switch", "session.rename", "client.tab.rename", "client.host.add",
+        "session.new", "client.tab.new", "client.window.new", "client.tab.close", "session.refresh"
+    ]
 
     private var rows: [ClientAction] {
         let terms = query.split(whereSeparator: \.isWhitespace)
-        return ActionCatalog.actions.filter { action in
+        let matches = ActionCatalog.actions.filter { action in
             let haystack = "\(action.title) \(action.group) \(action.id)"
-            return terms.allSatisfy { haystack.localizedCaseInsensitiveContains(String($0)) }
+            return workspace.supports(action.id) && terms.allSatisfy { haystack.localizedCaseInsensitiveContains(String($0)) }
         }
+        guard terms.isEmpty else { return matches }
+        let suggested = Self.suggested.compactMap { id in matches.first { $0.id == id } }
+        return suggested + matches.filter { !Self.suggested.contains($0.id) }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Image(systemName: "magnifyingglass")
-                TextField("Search Actions", text: $query)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search commands…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     .onSubmit { performSelection() }
             }
-            .padding(13)
-            Divider()
+            .padding(.horizontal, 9)
+            .frame(height: 32)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
+            .padding(4)
             ScrollViewReader { scroll in
                 ScrollView {
                     if rows.isEmpty {
                         Text("No Results").foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity).padding(22)
                     } else {
-                        LazyVStack(spacing: 2) {
+                        LazyVStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
                                 Button { workspace.perform(row.id) } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: row.group == "Pane" ? "rectangle.split.2x1" : "command")
-                                            .foregroundStyle(.secondary)
                                         Text(row.title)
                                         Spacer()
                                         if let chord = ActionCatalog.byAction[row.id]?.first?.chord {
                                             Text(ActionCatalog.display(chord)).foregroundStyle(.secondary)
                                         }
                                     }
-                                    .padding(.horizontal, 9).padding(.vertical, 5)
-                                    .background(.primary.opacity(offset == index ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 5))
+                                    .padding(.horizontal, 10).frame(height: 28)
+                                    .foregroundStyle(offset == index ? .white : .primary)
+                                    .background(offset == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 11))
                                     .contentShape(Rectangle())
                                 }
                                 .id(offset)
                                 .buttonStyle(.plain)
-                                .disabled(!workspace.supports(row.id))
-                                .opacity(workspace.supports(row.id) ? 1 : 0.48)
                             }
                         }
-                        .padding(6)
+                        .padding(.horizontal, 4)
                     }
                 }
-                .frame(maxHeight: 315)
+                .frame(maxHeight: 420)
                 .onChange(of: index) { _, value in scroll.scrollTo(value, anchor: .center) }
             }
+            HStack {
+                Spacer()
+                Text("Action  ↩")
+            }
+            .font(.caption2).foregroundStyle(.secondary)
+            .padding(.horizontal, 12).frame(height: 29)
+            .background(.primary.opacity(0.025))
         }
-        .frame(width: 458)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false) }
+        .frame(width: 330)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background((scheme == .dark ? Color.black : .white).opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
         .shadow(radius: 18, y: 8)
         .onAppear { searchFocused = true }
         .onChange(of: query) { _, _ in index = 0 }
