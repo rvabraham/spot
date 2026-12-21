@@ -6,15 +6,32 @@ final class TerminalPane: ObservableObject, Identifiable {
     @Published var revision = 0
     @Published var failure: String?
     @Published var label: String
-    var title: String { label.isEmpty ? "zsh ~" : label }
+    @Published private(set) var automaticTitle = "zsh ~"
+    var title: String { label.isEmpty ? automaticTitle : label }
+    private let home: String?
+    private let resolvedHome: String?
+    private let child: ControlConnection.Object?
+    private var foreground: ControlConnection.Object?
+    private var reportedTitle: ControlConnection.Object?
     private(set) var surface: TerminalSurface?
     private var stream: TerminalStream?
     private var grid: [String: Int]?
 
-    init(_ id: String, stream: TerminalStream, label: String = "") {
+    init(_ id: String, stream: TerminalStream, label: String = "", process: ControlConnection.Object? = nil, local: Bool = false,
+         reportedTitle: ControlConnection.Object? = nil) {
         self.id = id
         self.stream = stream
         self.label = label
+        home = process?["home"] as? String
+        resolvedHome = local ? home.flatMap {
+            guard let path = realpath($0, nil) else { return nil }
+            defer { free(path) }
+            return String(cString: path)
+        } : nil
+        child = process?["child"] as? ControlConnection.Object
+        foreground = process?["foreground"] as? ControlConnection.Object ?? child
+        self.reportedTitle = reportedTitle
+        refreshTitle()
         surface = TerminalSurface(nonce: stream.nonce) { [weak self] in self?.revision &+= 1 }
         DispatchQueue.global(qos: .userInitiated).async { [weak self, stream] in
             do {
@@ -36,6 +53,39 @@ final class TerminalPane: ObservableObject, Identifiable {
                 }
             }
         }
+    }
+
+    func updateTitle(_ payload: ControlConnection.Object) {
+        reportedTitle = payload
+        refreshTitle()
+    }
+
+    func updateForeground(_ payload: ControlConnection.Object) {
+        let next = payload["foreground"] as? ControlConnection.Object ?? child
+        if reportedTitle?["owner"] == nil, foreground?["pid"] as? Int != next?["pid"] as? Int {
+            reportedTitle = nil
+        }
+        foreground = next
+        refreshTitle()
+    }
+
+    private func refreshTitle() {
+        if let owner = reportedTitle?["owner"] as? ControlConnection.Object,
+           let ownerPID = owner["pid"] as? Int, let foregroundPID = foreground?["pid"] as? Int,
+           ownerPID != foregroundPID || owner["name"] as? String != foreground?["name"] as? String {
+            reportedTitle = nil
+        }
+        let name = foreground?["name"] as? String ?? "zsh"
+        let cwd = (foreground?["cwd"] ?? child?["cwd"]) as? String ?? "~"
+        let directory: String
+        if let base = [home, resolvedHome].compactMap({ $0 }).first(where: { cwd == $0 || cwd.hasPrefix($0 + "/") }) {
+            directory = "~" + cwd.dropFirst(base.count)
+        } else {
+            directory = cwd
+        }
+        let report = reportedTitle?["title"] as? String ?? ""
+        let title = report.isEmpty ? "\(name == "vim" ? "Vim" : name) \(directory)" : report
+        if automaticTitle != title { automaticTitle = title }
     }
 
     deinit { stream?.shutdown() }
@@ -124,7 +174,10 @@ struct WorkspaceTab: Identifiable {
     var label = ""
     var floating: [FloatingPaneLayer] = []
 
-    var title: String { label.isEmpty ? "zsh ~" : label }
+    var title: String {
+        if !label.isEmpty { return label }
+        return (panes.first { $0.id == focus } ?? panes.first)?.automaticTitle ?? "zsh ~"
+    }
     var panes: [TerminalPane] { tree.panes + floating.flatMap { $0.tree.panes } }
     var visiblePanes: [TerminalPane] { tree.panes + floating.filter { !$0.minimized }.flatMap { $0.tree.panes } }
 
@@ -959,6 +1012,13 @@ final class Workspace: ObservableObject {
         guard event["type"] as? String == "block_event",
               let payload = data["payload"] as? ControlConnection.Object else { return }
         switch data["name"] as? String {
+        case let name? where name == "title_changed" || name == "process_changed":
+            guard currentSession == sessionID,
+                  let pane = tabs.lazy.flatMap(\.panes).first(where: { $0.id == block }) else { return }
+            let previousTitle = pane.automaticTitle
+            if name == "title_changed" { pane.updateTitle(payload) }
+            else { pane.updateForeground(payload) }
+            if pane.automaticTitle != previousTitle { objectWillChange.send() }
         case "bell":
             guard currentSession == sessionID,
                   let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
@@ -1053,12 +1113,8 @@ final class Workspace: ObservableObject {
                 "layout": runtime.shellLayout(inheritingFrom: anchor)
             ])
             return try runtime.openPane(result)
-        }, finish: { [weak self] opened in
-            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }) else {
-                opened.stream.shutdown()
-                return
-            }
-            let pane = TerminalPane(opened.id, stream: opened.stream)
+        }, finish: { [weak self] pane in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
             if self.selection == tab.id { self.dismissFind() }
             if let layer = self.tabs[index].floatingIndex(containing: anchor) {
                 let tree = self.tabs[index].floating[layer].tree
@@ -1408,7 +1464,7 @@ final class Workspace: ObservableObject {
 
     private func add(_ opened: Runtime.OpenedWindow) {
         dismissFind()
-        let pane = TerminalPane(opened.pane.id, stream: opened.pane.stream)
+        let pane = opened.pane
         tabs.append(.init(id: opened.id, tree: .terminal(pane), focus: pane.id))
         recordTabVisit()
         selection = opened.id
@@ -1432,8 +1488,7 @@ final class Workspace: ObservableObject {
     }
 
     private final class Runtime {
-        typealias OpenedPane = (id: String, stream: TerminalStream)
-        typealias OpenedWindow = (id: String, pane: OpenedPane)
+        typealias OpenedWindow = (id: String, pane: TerminalPane)
         typealias OpenedSession = (id: String, tabs: [WorkspaceTab], active: String?, activity: [TerminalActivity],
                                    serverVersion: String?)
         let bundle: Bundle
@@ -1688,7 +1743,10 @@ final class Workspace: ObservableObject {
                     else { throw SpotError.message("Missing tiled window layout") }
                     var labels: [String: String] = [:]
                     for block in layers.flatMap({ $0["blocks"] as? [[String: Any]] ?? [] }) {
-                        if let blockID = block["block_id"] as? String { labels[blockID] = block["label"] as? String }
+                        guard let blockID = block["block_id"] as? String, let label = block["label"] as? String else { continue }
+                        let generated = label == "Block " + blockID.suffix(8) ||
+                            (block["flavor"] as? String == "com.superlogical.terminal.shell" && label == "shell")
+                        if !generated { labels[blockID] = label }
                     }
                     let tree = try (tiled["layout"] as? [String: Any]).map {
                         try openTree($0, control: control, session: id, labels: labels, reusing: panes)
@@ -1704,7 +1762,9 @@ final class Workspace: ObservableObject {
                                                  minimized: layer["state"] as? String == "minimized")
                     }
                     let focused = window["focused_block_id"] as? String
-                    var tab = WorkspaceTab(id: windowID, tree: tree, focus: "", label: window["label"] as? String ?? "",
+                    let label = window["label"] as? String ?? ""
+                    let tabLabel = label == "Window " + windowID.suffix(8) ? "" : label
+                    var tab = WorkspaceTab(id: windowID, tree: tree, focus: "", label: tabLabel,
                                            floating: floating)
                     tab.focus = tab.visiblePanes.first(where: { $0.id == focused })?.id ?? tab.visiblePanes.first?.id ?? ""
                     return tab
@@ -1730,8 +1790,7 @@ final class Workspace: ObservableObject {
                               labels: [String: String], reusing panes: [String: TerminalPane]) throws -> PaneTree {
             if let block = node["block_id"] as? String {
                 if let pane = panes[block] { return .terminal(pane) }
-                return .terminal(TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block),
-                                              label: labels[block] ?? ""))
+                return .terminal(try openTerminal(block, control: control, session: session, label: labels[block] ?? ""))
             }
             if let split = node["split"] as? [String: Any],
                let first = split["before"] as? [String: Any], let second = split["after"] as? [String: Any] {
@@ -1759,11 +1818,20 @@ final class Workspace: ObservableObject {
             return (id, try openPane(result))
         }
 
-        func openPane(_ result: [String: Any]) throws -> OpenedPane {
+        func openPane(_ result: [String: Any]) throws -> TerminalPane {
             guard let control, let id = (result["block_ids"] as? [String])?.first else {
                 throw SpotError.message("Missing terminal block ID")
             }
-            return (id, try TerminalStream(control: control, session: session, block: id))
+            return try openTerminal(id, control: control, session: session)
+        }
+
+        private func openTerminal(_ id: String, control: ControlConnection, session: String, label: String = "") throws -> TerminalPane {
+            let stream = try TerminalStream(control: control, session: session, block: id)
+            let target: ControlConnection.Object = ["session_id": session, "block_id": id]
+            return TerminalPane(id, stream: stream, label: label,
+                                process: try? control.request("com.superlogical.terminal.process", target),
+                                local: control === localControl,
+                                reportedTitle: try? control.request("com.superlogical.terminal.title", target))
         }
 
         func close() {

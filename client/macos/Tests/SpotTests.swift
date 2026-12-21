@@ -2434,6 +2434,39 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalTitlesFollowForegroundAndRespectTabRename() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure, file: file, line: line)
+            XCTAssertTrue(predicate(), "Pane: \(workspace.activePane?.title ?? "nil"); tab: \(workspace.tab?.title ?? "nil")",
+                          file: file, line: line)
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let pane = try XCTUnwrap(workspace.activePane)
+        workspace.terminal("write", pane: pane.id, args: ["data": "cd /private/tmp; /bin/sleep 2\r"])
+        waitFor { pane.title == "sleep /private/tmp" && workspace.tab?.title == pane.title }
+        waitFor { pane.title == "zsh /private/tmp" }
+        let command = #" /usr/bin/perl -e '$|=1; select(undef,undef,undef,0.5); print qq(\033]0;Spot OSC title\007); select(undef,undef,undef,10)' "#
+        workspace.terminal("write", pane: pane.id, args: ["data": command + "\r"])
+        defer { workspace.terminal("write", pane: pane.id, args: ["data": "\u{3}"]) }
+        waitFor { pane.title == "Spot OSC title" && workspace.tab?.title == pane.title }
+        let tab = try XCTUnwrap(workspace.tab)
+        workspace.beginTabRename(tab, inline: false)
+        workspace.rename?.label = "Manual tab title"
+        workspace.submitRename()
+        waitFor { workspace.tab?.title == "Manual tab title" }
+        XCTAssertEqual(pane.title, "Spot OSC title")
+        workspace.beginTabRename(try XCTUnwrap(workspace.tab), inline: true)
+        workspace.submitRename(restoringDefault: true)
+        waitFor { workspace.tab?.title == "Spot OSC title" }
+    }
+
+    @MainActor
     func testTerminalNotificationFallsBackToOriginatingTabTitleAndActivatesIt() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {
