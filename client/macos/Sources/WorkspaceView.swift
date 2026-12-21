@@ -686,6 +686,31 @@ struct WorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Split layout")
+            .overlay(alignment: .bottomTrailing) {
+                let minimized = tab.floating.filter(\.minimized)
+                if !minimized.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(minimized) { layer in
+                            let title = layer.tree.panes.first?.title ?? "Floating Window"
+                            Button {
+                                workspace.setFloatingLayers([layer.id], minimized: false, focus: true)
+                            } label: {
+                                Label(title, systemImage: "macwindow")
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(.regularMaterial, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Show \(title)")
+                        }
+                    }
+                    .padding(8)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Minimized Floating Windows")
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 if let error = workspace.failure {
                     Text(error).font(.caption).padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
@@ -757,6 +782,11 @@ struct WorkspaceView: View {
                             chromeButton("rectangle.split.1x2", label: "Split Down") { workspace.split(.down) }
                             chromeButton("xmark", label: "Close Pane") { workspace.closePane() }
                         }
+                        if let tab = workspace.tab, let index = tab.floatingIndex(containing: pane.id) {
+                            chromeButton("minus", label: "Minimize Floating Window") {
+                                workspace.setFloatingLayers([tab.floating[index].id], minimized: true)
+                            }
+                        }
                     }
                     .padding(.horizontal, 9)
                     .frame(height: (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact" ? 18 : 24)
@@ -781,6 +811,11 @@ struct WorkspaceView: View {
                         }
                         Button("Float Pane", systemImage: "macwindow") { workspace.floatPane(pane) }
                             .disabled(workspace.tab?.floatingIndex(containing: pane.id) != nil)
+                        if let tab = workspace.tab, let index = tab.floatingIndex(containing: pane.id) {
+                            Button("Minimize Floating Window", systemImage: "minus") {
+                                workspace.setFloatingLayers([tab.floating[index].id], minimized: true)
+                            }
+                        }
                         Divider()
                         Button(workspace.zoom ? "Unzoom Pane" : "Zoom Pane", systemImage: "arrow.up.left.and.arrow.down.right") {
                             workspace.focus(pane.id)

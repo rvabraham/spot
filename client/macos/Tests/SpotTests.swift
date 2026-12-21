@@ -1852,6 +1852,47 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tab?.floating.first?.tree.panes.map(\.id), [paneID])
     }
 
+    @MainActor
+    func testMinimizedFloatingPaneKeepsItsShellAndRestoresAfterReattaching() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        workspace.terminal("write", pane: pane, args: ["data": "export SPOT_FLOAT_MARKER=still-here\r"])
+        XCTAssertTrue(workspace.perform("pane.float"))
+        waitFor { workspace.tab?.floating.count == 1 }
+        let layer = try XCTUnwrap(workspace.tab?.floating.first?.id)
+        XCTAssertTrue(workspace.perform("pane.minimize_floating"))
+        waitFor { workspace.tab?.floating.first?.minimized == true }
+        XCTAssertNil(workspace.activePane)
+        workspace.newSession()
+        waitFor { workspace.currentSession != session }
+        workspace.switchSession(session)
+        waitFor { workspace.currentSession == session }
+        XCTAssertTrue(workspace.tab?.floating.first?.minimized == true)
+        workspace.setFloatingLayers([layer], minimized: false, focus: true)
+        waitFor { workspace.activePane?.id == pane }
+        workspace.terminal("write", pane: pane, args: ["data": "printf 'RESTORED-%s\\n' \"$SPOT_FLOAT_MARKER\"\r"])
+        waitFor {
+            var text = ""
+            workspace.activePane?.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+            return text.contains("RESTORED-still-here")
+        }
+        XCTAssertTrue(workspace.perform("pane.minimize_all_floating"))
+        waitFor { workspace.tab?.floating.first?.minimized == true }
+        XCTAssertTrue(workspace.perform("pane.minimize_all_floating"))
+        waitFor { workspace.tab?.floating.first?.minimized == false }
+    }
+
     func testClosingZoomedSplitRestoresOriginalPaneAndAllowsAnotherSplit() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

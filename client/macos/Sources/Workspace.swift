@@ -1313,6 +1313,20 @@ final class Workspace: ObservableObject {
         })
     }
 
+    func setFloatingLayers(_ ids: [String], minimized: Bool, focus: Bool = false) {
+        guard let session = currentSession, !ids.isEmpty, !modifying else { return }
+        let panes = Dictionary(uniqueKeysWithValues: tabs.flatMap(\.panes).map { ($0.id, $0) })
+        modifying = true
+        update(taking: { runtime in
+            for id in ids {
+                _ = try runtime.request("session.set_layer_state", [
+                    "layer_id": id, "state": minimized ? "minimized" : "normal", "focus": focus
+                ])
+            }
+            return try runtime.attach(session, reusing: panes)
+        }, finish: { [weak self] opened in self?.show(opened) })
+    }
+
     func moveTab(_ delta: Int) {
         guard let index = tabs.firstIndex(where: { $0.id == selection }), tabs.indices.contains(index + delta) else { return }
         let moved = tabs.remove(at: index)

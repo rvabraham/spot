@@ -242,6 +242,8 @@ struct SpotApp: App {
                     menuAction("Split Best Fit", "pane.split.auto")
                     Divider()
                     menuAction("Float Pane", "pane.float")
+                    menuAction("Minimize Floating Window", "pane.minimize_floating")
+                    menuAction("Minimize All Floating Windows", "pane.minimize_all_floating")
                     menuAction("Zoom Pane", "pane.zoom")
                     Divider()
                     menuAction("Focus Left", "pane.focus.left")

@@ -213,6 +213,11 @@ extension Workspace {
         case "pane.float":
             guard let tab, activePane != nil else { return false }
             return tab.floatingIndex(containing: tab.focus) == nil
+        case "pane.minimize_floating":
+            guard let tab, let index = tab.floatingIndex(containing: tab.focus) else { return false }
+            return !tab.floating[index].minimized
+        case "pane.minimize_all_floating":
+            return tab?.floating.isEmpty == false
         case "session.next", "session.previous":
             return sessions.count > 1
         case "session.collapse", "session.expand", "session.collapse_others":
@@ -388,6 +393,15 @@ extension Workspace {
         case "pane.split.up": split(.up)
         case "pane.float":
             if let activePane { floatPane(activePane) }
+        case "pane.minimize_floating":
+            if let tab, let index = tab.floatingIndex(containing: tab.focus) {
+                setFloatingLayers([tab.floating[index].id], minimized: true)
+            }
+        case "pane.minimize_all_floating":
+            if let tab {
+                let visible = tab.floating.filter { !$0.minimized }
+                setFloatingLayers((visible.isEmpty ? tab.floating : visible).map(\.id), minimized: !visible.isEmpty)
+            }
         case "pane.focus_next": cyclePane(1)
         case "pane.focus_previous": cyclePane(-1)
         case "pane.focus.left": focus(.left)
