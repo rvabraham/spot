@@ -119,6 +119,13 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.tabSwipeDelta(0, 1), 0)
     }
 
+    func testPaneHeaderBehaviorReflectsExistingWorkspacePreferences() {
+        XCTAssertEqual(PaneHeaderBehavior(visible: true, preference: ""), .always)
+        XCTAssertEqual(PaneHeaderBehavior(visible: false, preference: "onHover"), .onHover)
+        XCTAssertEqual(PaneHeaderBehavior(visible: false, preference: "hidden"), .hidden)
+        XCTAssertEqual(PaneHeaderBehavior(visible: false, preference: ""), .hidden)
+    }
+
     @MainActor
     func testSettingsWindowTitleFollowsDestination() {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
