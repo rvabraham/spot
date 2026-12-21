@@ -21,7 +21,6 @@ import (
 
 	"github.com/rvabraham/spot/server/internal/server"
 	"github.com/tailscale/tailcat"
-	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -36,11 +35,11 @@ type Device struct {
 }
 
 type State struct {
-	Key         key.NodePrivate
-	PSK         tailcat.PresharedKey
-	RelayRegion *tailcfg.DERPRegion
-	RelayID     uint16
-	Devices     []Device
+	Key      key.NodePrivate
+	PSK      tailcat.PresharedKey
+	RelayID  uint16
+	RelayIDs []uint16
+	Devices  []Device
 }
 
 type request struct {
@@ -60,7 +59,7 @@ type Controller struct {
 	allowed      func() error
 	handler      http.Handler
 	state        State
-	transport    *tailcat.Server
+	transports   []*tailcat.Server
 	http         *http.Server
 	cancel       context.CancelFunc
 	connections  map[key.NodePublic]map[net.Conn]struct{}
@@ -97,7 +96,7 @@ func (c *Controller) Run() {
 		c.expireLocked()
 		if c.allowed() != nil || c.invite == "" && len(c.state.Devices) == 0 && len(c.decisions) == 0 {
 			c.stopLocked()
-		} else if c.transport == nil {
+		} else if len(c.transports) == 0 {
 			_ = c.startLocked()
 		}
 		c.mu.Unlock()
@@ -109,7 +108,7 @@ func (c *Controller) Run() {
 }
 
 func (c *Controller) startLocked() error {
-	if c.transport != nil {
+	if len(c.transports) != 0 {
 		return nil
 	}
 	if c.state.Key.IsZero() {
@@ -117,78 +116,90 @@ func (c *Controller) startLocked() error {
 		c.state.Key, c.state.PSK = keys.Private, keys.Public.PresharedKey
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
-	tc := &tailcat.Server{
-		Key: c.state.Key, PresharedKey: c.state.PSK, Region: c.state.RelayRegion,
-		Logf: func(string, ...any) {},
-		AllowClient: func(peer key.NodePublic) bool {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			d, decided := c.decisions[peer]
-			return ctx.Err() == nil && c.allowed() == nil && (c.deviceLocked(peer) >= 0 ||
-				(c.invite != "" && time.Now().Before(c.until)) || (decided && time.Now().Before(d.until)))
-		},
-	}
-	start, stop := context.WithTimeout(ctx, 8*time.Second)
+	start, stop := context.WithTimeout(ctx, 25*time.Second)
 	defer stop()
-	if c.state.RelayID == 0 || tc.Region == nil {
-		relays, err := fetchRelays(start, c.dir)
-		if err != nil {
-			cancel()
-			return err
-		}
-		for _, relay := range relays {
-			if c.state.RelayID != 0 && relay.ID == c.state.RelayID || c.state.RelayID == 0 && relay.State == "active" {
-				tc.Region, c.state.RelayID = relay.region(), relay.ID
-				break
-			}
-		}
-		if tc.Region == nil || c.state.RelayID == 0 {
-			cancel()
-			return errors.New("no active pairing relay")
-		}
-	}
-	ln, err := tc.Listen(start, "tcp", ":80")
+	relays, err := fetchRelays(start, c.dir)
 	if err != nil {
 		cancel()
-		_ = tc.Close()
-		return errors.New("could not start the pairing transport")
-	}
-	info, err := tailcat.ParseAddr(tc.TailcatAddr())
-	if err == nil {
-		if len(info.Region) == 0 {
-			err = errors.New("pairing transport did not provide a relay region")
-		} else {
-			c.state.RelayRegion = tc.Region
-			err = writeFormattedPrivate(filepath.Join(c.dir, "tunnel.json"), tunnelFile{
-				Key: c.state.Key, PSK: c.state.PSK, Relays: []uint16{c.state.RelayID},
-			}, true)
-		}
-	}
-	if err != nil {
-		cancel()
-		_ = ln.Close()
-		_ = tc.Close()
 		return err
 	}
+	selected := selectPairingRelays(start, relays, c.state.RelayIDs, tailcat.PickBestRegion)
+	if len(selected) == 0 {
+		cancel()
+		return errors.New("no reachable active pairing relay")
+	}
+	var transports []*tailcat.Server
+	var ids []uint16
 	srv := &http.Server{
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		BaseContext: func(ln net.Listener) context.Context {
+			return context.WithValue(ctx, transportKey{}, ln.(pairingListener).transport)
+		},
 		ReadHeaderTimeout: 5 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			return context.WithValue(ctx, connectionKey{}, conn)
 		},
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			c.serve(tc, w, r)
-		}),
 	}
-	c.transport, c.http, c.cancel = tc, srv, cancel
-	go srv.Serve(ln)
+	var listeners []net.Listener
+	cleanup := func() {
+		cancel()
+		for i, tc := range transports {
+			_ = listeners[i].Close()
+			_ = tc.Close()
+		}
+	}
+	for _, relay := range selected {
+		tc := &tailcat.Server{
+			Key: c.state.Key, PresharedKey: c.state.PSK, Region: relay.region(),
+			Logf: func(string, ...any) {},
+			AllowClient: func(peer key.NodePublic) bool {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				d, decided := c.decisions[peer]
+				return ctx.Err() == nil && c.allowed() == nil && (c.deviceLocked(peer) >= 0 ||
+					(c.invite != "" && time.Now().Before(c.until)) || (decided && time.Now().Before(d.until)))
+			},
+		}
+		ln, err := tc.Listen(start, "tcp", ":80")
+		if err != nil {
+			_ = tc.Close()
+			cleanup()
+			return errors.New("could not start the pairing transport")
+		}
+		transports = append(transports, tc)
+		listeners = append(listeners, ln)
+		ids = append(ids, relay.ID)
+	}
+	if err := writeFormattedPrivate(filepath.Join(c.dir, "tunnel.json"), tunnelFile{
+		Key: c.state.Key, PSK: c.state.PSK, Relays: ids,
+	}, true); err != nil {
+		cleanup()
+		return err
+	}
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tc, _ := r.Context().Value(transportKey{}).(*tailcat.Server)
+		if tc == nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		c.serve(tc, w, r)
+	})
+	c.state.RelayIDs = ids
+	c.transports, c.http, c.cancel = transports, srv, cancel
+	for i, ln := range listeners {
+		go srv.Serve(pairingListener{Listener: ln, transport: transports[i]})
+	}
 	return nil
+}
+
+type pairingListener struct {
+	net.Listener
+	transport *tailcat.Server
 }
 
 func (c *Controller) stopLocked() {
 	c.closeInvitationLocked()
 	clear(c.decisions)
-	if c.transport == nil {
+	if len(c.transports) == 0 {
 		return
 	}
 	c.cancel()
@@ -198,11 +209,13 @@ func (c *Controller) stopLocked() {
 		}
 	}
 	clear(c.connections)
-	srv, tc := c.http, c.transport
-	c.transport, c.http, c.cancel = nil, nil, nil
+	srv, transports := c.http, c.transports
+	c.transports, c.http, c.cancel = nil, nil, nil
 	go func() {
 		_ = srv.Close()
-		_ = tc.Close()
+		for _, tc := range transports {
+			_ = tc.Close()
+		}
 	}()
 }
 
@@ -269,11 +282,11 @@ func (c *Controller) PairingOpen(_ context.Context, name string) (server.ServerP
 		c.closeInvitationLocked()
 		return server.ServerPairingOpenOutput{}, err
 	}
-	info, err := tailcat.ParseAddr(c.transport.TailcatAddr())
+	info, err := tailcat.ParseAddr(c.transports[0].TailcatAddr())
 	if err != nil {
 		return server.ServerPairingOpenOutput{}, errors.New("could not encode the pairing address")
 	}
-	address := pairAddress{info: info, relays: []uint16{c.state.RelayID}}
+	address := pairAddress{info: info, relays: c.state.RelayIDs}
 	return server.ServerPairingOpenOutput{Pairing: c.statusLocked(), Link: invitationLink(address.encode(), c.name, c.invite)}, nil
 }
 
@@ -385,7 +398,7 @@ func (c *Controller) PairingRemove(_ context.Context, selector string) (server.S
 		_ = conn.Close()
 	}
 	delete(c.connections, peer)
-	if tc := c.transport; tc != nil {
+	for _, tc := range c.transports {
 		go tc.DisconnectClient(peer)
 	}
 	return c.statusLocked(), nil
@@ -396,6 +409,7 @@ func (c *Controller) deviceLocked(peer key.NodePublic) int {
 }
 
 type connectionKey struct{}
+type transportKey struct{}
 type principalKey struct{}
 
 func Principal(ctx context.Context) (string, bool) {
@@ -420,7 +434,7 @@ func (c *Controller) serve(tc *tailcat.Server, w http.ResponseWriter, r *http.Re
 	}
 	c.mu.Lock()
 	index := c.deviceLocked(peer)
-	if c.transport != tc || index < 0 {
+	if !slices.Contains(c.transports, tc) || index < 0 {
 		c.mu.Unlock()
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

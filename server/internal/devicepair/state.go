@@ -42,15 +42,21 @@ func loadServerPairing(root, dir string) (state State, err error) {
 	var tunnel tunnelFile
 	switch err := readPrivate(filepath.Join(dir, "tunnel.json"), &tunnel); {
 	case err == nil:
-		if tunnel.Key.IsZero() || tunnel.PSK.IsZero() || len(tunnel.Relays) == 0 || tunnel.Relays[0] == 0 {
+		if tunnel.Key.IsZero() || tunnel.PSK.IsZero() || len(tunnel.Relays) == 0 {
 			return State{}, errors.New("invalid pairing tunnel state")
 		}
-		if tunnel.Relays[0] != state.RelayID {
-			state.RelayRegion = nil
+		for _, id := range tunnel.Relays {
+			if id == 0 {
+				return State{}, errors.New("invalid pairing tunnel state")
+			}
 		}
-		state.Key, state.PSK, state.RelayID = tunnel.Key, tunnel.PSK, tunnel.Relays[0]
+		state.Key, state.PSK, state.RelayIDs = tunnel.Key, tunnel.PSK, tunnel.Relays
 	case !errors.Is(err, os.ErrNotExist):
 		return State{}, errors.New("could not read pairing tunnel state")
+	default:
+		if state.RelayID != 0 {
+			state.RelayIDs = []uint16{state.RelayID}
+		}
 	}
 	var devices devicesFile
 	switch err := readPrivate(filepath.Join(dir, "devices.json"), &devices); {
