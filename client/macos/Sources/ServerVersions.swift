@@ -1,6 +1,49 @@
+import CryptoKit
 import Darwin
 import Foundation
 import Security
+
+struct ServerHelperCatalog: Decodable {
+    enum Channel: String {
+        case stable, preview, snapshot
+    }
+
+    let version: String
+    let minimumAPI: Int
+    let maximumAPI: Int
+    let url: String
+    let sha256: String
+    let signature: String
+
+    enum CodingKeys: String, CodingKey {
+        case version, url, sha256
+        case minimumAPI = "min_api_revision"
+        case maximumAPI = "max_api_revision"
+        case signature = "ed25519_signature"
+    }
+
+    // UTF-8 LF-terminated fields; the signature is standard base64 of the raw 64-byte Ed25519 signature.
+    func signedPayload(channel: Channel) -> Data {
+        Data([
+            "spot-server-helper-v1", channel.rawValue, version, String(minimumAPI), String(maximumAPI), url, sha256, ""
+        ].joined(separator: "\n").utf8)
+    }
+
+    func verify(channel: Channel, key: Curve25519.Signing.PublicKey) throws -> URL {
+        guard version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:preview|snapshot)\.[0-9]+)?$"#,
+                            options: .regularExpression) != nil,
+              minimumAPI > 0, minimumAPI <= ControlConnection.apiRevision, maximumAPI >= ControlConnection.apiRevision,
+              sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
+              !url.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains),
+              let artifact = URL(string: url), artifact.host != nil, artifact.user == nil, artifact.password == nil,
+              artifact.scheme == "https" || (artifact.scheme == "http" && artifact.host == "127.0.0.1"),
+              let bytes = Data(base64Encoded: signature),
+              key.isValidSignature(bytes, for: signedPayload(channel: channel)) else {
+            throw SpotError.message("Untrusted or incompatible Spot server catalog")
+        }
+        return artifact
+    }
+}
 
 struct ServerVersions {
     static let identifier = "com.rvabraham.spot.server"

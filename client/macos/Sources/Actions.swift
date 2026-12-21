@@ -77,6 +77,10 @@ extension Workspace {
             return activePane?.surface != nil
         case "client.find.next", "client.find.previous":
             return showFind && (activePane?.surface?.findResult.total ?? 0) > 0
+        case "client.toolbar.reveal":
+            return true
+        case "client.pane_header.reveal":
+            return activePane != nil
         case "client.tab.close_others":
             return tabs.count > 1
         case "pane.close_others":
@@ -88,7 +92,7 @@ extension Workspace {
             return sessions.count > 1
         case "session.collapse", "session.expand", "session.collapse_others":
             return currentSession != nil
-        case "client.settings":
+        case "client.settings", "client.theme.change":
             return openSettings != nil
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
              "client.debug.copy",
@@ -96,7 +100,7 @@ extension Workspace {
              "client.window.fullscreen.toggle":
             return true
         case "pane.send_key":
-            return tab != nil && chord != nil
+            return activePane != nil && chord.flatMap { Self.terminalKeys[$0] } != nil
         case "client.tab.next", "client.tab.previous", "client.tab.move.backward", "client.tab.move.forward",
              "client.tab.new", "client.tab.close", "pane.close", "client.close",
              "pane.split.left", "pane.split.right", "pane.split.up", "pane.split.down", "pane.split.auto",
@@ -141,6 +145,8 @@ extension Workspace {
             activityGrouping = action == "client.sidebar.activity.by_session" ? .session : .priority
             activityVisible = true
         case "client.sidebar.filter.focus": focusTabFilter()
+        case "client.toolbar.reveal": revealToolbar()
+        case "client.pane_header.reveal": revealPaneHeader()
         case "pane.view_activity":
             activityPane = activePane?.id
             activityVisible = true
@@ -194,6 +200,7 @@ extension Workspace {
         case "client.palette.toggle": palette.toggle(); return true
         case "client.host.add": remoteHostEditor = RemoteHosts.Draft()
         case "client.settings": openSettings?(.general)
+        case "client.theme.change": openSettings?(.themes)
         case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
         case "client.window.close": NSApp.keyWindow?.performClose(nil)
         case "client.window.fullscreen.toggle": NSApp.keyWindow?.toggleFullScreen(nil)
@@ -230,14 +237,17 @@ extension Workspace {
         case "client.prompt.previous": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, delta: -1)
         case "client.prompt.next": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, delta: 1)
         case "pane.send_key":
-            let keys = ["cmd+backspace": "\u{15}", "cmd+left": "\u{01}", "cmd+right": "\u{05}",
-                        "alt+left": "\u{1b}b", "alt+right": "\u{1b}f"]
-            if let chord, let text = keys[chord], let pane = activePane { terminal("write", pane: pane.id, args: ["data": text]) }
+            if let chord, let text = Self.terminalKeys[chord], let pane = activePane {
+                terminal("write", pane: pane.id, args: ["data": text])
+            }
         default: return false
         }
         if palette { palette = false }
         return true
     }
+
+    private static let terminalKeys = ["cmd+backspace": "\u{15}", "cmd+left": "\u{01}", "cmd+right": "\u{05}",
+                                       "alt+left": "\u{1b}b", "alt+right": "\u{1b}f"]
 
     private static func movePaneDirection(_ action: String) -> SplitDirection? {
         let prefix = "pane.move."
@@ -290,11 +300,52 @@ struct PaletteInput {
         return matches.count == 1 ? matches[0] : nil
     }
 
+    private static func terminalPath(prompt: String, changeDirectory: Bool) -> Self {
+        Self(prompt: prompt, available: { $0.activePane != nil }) { text, workspace in
+            guard !text.isEmpty, !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                  let pane = workspace.activePane else { return nil }
+            let quoted = "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            return { _ in
+                workspace.terminal("write", pane: pane.id, args: [
+                    "data": changeDirectory ? "\u{15}cd -- \(quoted)\r" : quoted
+                ])
+            }
+        }
+    }
+
     static let actions: [String: Self] = [
+        "pane.go_to_directory": terminalPath(prompt: "Enter a directory path", changeDirectory: true),
+        "pane.insert_path": terminalPath(prompt: "Enter a path to insert", changeDirectory: false),
         "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),
         "client.setting.interface.pane_padding.vertical": number(WorkspacePreference.paddingY, 0...40),
         "client.setting.terminal.typography.size": number("Workspace.terminalFontPointSize", 7...32),
         "client.setting.terminal.advanced_fonts.character_spacing": number(WorkspacePreference.characterSpacing, -3...16, whole: true),
+        "client.setting.interface.tabs.count": setting(WorkspacePreference.tabIconCount, prompt: "Enter an icon count (0–5)") {
+            Int($0).map { min(5, max(0, $0)) }
+        },
+        "client.setting.interface.inactive_panes.content_opacity": number(WorkspacePreference.inactiveContent, 0...1),
+        "client.setting.interface.inactive_panes.surface_opacity": number(WorkspacePreference.inactiveSurface, 0...1),
+        "client.setting.terminal.advanced_fonts.fallback_fonts":
+            setting(WorkspacePreference.terminalFallbacks, prompt: "Enter comma-separated font families") { text in
+                let families = NSFontManager.shared.availableFontFamilies
+                var result: [String] = []
+                if !text.isEmpty {
+                    for entry in text.components(separatedBy: ",") {
+                        let name = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let family = families.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
+                        if !result.contains(family) { result.append(family) }
+                    }
+                }
+                return result
+            },
+        "client.setting.terminal.cursor.shader": Self(prompt: "Off or Comet") { text, _ in
+            let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard value == "off" || value == "comet" else { return nil }
+            return { defaults in
+                if value == "comet" { defaults.set(value, forKey: WorkspacePreference.cursorShader) }
+                defaults.set(value == "comet", forKey: WorkspacePreference.cursorShadersEnabled)
+            }
+        },
         "client.setting.themes.light.palette": theme(WorkspacePreference.lightTheme, SettingsTheme.light),
         "client.setting.themes.dark.palette": theme(WorkspacePreference.darkTheme, SettingsTheme.dark),
         "client.appearance.switch_mode": Self(prompt: "light, dark, or toggle") { text, _ in
@@ -397,6 +448,22 @@ private struct PalettePreference {
         },
         "client.setting.interface.pane_padding.program_background":
             toggle(WorkspacePreference.tintsPanesWithProgramBackground, initial: true),
+        "client.setting.interface.toolbar.auto_hide_toolbar": cycle(WorkspacePreference.toolbarBehavior, ["", "onHover"]),
+        "client.setting.interface.tab_behavior.fill": toggle(WorkspacePreference.fillTabs, initial: false),
+        "client.setting.interface.tab_closing.last_tab": cycle(WorkspacePreference.lastTabCloseBehavior, ["", "keepSession"]),
+        "client.setting.interface.tabs.color": cycle(WorkspacePreference.tabIconColor, ["", "never"]),
+        "client.setting.interface.tabs.shell_icon_theme": cycle(WorkspacePreference.shellIconTheme, ["", "themed"]),
+        "client.setting.interface.panes.density": cycle(WorkspacePreference.paneDensity, ["comfortable", "compact"]),
+        "client.setting.interface.panes.headers": Self { defaults in
+            let hover = defaults.string(forKey: WorkspacePreference.paneHeaderVisibility) != "onHover"
+            defaults.set(hover ? "onHover" : "", forKey: WorkspacePreference.paneHeaderVisibility)
+            defaults.set(!hover, forKey: WorkspacePreference.showsPaneHeaders)
+        },
+        "client.setting.interface.pane_padding.color": cycle(WorkspacePreference.terminalPaddingColor, ["", "extend-always"]),
+        "client.setting.interface.active_panes.active_border": toggle(WorkspacePreference.paneBorder, initial: false),
+        "client.setting.interface.splits_focus.autobalance": toggle("Workspace.balancesSplitsOnCreation", initial: true),
+        "client.setting.themes.light.extended_palette": toggle("Workspace.lightUsesExtendedThemePalette", initial: true),
+        "client.setting.themes.dark.extended_palette": toggle("Workspace.darkUsesExtendedThemePalette", initial: true),
         "client.setting.interface.splits_focus.focus_follows_mouse":
             toggle(WorkspacePreference.focusFollowsMouse, initial: false),
         "client.setting.terminal.advanced_fonts.ligatures": toggle(WorkspacePreference.terminalLigatures, initial: true),

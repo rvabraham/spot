@@ -45,7 +45,15 @@ struct SpotApp: App {
                 menuAction("New Window", "client.window.new").keyboardShortcut("n", modifiers: [.command, .shift])
                 menuAction("Add Remote Host…", "client.host.add")
                 menuAction("New Tab", "client.tab.new").keyboardShortcut("t")
-                menuAction("Go to Directory…", "pane.go_to_directory").keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Go to Directory…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = false
+                    panel.canChooseDirectories = true
+                    if panel.runModal() == .OK, let path = panel.url?.path {
+                        workspace.perform("pane.go_to_directory", value: path)
+                    }
+                }
+                .disabled(!workspace.supports("pane.go_to_directory") || workspace.currentRemoteHost != nil)
                 Divider()
                 menuAction("Close", "client.close")
                 menuAction("Close Tab", "client.tab.close").keyboardShortcut("w", modifiers: [.option, .command])
@@ -88,6 +96,9 @@ struct SpotApp: App {
                 menuAction("Toggle Sidebar", "client.sidebar.toggle").keyboardShortcut("/")
                 menuAction("Toggle Activity", "client.sidebar.activity.toggle").keyboardShortcut(".")
                 menuAction("Focus Tab Filter", "client.sidebar.filter.focus").keyboardShortcut("f", modifiers: [.option, .command])
+                menuAction("Reveal Toolbar", "client.toolbar.reveal").keyboardShortcut("t", modifiers: [.option, .command])
+                menuAction("Reveal Pane Header", "client.pane_header.reveal")
+                    .keyboardShortcut("t", modifiers: [.option, .command, .shift])
             }
         }
 
