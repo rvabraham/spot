@@ -3762,6 +3762,8 @@ final class SpotTests: HelperOwningTestCase {
             ("client.setting.terminal.resizing.smooth", WorkspacePreference.smoothTerminalResizing, true),
             ("client.setting.terminal.selection.copy_on_select", WorkspacePreference.terminalCopyOnSelection, false),
             ("client.setting.terminal.selection.play_animation_on_copy", WorkspacePreference.terminalAnimateCopy, true),
+            ("client.setting.terminal.selection.corners", WorkspacePreference.terminalRoundSelection, true),
+            ("client.setting.terminal.path_browser.recent_paths", WorkspacePreference.recentTerminalPaths, true),
             ("client.setting.developer.mode.enabled", "rex.developer-mode-enabled", false)
         ] {
             XCTAssertNil(defaults.object(forKey: key))
@@ -3860,6 +3862,56 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertFalse(workspace.perform(fontAction, value: "Not an installed Spot test font", preferences: defaults))
         XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), fontName)
         creditPaletteEffects(fontAction)
+    }
+
+    @MainActor
+    func testPaletteSelectionColorsLinksDefaultFolderAndBoldColors() throws {
+        let suite = "SpotTests.TerminalPreferences.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        for (action, key, choices) in [
+            ("client.setting.terminal.selection.foreground", WorkspacePreference.terminalSelectionForeground,
+             TerminalSelectionColor.allCases.map(\.rawValue)),
+            ("client.setting.terminal.selection.background", WorkspacePreference.terminalSelectionBackground,
+             TerminalSelectionColor.allCases.map(\.rawValue)),
+            ("client.setting.terminal.links.custom_schemes", TerminalPermission.openLinksKey,
+             TerminalPermission.allCases.map(\.rawValue))
+        ] {
+            for choice in choices.dropFirst() + choices.prefix(1) {
+                XCTAssertTrue(workspace.perform(action, preferences: defaults), action)
+                XCTAssertEqual(defaults.string(forKey: key), choice)
+            }
+            creditPaletteEffects(action)
+        }
+        let folder = "client.setting.terminal.new_sessions.default_folder"
+        XCTAssertFalse(workspace.perform(folder, preferences: defaults))
+        XCTAssertTrue(workspace.perform(folder, value: "/Users/Shared/Project Space", preferences: defaults))
+        XCTAssertFalse(workspace.perform(folder, value: "relative/path", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.defaultTerminalFolder), "/Users/Shared/Project Space")
+        XCTAssertTrue(workspace.perform(folder, value: "", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.defaultTerminalFolder), "")
+        creditPaletteEffects(folder)
+
+        let bold = "client.setting.terminal.colors.bold_bright"
+        let key = TerminalBoldBrightMode.preferenceKey
+        defaults.set(true, forKey: TerminalBoldBrightMode.legacyPreferenceKey)
+        XCTAssertTrue(workspace.perform(bold, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "light_themes")
+        for (value, light, dark) in [
+            ("off", false, false), ("always", true, true),
+            ("light_themes", true, false), ("dark_themes", false, true)
+        ] {
+            XCTAssertTrue(workspace.perform(bold, value: value, preferences: defaults))
+            let mode = try XCTUnwrap(defaults.string(forKey: key).flatMap(TerminalBoldBrightMode.init(rawValue:)))
+            XCTAssertEqual(mode.isEnabled(dark: false), light)
+            XCTAssertEqual(mode.isEnabled(dark: true), dark)
+        }
+        XCTAssertFalse(workspace.perform(bold, value: "unsupported", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "dark_themes")
+        XCTAssertTrue(workspace.perform(bold, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "off")
+        creditPaletteEffects(bold)
     }
 
     @MainActor

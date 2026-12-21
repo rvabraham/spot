@@ -608,7 +608,6 @@ enum WorkspacePreference {
     static let terminalDisplayP3 = "Workspace.terminalDisplayP3"
     static let terminalMinimumContrast = "Workspace.terminalMinimumContrast"
     static let terminalForceThemePalette = "Workspace.terminalForceThemePalette"
-    static let terminalBoldBrightColors = "Workspace.terminalBoldBrightColors"
     static let characterSpacing = "Workspace.terminalCharacterSpacing"
     static let characterSpacingUnit = "Workspace.terminalCharacterSpacingUnit"
     static let terminalLigatures = "Workspace.terminalAllowsLigatures"
@@ -874,7 +873,8 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalDisplayP3) private var terminalDisplayP3 = false
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var terminalMinimumContrast = true
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var terminalForceThemePalette = false
-    @AppStorage(WorkspacePreference.terminalBoldBrightColors) private var terminalBoldBrightColors = false
+    @AppStorage(TerminalBoldBrightMode.preferenceKey) private var terminalBoldBrightMode = ""
+    @AppStorage(TerminalBoldBrightMode.legacyPreferenceKey) private var legacyBoldBright = false
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.characterSpacingUnit) private var characterSpacingUnit = TerminalCharacterSpacingUnit.pixels
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
@@ -1907,9 +1907,9 @@ struct SpotSettingsView: View {
                     let title = "Bold text uses bright colors"
                     row(title) {
                         roundPopUp(title, Binding(
-                            get: { terminalBoldBrightColors ? "On" : "Off" },
-                            set: { terminalBoldBrightColors = $0 == "On" }
-                        ), [("Off", "Off"), ("On", "On")], width: 70)
+                            get: { TerminalBoldBrightMode(value: terminalBoldBrightMode, legacyEnabled: legacyBoldBright).rawValue },
+                            set: { terminalBoldBrightMode = $0 }
+                        ), TerminalBoldBrightMode.choices, width: 104)
                     }
                 }
             }

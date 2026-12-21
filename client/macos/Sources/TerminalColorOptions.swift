@@ -1,6 +1,28 @@
 import CoreGraphics
 import Foundation
 
+enum TerminalBoldBrightMode: String, CaseIterable {
+    static let preferenceKey = "Workspace.terminalBoldBrightMode"
+    static let legacyPreferenceKey = "Workspace.terminalBoldBrightColors"
+
+    case off, always
+    case lightThemes = "light_themes"
+    case darkThemes = "dark_themes"
+
+    static var choices: [(String, String)] {
+        [(off.rawValue, "Off"), (always.rawValue, "Always"),
+         (lightThemes.rawValue, "Light Themes"), (darkThemes.rawValue, "Dark Themes")]
+    }
+
+    init(value: String, legacyEnabled: Bool) {
+        self = Self(rawValue: value) ?? (legacyEnabled ? .always : .off)
+    }
+
+    func isEnabled(dark: Bool) -> Bool {
+        self == .always || (dark ? self == .darkThemes : self == .lightThemes)
+    }
+}
+
 struct TerminalColorOptions {
     var displayP3 = false
     var minimumContrast = false

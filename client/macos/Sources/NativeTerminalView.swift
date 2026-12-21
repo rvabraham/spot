@@ -60,7 +60,8 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
     @AppStorage(WorkspacePreference.terminalDisplayP3) private var displayP3 = false
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var minimumContrast = true
-    @AppStorage(WorkspacePreference.terminalBoldBrightColors) private var boldBrightColors = false
+    @AppStorage(TerminalBoldBrightMode.preferenceKey) private var boldBrightMode = ""
+    @AppStorage(TerminalBoldBrightMode.legacyPreferenceKey) private var legacyBoldBright = false
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var forceThemePalette = false
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
@@ -101,7 +102,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.lightTheme = lightTheme
         view.displayP3 = displayP3
         view.minimumContrast = minimumContrast
-        view.boldBrightColors = boldBrightColors
+        view.boldBrightMode = TerminalBoldBrightMode(value: boldBrightMode, legacyEnabled: legacyBoldBright)
         view.forceThemePalette = forceThemePalette
         view.importedThemes = SettingsTheme.imported(from: importedThemes)
         view.darkGlassTint = glassTint
@@ -233,7 +234,7 @@ final class PlatformRenderView: NSView {
     var lightTheme = "merino-light"
     var displayP3 = false
     var minimumContrast = true
-    var boldBrightColors = false
+    var boldBrightMode = TerminalBoldBrightMode.off
     var forceThemePalette = false
     var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
@@ -427,8 +428,9 @@ final class PlatformRenderView: NSView {
             return
         }
         let scale = window.backingScaleFactor
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         var colors = TerminalColorOptions(displayP3: displayP3, minimumContrast: minimumContrast,
-                                          boldBrightColors: boldBrightColors)
+                                          boldBrightColors: boldBrightMode.isEnabled(dark: dark))
         if layer.colorspace != colors.colorSpace { layer.colorspace = colors.colorSpace }
         layer.contentsScale = scale
         let drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
@@ -445,7 +447,6 @@ final class PlatformRenderView: NSView {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 fg = TerminalColors.foreground.usingColorSpace(.sRGB) ?? fg
                 bg = TerminalColors.background.usingColorSpace(.sRGB) ?? bg
-                let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 let selected = dark ? darkTheme : lightTheme
                 let imported = importedThemes.first { $0.id == selected }
                 let builtIn = dark ? SettingsTheme.dark : SettingsTheme.light
