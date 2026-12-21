@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/netapi/control"
 	"github.com/rvabraham/spot/server/internal/server"
 )
@@ -28,8 +29,7 @@ const maxControlBytes = 1 << 20
 
 func isLocalControl(ctx context.Context) bool {
 	addr, _ := ctx.Value(http.LocalAddrContextKey).(net.Addr)
-	_, ok := addr.(*net.UnixAddr)
-	return ok
+	return addr != nil && (addr.Network() == "unix" || addr.Network() == "pipe")
 }
 
 type ControlMessage struct {
@@ -413,7 +413,11 @@ func CallUnix(ctx context.Context, socket, method string, payload json.RawMessag
 }
 
 func CallUnixAttached(ctx context.Context, socket, session, method string, payload json.RawMessage) (json.RawMessage, error) {
-	client, err := OpenUnixControl(ctx, socket)
+	return CallLocalAttached(ctx, localendpoint.Endpoint{Network: "unix", Address: socket}, session, method, payload)
+}
+
+func CallLocalAttached(ctx context.Context, endpoint localendpoint.Endpoint, session, method string, payload json.RawMessage) (json.RawMessage, error) {
+	client, err := OpenLocalControl(ctx, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -421,20 +425,24 @@ func CallUnixAttached(ctx context.Context, socket, session, method string, paylo
 	return client.callAttached(ctx, session, method, payload)
 }
 
-func unixHTTPClient(socket string) *http.Client {
+func localHTTPClient(endpoint localendpoint.Endpoint) *http.Client {
 	transport := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			return endpoint.Dial(ctx)
 		},
 	}
 	return &http.Client{Transport: transport}
 }
 
 func OpenUnixControl(ctx context.Context, socket string) (*ControlClient, error) {
+	return OpenLocalControl(ctx, localendpoint.Endpoint{Network: "unix", Address: socket})
+}
+
+func OpenLocalControl(ctx context.Context, local localendpoint.Endpoint) (*ControlClient, error) {
 	endpoint := (&url.URL{Scheme: "ws", Host: "localhost", Path: "/api/control"}).String()
 	return openControl(ctx, endpoint, &websocket.DialOptions{
-		HTTPClient:      unixHTTPClient(socket),
+		HTTPClient:      localHTTPClient(local),
 		Subprotocols:    []string{ControlProtocol},
 		CompressionMode: websocket.CompressionNoContextTakeover,
 	})

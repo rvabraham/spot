@@ -7,10 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 type apiHelp struct {
@@ -21,7 +20,7 @@ type apiHelp struct {
 }
 
 func (t *endpoint) fetchAPIHelp(cmd *cobra.Command) (json.RawMessage, map[string]json.RawMessage, error) {
-	if strings.HasPrefix(t.server, "unix://") {
+	if isLocalEndpoint(t.server) {
 		raw, err := t.callAPIMethod(cmd, "", "help.all", nil)
 		if err != nil {
 			return nil, nil, err

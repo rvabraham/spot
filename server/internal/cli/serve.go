@@ -21,6 +21,7 @@ import (
 	"github.com/rvabraham/spot/server/blocks/onboarding"
 	"github.com/rvabraham/spot/server/blocks/terminal"
 	"github.com/rvabraham/spot/server/internal/cgroup"
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/script"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/server/persist"
@@ -66,8 +67,19 @@ func newServerRunCommand() *cobra.Command {
 
 // ? Native lifecycle configuration also supports non-Unix listeners.
 func (opts serverRunOptions) lifecycleConfig() (socket, stateDir string, err error) {
-	if err := validateServerPlatform(runtime.GOOS); err != nil {
-		return "", "", err
+	if runtime.GOOS == "windows" {
+		endpoint, err := resolveLocalEndpoint(opts.listen)
+		if err != nil {
+			return "", "", err
+		}
+		if endpoint.Network != "npipe" {
+			return "", "", errors.New("server run requires a named pipe on Windows")
+		}
+		if !opts.restore {
+			return endpoint.String(), "", nil
+		}
+		stateDir, err := windowsServerState(endpoint, opts.stateDir)
+		return endpoint.String(), stateDir, err
 	}
 	socket, ok := strings.CutPrefix(opts.listen, "unix://")
 	if !ok || !filepath.IsAbs(socket) {
@@ -80,14 +92,6 @@ func (opts serverRunOptions) lifecycleConfig() (socket, stateDir string, err err
 		return "", "", errors.New("server run: --restore requires an explicit absolute --state-dir")
 	}
 	return socket, opts.stateDir, nil
-}
-
-// ? The foreground fixture requires a Unix socket.
-func validateServerPlatform(platform string) error {
-	if platform == "windows" {
-		return errors.New("this server fixture requires a Unix socket")
-	}
-	return nil
 }
 
 func (opts serverRunOptions) resolvedConfigPath() (string, error) {
@@ -147,7 +151,7 @@ func validateBlockSnapshot(ctx context.Context, data []byte) error {
 
 // ? Only flags that the foreground fixture can honor are registered here.
 func addServerRunFlags(cmd *cobra.Command, listen, stateDir *string, restore *bool, format *logFormat, level *logLevel) {
-	cmd.Flags().StringVar(listen, "listen", "", "listen on an explicit Unix socket")
+	cmd.Flags().StringVar(listen, "listen", "", "listen on a local Unix socket or Windows named pipe")
 	cmd.Flags().BoolVar(restore, "restore", true, "restore saved sessions")
 	cmd.Flags().StringVar(stateDir, "state-dir", "", "store fixture state in an existing private directory")
 	cmd.Flags().Var(format, "log-format", "write server logs as text or json")
@@ -214,7 +218,7 @@ func requirePrivateDirectory(path string) error {
 	if err != nil {
 		return err
 	}
-	if !dir.IsDir() || dir.Mode().Perm() != 0700 {
+	if !dir.IsDir() || runtime.GOOS != "windows" && dir.Mode().Perm() != 0700 {
 		return fmt.Errorf("server run requires a private directory (mode 0700): %s", path)
 	}
 	return nil
@@ -239,8 +243,17 @@ func runServer(ctx context.Context, socket, stateDir string, mode os.FileMode, l
 }
 
 func runServerContext(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool) error {
-	if err := requirePrivateDirectory(filepath.Dir(socket)); err != nil {
-		return err
+	endpoint := localendpoint.Endpoint{Network: "unix", Address: socket}
+	if runtime.GOOS == "windows" {
+		var err error
+		endpoint, err = localendpoint.Parse(socket)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := requirePrivateDirectory(filepath.Dir(socket)); err != nil {
+			return err
+		}
 	}
 	if stateDir != "" {
 		if err := requirePrivateDirectory(stateDir); err != nil {
@@ -256,7 +269,15 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		session.WithMaxWindowsPerSession(toInt(limits.windows)),
 		session.WithMaxPanesPerWindow(toInt(limits.panes)))
 	if filesystem {
-		options = append(options, control.FilesystemCreator(filepath.Dir(socket)))
+		root := filepath.Dir(endpoint.Address)
+		if endpoint.Network == "npipe" {
+			var err error
+			root, err = os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+		}
+		options = append(options, control.FilesystemCreator(root))
 	}
 	creator := new(terminal.Creator)
 	creator.StateDir, creator.ResumeLogger = stateDir, logger
@@ -292,7 +313,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	}
 	handler.Authorize = func(r *http.Request) bool {
 		addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-		if _, ok := addr.(*net.UnixAddr); ok {
+		if addr != nil && (addr.Network() == "unix" || addr.Network() == "pipe") {
 			return true
 		}
 		peer, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -306,7 +327,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	home, _ := os.UserHomeDir()
 	id := sha256.Sum256([]byte(hostname + "\x00" + home))
 	id[6], id[8] = (id[6]&15)|0x80, (id[8]&63)|0x80
-	store.SetUnixStatus(socket, fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16]))
+	store.SetLocalStatus(endpoint, fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16]))
 	if _, err := handler.Methods["server.config_reload"](ctx, nil); err != nil {
 		return err
 	}
@@ -336,15 +357,14 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			return err
 		}
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	listener, err := endpoint.Listen(mode)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	listener.SetUnlinkOnClose(false)
-	removeSocket = true
-	if err := os.Chmod(socket, mode); err != nil {
-		return fmt.Errorf("set socket permissions: %w", err)
+	if unix, ok := listener.(*net.UnixListener); ok {
+		unix.SetUnlinkOnClose(false)
+		removeSocket = true
 	}
 	listeners := []net.Listener{listener}
 	for _, endpoint := range listen.extra {
@@ -406,6 +426,6 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 }
 
 func printListening(logger *slog.Logger, socket string) {
-	logger.Debug("starting Unix listener", "socket", socket)
+	logger.Debug("starting local listener", "socket", socket)
 	logger.Info("Spot server ready", "socket", socket)
 }

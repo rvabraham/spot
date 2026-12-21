@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/rvabraham/spot/server/internal/buildversion"
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
@@ -39,6 +40,8 @@ type fixturePrincipal struct {
 	UID       *int   `json:"uid,omitempty"`
 	GID       *int   `json:"gid,omitempty"`
 	PID       *int   `json:"pid,omitempty"`
+	SID       string `json:"sid,omitempty"`
+	Remote    string `json:"remote_addr,omitempty"`
 }
 
 var localPrincipal = fixturePrincipal{Kind: "anonymous", Transport: "tcp", Display: "anonymous"}
@@ -52,6 +55,13 @@ func SetPeerPrincipal(ctx context.Context, conn net.Conn) context.Context {
 			Kind: "peer", Transport: "unix", Display: fmt.Sprintf("uid %d", uid),
 			UID: &uid, GID: &gid, PID: &pid,
 		})
+	}
+	if sid, pid, ok := localendpoint.PipePeer(conn); ok {
+		p := fixturePrincipal{Kind: "windows_peer", Transport: "named_pipe", Display: sid, SID: sid, Remote: conn.RemoteAddr().String()}
+		if pid != 0 {
+			p.PID = &pid
+		}
+		return context.WithValue(ctx, fixturePrincipalKey{}, p)
 	}
 	return ctx
 }
@@ -71,11 +81,15 @@ type fixtureListener struct {
 	Primary   bool     `json:"primary"`
 }
 
-func (s *SessionControl) SetUnixStatus(socket, host string) {
+func (s *SessionControl) SetLocalStatus(endpoint localendpoint.Endpoint, host string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fixture.host = host
-	s.fixture.listeners = []fixtureListener{{"unix://" + socket, []string{socket}, "unix", "peer_credentials", true}}
+	transport := endpoint.Network
+	if transport == "npipe" {
+		transport = "named_pipe"
+	}
+	s.fixture.listeners = []fixtureListener{{endpoint.String(), []string{endpoint.Address}, transport, "peer_credentials", true}}
 }
 
 func (s *SessionControl) AddListenerStatus(endpoint string, address net.Addr, anonymous bool) {
@@ -205,6 +219,11 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 		out := map[string]any{"principal": p}
 		if p.UID != nil {
 			if account, err := user.LookupId(strconv.Itoa(*p.UID)); err == nil {
+				out["account"] = account.Username
+			}
+		}
+		if p.SID != "" {
+			if account, err := user.LookupId(p.SID); err == nil {
 				out["account"] = account.Username
 			}
 		}

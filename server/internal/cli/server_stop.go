@@ -12,9 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/server/persist"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newServerStopCommand() *cobra.Command {
@@ -34,12 +35,17 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	if endpoint == "" {
 		endpoint = os.Getenv("SPOT_SERVER")
 	}
-	socket, ok := strings.CutPrefix(endpoint, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	local, err := resolveLocalEndpoint(endpoint)
+	if err != nil {
 		return errors.New("server stop requires an explicit local unix:// socket")
 	}
 	if discard {
-		var err error
+		if local.Network == "npipe" {
+			stateDir, err = windowsServerState(local, stateDir)
+			if err != nil {
+				return withExitStatus(1, err)
+			}
+		}
 		stateDir, err = t.serverStateDir(stateDir)
 		if err != nil {
 			return withExitStatus(1, err)
@@ -51,12 +57,12 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	if ifIdle {
 		payload = json.RawMessage(`{"if_idle":true}`)
 	}
-	_, err := control.CallUnix(ctx, socket, "server.stop", payload)
+	_, err = control.CallLocalAttached(ctx, local, "", "server.stop", payload)
 	if discard && (err == nil || missingServerSocket(err)) {
-		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, socket, stateDir, err == nil))
+		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, local, stateDir, err == nil))
 	}
 	if err == nil {
-		return withExitStatus(1, waitServerStopped(ctx, socket))
+		return withExitStatus(1, waitServerStopped(ctx, local))
 	}
 	if err := serverStopError(err); err != nil {
 		cmd.PrintErrln("Error:", err)
@@ -65,12 +71,26 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	return nil
 }
 
-func waitServerStopped(ctx context.Context, socket string) error {
+func waitServerStopped(ctx context.Context, endpoint localendpoint.Endpoint) error {
 	for {
-		if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
-			return nil
-		} else if err != nil {
-			return err
+		if endpoint.Network == "npipe" {
+			probe, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+			conn, err := endpoint.Dial(probe)
+			cancel()
+			if missingServerSocket(err) {
+				return nil
+			}
+			if err == nil {
+				_ = conn.Close()
+			} else if !errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+		} else {
+			if _, err := os.Lstat(endpoint.Address); errors.Is(err, os.ErrNotExist) {
+				return nil
+			} else if err != nil {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -96,11 +116,11 @@ func (t *endpoint) serverStateDir(dir string) (string, error) {
 	return dir, nil
 }
 
-func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, socket, stateDir string, stopped bool) error {
+func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, endpoint localendpoint.Endpoint, stateDir string, stopped bool) error {
 	// ? The fixture uses the persistence lock and removes its JSON record,
 	// not the native snapshot directory guarded by the launcher.
 	if stopped {
-		if err := waitServerStopped(ctx, socket); err != nil {
+		if err := waitServerStopped(ctx, endpoint); err != nil {
 			return err
 		}
 	}
@@ -121,7 +141,7 @@ func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, 
 		}
 	}
 	defer state.Close()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	conn, err := endpoint.Dial(ctx)
 	if err == nil {
 		_ = conn.Close()
 		return errors.New("a server started before the saved sessions could be deleted, so nothing was deleted. Run spot server stop --discard again")
