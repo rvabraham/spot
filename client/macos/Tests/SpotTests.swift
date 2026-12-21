@@ -2654,7 +2654,8 @@ final class SpotTests: XCTestCase {
     func testPaletteCopiesVersionAndActiveBlockToPasteboard() throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        let workspace = Workspace(bundle: try appBundle())
+        let bundle = try appBundle()
+        let workspace = Workspace(bundle: bundle)
         XCTAssertFalse(workspace.perform("pane.copy_id", pasteboard: pasteboard))
         XCTAssertTrue(workspace.perform("client.version.copy", pasteboard: pasteboard))
         XCTAssertTrue(try XCTUnwrap(pasteboard.string(forType: .string)).hasPrefix("Spot "))
@@ -2665,6 +2666,9 @@ final class SpotTests: XCTestCase {
         }
         let block = try XCTUnwrap(workspace.activePane?.id)
         let serverVersion = try XCTUnwrap(workspace.connectedServerVersion)
+        let helper = ServerVersions.bundledHelper(in: bundle)
+        let helperVersion = try XCTUnwrap(Bundle(url: helper)?.infoDictionary?["CFBundleShortVersionString"] as? String)
+        XCTAssertEqual(serverVersion, helperVersion)
         let clientVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"
         XCTAssertTrue(workspace.perform("client.version.copy", pasteboard: pasteboard))
         XCTAssertEqual(pasteboard.string(forType: .string), "Spot \(clientVersion)\nSpot Server \(serverVersion)")
