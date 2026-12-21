@@ -693,11 +693,17 @@ struct SpotSettingsView: View {
             sidebar
             VStack(spacing: 0) {
                 header
+                if destination == .shortcuts {
+                    searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                        .padding(.bottom, 12)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 30) { detail }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20)
-                        .padding(.top, 20)
+                        .padding(.top, destination == .shortcuts ? 4 : 20)
                         .padding(.bottom, 20)
                 }
                 .id(destination)
@@ -1381,6 +1387,7 @@ struct SpotSettingsView: View {
                 card {
                     row("Pane style", minHeight: 44) {
                         SettingsPaneStylePicker(title: "Pane style", comfortableValue: "comfortable", selection: $paneDensity)
+                            .controlSize(.large)
                             .fixedSize()
                     }
                     rule
@@ -1593,11 +1600,10 @@ struct SpotSettingsView: View {
         case .customizeTabs: tabsSettings
         case .integrations: integrationsSettings
         case .shortcuts:
-            searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
             Text("Shortcuts you set here override the defaults. Search for a key, such as cmd+k, to see what it does.")
                 .font(.system(size: 10)).foregroundStyle(settingsFootnoteColor)
                 .frame(minHeight: 28, alignment: .topLeading)
-                .padding(.horizontal, 10).padding(.top, -14).padding(.bottom, -2)
+                .padding(.horizontal, 10).padding(.bottom, -2)
             let globalTitles = GlobalShortcutSettings.titles(matching: shortcutSearch)
             if !globalTitles.isEmpty {
                 section("Global", titleWeight: .bold) {
@@ -2151,6 +2157,8 @@ struct SpotSettingsView: View {
             if outlined {
                 Capsule().strokeBorder(color(dark: (48, 51, 54), light: (229, 231, 233)))
                     .allowsHitTesting(false)
+                Capsule().inset(by: -1).strokeBorder(color(dark: (37, 41, 46), light: (229, 230, 231)))
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -2372,15 +2380,19 @@ struct SpotSettingsView: View {
                                   step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false) -> some View {
         let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
         return HStack(spacing: 4) {
-            HStack(spacing: 4) {
+            HStack(spacing: compact ? 5 : 4) {
                 Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                    .frame(width: compact ? 14 : nil)
                 TextField(title, value: bounded, format: .number)
                     .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : 26)
                 Stepper(title, value: bounded, in: range, step: step)
                     .labelsHidden().controlSize(compact ? .mini : .small)
             }
             .padding(.leading, 6)
-            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+            .frame(width: compact ? 64 : nil, height: compact ? 23 : nil, alignment: .leading)
+            .background(compact
+                        ? color(dark: (30, 32, 35), light: (250, 251, 252))
+                        : .primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
             .overlay {
                 if compact {
                     RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.11))
@@ -2517,13 +2529,16 @@ struct SpotSettingsView: View {
         section("Padding") {
             card {
                 row("Minimum size") {
-                    typographyNumber("Horizontal padding", value: Binding(
-                        get: { Int(paddingX) }, set: { paddingX = Double($0) }
-                    ), range: 0...40, symbol: "arrow.left.and.right", compact: true)
-                    typographyNumber("Vertical padding", value: Binding(
-                        get: { Int(paddingY) }, set: { paddingY = Double($0) }
-                    ), range: 0...40, symbol: "arrow.up.and.down", compact: true)
+                    HStack(spacing: 6) {
+                        typographyNumber("Horizontal padding", value: Binding(
+                            get: { Int(paddingX) }, set: { paddingX = Double($0) }
+                        ), range: 0...40, symbol: "arrow.left.and.right", compact: true)
+                        typographyNumber("Vertical padding", value: Binding(
+                            get: { Int(paddingY) }, set: { paddingY = Double($0) }
+                        ), range: 0...40, symbol: "arrow.up.and.down", compact: true)
+                    }
                 }
+                .offset(y: 2)
                 rule
                 row("Fill with program colors", subtitle: "Extends background colors into the padding area.",
                     prominentSubtitle: true) {
@@ -2614,6 +2629,7 @@ struct SpotSettingsView: View {
                 rule
                 row("Pane style") {
                     SettingsPaneStylePicker(title: "Quick terminal pane style", comfortableValue: "", selection: $quickDensity)
+                    .controlSize(.large)
                     .fixedSize()
                     .disabled(quickStyle != "custom")
                 }
