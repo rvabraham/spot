@@ -10,6 +10,7 @@ struct SpotApp: App {
 
     private func showSettings(_ destination: SettingsDestination) {
         settingsDestination = destination
+        workspace.refreshLocalServerStatus()
         openWindow(id: "settings")
     }
 
@@ -34,7 +35,7 @@ struct SpotApp: App {
 
         Window("Settings", id: "settings") {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize,
-                             remoteHosts: workspace.remoteHosts)
+                             remoteHosts: workspace.remoteHosts, serverStatus: workspace.localServerStatus)
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowStyle(.hiddenTitleBar)

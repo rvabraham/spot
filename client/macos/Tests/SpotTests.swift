@@ -154,6 +154,20 @@ final class SpotTests: XCTestCase {
         let suite = "SpotTests.settingsAppearance.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace(bundle: try appBundle())
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.activePane == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNotNil(workspace.activePane)
+        workspace.refreshLocalServerStatus()
+        while workspace.localServerStatus == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        let status = try XCTUnwrap(workspace.localServerStatus)
+        XCTAssertGreaterThan(status.pid, 0)
+        XCTAssertEqual(status.apiRevision, 31)
         XCTAssertEqual(SettingsInterfaceStyle.classic.rawValue, "")
         XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: true).rawValue, "blendTheme")
         XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: false).rawValue, "modern")
@@ -164,7 +178,8 @@ final class SpotTests: XCTestCase {
                 let mode = "\(appearance.rawValue)-\(style.isGlass ? "glass" : "classic")"
                 for page in SettingsDestination.allCases {
                     let content = SpotSettingsView(destination: .constant(page), appearance: .constant(appearance),
-                                                   fontSize: .constant(12), remoteHosts: RemoteHosts(defaults: defaults))
+                                                   fontSize: .constant(12), remoteHosts: RemoteHosts(defaults: defaults),
+                                                   serverStatus: status)
                         .defaultAppStorage(defaults)
                         .environment(\.colorScheme, scheme)
                         .frame(width: 740, height: 520)

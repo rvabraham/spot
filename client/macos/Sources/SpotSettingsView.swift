@@ -13,33 +13,44 @@ enum SpotAppearance: String, CaseIterable {
 }
 
 enum SettingsDestination: String, CaseIterable {
+    case server = "Server"
     case general = "General"
     case remoteHosts = "Remote Hosts"
     case appearance = "Interface"
     case fontSize = "Terminal"
     case shortcuts = "Shortcuts"
     case notifications = "Notifications"
+    case developer = "Developer"
 
     var systemImage: String {
         switch self {
+        case .server: "server.rack"
         case .general: "gearshape"
         case .remoteHosts: "globe"
         case .appearance: "macwindow"
         case .fontSize: "terminal"
         case .shortcuts: "keyboard"
         case .notifications: "bell"
+        case .developer: "hammer"
         }
     }
 
     var searchTerms: String {
         switch self {
+        case .server: "Tailscale Server Version Pair Status"
         case .remoteHosts: "SSH Add Edit Host"
         case .appearance: "Color scheme Padding X Padding Y Focus follows mouse"
         case .fontSize: "Typography Font size"
         case .notifications: "Program Activity Show activity in tabs Include idle processes"
+        case .developer: "Debugging API"
         default: ""
         }
     }
+}
+
+struct LocalServerStatus {
+    let pid: Int
+    let apiRevision: Int
 }
 
 enum WorkspacePreference {
@@ -89,7 +100,10 @@ struct SpotSettingsView: View {
     @Binding var appearance: SpotAppearance
     @Binding var fontSize: Double
     @ObservedObject var remoteHosts: RemoteHosts
+    var serverStatus: LocalServerStatus? = nil
     @State private var hostEditor: RemoteHosts.Draft?
+    @State private var showServerDetails = false
+    @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
     @State private var search = ""
     @State private var shortcutSearch = ""
@@ -151,7 +165,7 @@ struct SpotSettingsView: View {
                     ForEach(SettingsDestination.allCases.filter { page in
                         search.isEmpty || "\(page.rawValue) \(page.searchTerms)".localizedCaseInsensitiveContains(search)
                     }, id: \.self) { page in
-                        if search.isEmpty && page != .general && page != .remoteHosts && page != .shortcuts && page != .notifications {
+                        if search.isEmpty && [.general, .appearance, .fontSize, .developer].contains(page) {
                             Spacer().frame(height: 12)
                         }
                         Button {
@@ -166,8 +180,13 @@ struct SpotSettingsView: View {
                                     .foregroundStyle(.white)
                                     .frame(width: 20, height: 20)
                                     .background(iconColor(page).gradient, in: RoundedRectangle(cornerRadius: 5))
-                                Text(page.rawValue)
-                                    .font(.system(size: 13, weight: destination == page ? .semibold : .regular))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(page.rawValue)
+                                        .font(.system(size: 13, weight: destination == page ? .semibold : .regular))
+                                    if page == .server, serverStatus != nil {
+                                        Text("Running").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Spacer()
                             }
                             .padding(.horizontal, 10)
@@ -217,6 +236,36 @@ struct SpotSettingsView: View {
 
     @ViewBuilder private var detail: some View {
         switch destination {
+        case .server:
+            section("Tailscale") {
+                card { row("Tailscale") { Text("Not configured").foregroundStyle(.secondary) } }
+            }
+            section("Server Version") {
+                card {
+                    row("Installed") {
+                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Bundled with Spot")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            section("Pair from Another Device") {
+                card { row("Set Up Required") { Text("No remote address").foregroundStyle(.secondary) } }
+            }
+            card {
+                row("Spot Server") {
+                    Text(serverStatus == nil ? "Not connected" : "Running").foregroundStyle(.secondary)
+                    Button("Server details") { showServerDetails.toggle() }
+                        .disabled(serverStatus == nil)
+                        .popover(isPresented: $showServerDetails) {
+                            if let serverStatus {
+                                VStack(alignment: .leading) {
+                                    LabeledContent("PID", value: "\(serverStatus.pid)")
+                                    LabeledContent("API revision", value: "\(serverStatus.apiRevision)")
+                                }.padding(16).frame(width: 230)
+                            }
+                        }
+                }
+            }
         case .general:
             card {
                 row("Spot") { Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(.secondary) }
@@ -370,6 +419,23 @@ struct SpotSettingsView: View {
                     toggleRow("Include idle processes in activity", value: $showsIdle)
                 }
             }
+        case .developer:
+            section("Developer") {
+                card {
+                    toggleRow("Developer Mode", value: $developerMode)
+                    Text("Expose settings for development and debugging.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 12)
+                }
+            }
+            if developerMode {
+                section("Local API") {
+                    card {
+                        row("API revision") { Text(serverStatus.map { String($0.apiRevision) } ?? "Not connected") }
+                    }
+                }
+            }
         }
     }
 
@@ -454,12 +520,14 @@ struct SpotSettingsView: View {
 
     private func iconColor(_ page: SettingsDestination) -> Color {
         switch page {
+        case .server: .pink
         case .general: .gray
         case .remoteHosts: .purple
         case .appearance: .indigo
         case .fontSize: .green
         case .shortcuts: .gray
         case .notifications: .orange
+        case .developer: .blue
         }
     }
 }

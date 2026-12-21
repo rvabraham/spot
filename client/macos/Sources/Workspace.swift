@@ -154,6 +154,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var currentRemoteHost: UUID?
     @Published private(set) var connectingHost: UUID?
     @Published private(set) var reconnectingHost: SSHRemoteHost?
+    @Published private(set) var localServerStatus: LocalServerStatus?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
@@ -254,6 +255,13 @@ final class Workspace: ObservableObject {
             } catch {
                 DispatchQueue.main.async { self?.failure = error.localizedDescription }
             }
+        }
+    }
+
+    func refreshLocalServerStatus() {
+        worker.async { [weak self, runtime] in
+            let status = runtime.readLocalServerStatus()
+            DispatchQueue.main.async { self?.localServerStatus = status }
         }
     }
 
@@ -510,6 +518,12 @@ final class Workspace: ObservableObject {
         private var remote: SSHRemoteTransport?
 
         init(bundle: Bundle) { self.bundle = bundle }
+
+        func readLocalServerStatus() -> LocalServerStatus? {
+            guard let result = try? localControl?.request("server.status"),
+                  let pid = result["pid"] as? Int, let revision = result["api_revision"] as? Int else { return nil }
+            return LocalServerStatus(pid: pid, apiRevision: revision)
+        }
 
         func newSession(onEvent: @escaping (ControlConnection.Object) -> Void = { _ in }) throws -> OpenedSession {
             if control == nil {
