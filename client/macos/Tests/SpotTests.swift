@@ -2245,6 +2245,9 @@ final class SpotTests: XCTestCase {
         }
         workspace.start()
         waitFor { workspace.activePane != nil }
+        let reportingTab = try XCTUnwrap(workspace.selection)
+        workspace.split(.right)
+        waitFor { workspace.tab?.panes.count == 2 }
         let pane = try XCTUnwrap(workspace.activePane?.id)
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working\\007'\r"])
         waitFor { workspace.activity.first?.state == "working" }
@@ -2255,10 +2258,33 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.activityGrouping, .priority)
         XCTAssertTrue(workspace.activityVisible)
         let renderer = ImageRenderer(content: ActivityView(activity: workspace.activity, sessions: workspace.sessions,
-                                                           grouping: .constant(.priority)).frame(height: 240))
+                                                           grouping: .constant(.priority), activate: workspace.openActivity).frame(height: 240))
         XCTAssertNotNil(renderer.cgImage)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        XCTAssertNotEqual(workspace.selection, reportingTab)
+        workspace.openActivity(try XCTUnwrap(workspace.activity.first))
+        XCTAssertEqual(workspace.selection, reportingTab)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+        XCTAssertFalse(workspace.activityVisible)
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=clear\\007'\r"])
         waitFor { workspace.activity.isEmpty }
+    }
+
+    func testActivityMovementKeysNavigateVisibleRows() throws {
+        for (key, code, flags, delta) in [
+            ("\u{f701}", UInt16(125), NSEvent.ModifierFlags(), 1),
+            ("\u{f700}", 126, [], -1),
+            ("j", 38, .control, 1), ("k", 40, .control, -1),
+            ("n", 45, .control, 1), ("p", 35, .control, -1)
+        ] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                       timestamp: 0, windowNumber: 0, context: nil, characters: key,
+                                                       charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+            XCTAssertEqual(ActivityView.movement(for: event), delta)
+            XCTAssertEqual(ActivityView.move("working", by: delta, in: ["blocked", "working", "done"]),
+                           delta < 0 ? "blocked" : "done")
+        }
     }
 
     @MainActor

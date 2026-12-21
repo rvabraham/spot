@@ -128,7 +128,8 @@ struct WorkspaceView: View {
         .overlay(alignment: .topTrailing) {
             if workspace.activityVisible {
                 ActivityView(activity: activityRecords,
-                             sessions: workspace.sessions, grouping: $workspace.activityGrouping)
+                             sessions: workspace.sessions, grouping: $workspace.activityGrouping,
+                             window: workspace.window, activate: workspace.openActivity)
                     .padding(.top, 14)
                     .padding(.trailing, 68)
                     .onExitCommand { workspace.activityVisible = false }

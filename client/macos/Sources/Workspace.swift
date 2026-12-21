@@ -716,6 +716,27 @@ final class Workspace: ObservableObject {
         refreshSessions()
     }
 
+    func openActivity(_ item: TerminalActivity) {
+        guard !modifying else { return }
+        if item.session == currentSession {
+            focusActivity(item)
+        } else {
+            modifying = true
+            update(taking: { try $0.attach(item.session) }, finish: { [weak self] opened in
+                self?.show(opened)
+                self?.focusActivity(item)
+            })
+        }
+    }
+
+    private func focusActivity(_ item: TerminalActivity) {
+        guard let tab = tabs.first(where: { $0.visiblePanes.contains { $0.id == item.block } }) else { return }
+        select(tab.id)
+        zoom = false
+        focus(item.block)
+        activityVisible = false
+    }
+
     func revealToolbar() {
         toolbarRevealTask?.cancel()
         toolbarRevealed = true

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum ActivityNotificationEvent: String, CaseIterable {
@@ -87,7 +88,11 @@ struct ActivityView: View {
     let activity: [TerminalActivity]
     let sessions: [WorkspaceSession]
     @Binding var grouping: ActivityGrouping
+    var window: NSWindow?
+    let activate: (TerminalActivity) -> Void
     @State private var filter = ""
+    @State private var selection: String?
+    @State private var monitor: Any?
     @FocusState private var filterFocused: Bool
 
     private var filteredActivity: [TerminalActivity] { activity.filter { $0.matches(filter) } }
@@ -100,20 +105,36 @@ struct ActivityView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(groups, id: \.key) { group in
-                            Text(group.title).font(.caption).foregroundStyle(.secondary)
-                            ForEach(group.items) { item in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title).font(.callout.weight(.medium))
-                                    Text(item.state.capitalized).font(.caption)
-                                    if let message = item.message { Text(message).font(.caption) }
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(groups, id: \.key) { group in
+                                Text(group.title).font(.caption).foregroundStyle(.secondary)
+                                ForEach(group.items) { item in
+                                    Button { activate(item) } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.title).font(.callout.weight(.medium))
+                                            Text(item.state.capitalized).font(.caption)
+                                            if let message = item.message { Text(message).font(.caption) }
+                                        }
+                                        .padding(4)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .foregroundStyle(selection == item.id ? .white : .primary)
+                                        .background(selection == item.id ? Color.accentColor : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 5))
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(selection == item.id ? .isSelected : [])
+                                    .id(item.id)
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onChange(of: selection) { _, id in
+                        if let id { scroll.scrollTo(id) }
+                    }
                 }
             }
             HStack(spacing: 6) {
@@ -143,7 +164,61 @@ struct ActivityView: View {
         .shadow(radius: 4, y: 2)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Activity")
-        .onAppear { filterFocused = true }
+        .onAppear {
+            filterFocused = true
+            installMonitor()
+        }
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+        .onChange(of: filter) { _, _ in selection = nil }
+        .onChange(of: activity.map(\.id)) { _, _ in installMonitor() }
+        .onChange(of: grouping) { _, _ in installMonitor() }
+        .onChange(of: window) { _, _ in installMonitor() }
+    }
+
+    private func installMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let window, event.window === window, filterFocused else { return event }
+            if let delta = Self.movement(for: event) {
+                let ids = groups.flatMap { $0.items.map(\.id) }
+                selection = Self.move(selection, by: delta, in: ids)
+                return nil
+            }
+            if event.keyCode == 36, let item = filteredActivity.first(where: { $0.id == selection }) {
+                activate(item)
+                return nil
+            }
+            return event
+        }
+    }
+
+    static func movement(for event: NSEvent) -> Int? {
+        switch event.modifierFlags.intersection([.shift, .control, .option, .command]) {
+        case []:
+            switch event.keyCode {
+            case 125: return 1
+            case 126: return -1
+            default: return nil
+            }
+        case .control:
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "j", "n": return 1
+            case "k", "p": return -1
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
+    static func move(_ selection: String?, by delta: Int, in rows: [String]) -> String? {
+        guard !rows.isEmpty else { return nil }
+        guard let selection, let index = rows.firstIndex(of: selection) else {
+            return delta < 0 ? rows.last : rows.first
+        }
+        return rows[min(max(0, index + delta), rows.count - 1)]
     }
 
     private var groups: [(key: String, title: String, items: [TerminalActivity])] {
