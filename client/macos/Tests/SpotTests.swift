@@ -384,6 +384,28 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(pixel(20, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(2, 10), [0, 0, 0, 255])
 
+        var comet = CursorComet()
+        XCTAssertTrue(comet.update(.zero, at: 1).isEmpty)
+        let trail = comet.update(CGPoint(x: 2, y: 0), at: 1.01)
+        let trailFrame = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
+                                                      cellSize: CGSize(width: 8, height: 8), fontSize: 12,
+                                                      origin: CGPoint(x: 2, y: 2), foreground: .white,
+                                                      background: .black, cursorComet: trail)
+        XCTAssertNotEqual(pixel(8, 6, in: trailFrame), pixel(8, 6))
+        XCTAssertTrue(comet.update(CGPoint(x: 2, y: 0), at: 1.24).isEmpty)
+
+        let paddedView = PlatformRenderView()
+        paddedView.surface = surface
+        try surface.append(Data("\u{1b}]11;#123456\u{7}".utf8))
+        XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
+        paddedView.fillPaddingWithProgramColor = true
+        let fill = try XCTUnwrap(paddedView.renderBackground(theme: .black).usingColorSpace(.sRGB))
+        XCTAssertEqual(fill.redComponent, 18.0 / 255, accuracy: 0.001)
+        XCTAssertEqual(fill.greenComponent, 52.0 / 255, accuracy: 0.001)
+        XCTAssertEqual(fill.blueComponent, 86.0 / 255, accuracy: 0.001)
+        try surface.append(Data("\u{1b}]111\u{7}".utf8))
+        XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
+
         try surface.append(Data("\u{1b}[1 q\u{1b}[?12h".utf8))
         let hidden = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
                                                    cellSize: CGSize(width: 8, height: 8), fontSize: 12,

@@ -47,6 +47,12 @@ enum WorkspacePreference {
     static let showsTabActivity = "Workspace.showsProgramStatusInTabs"
     static let showsIdleActivityDefault = true
     static let showsTabActivityDefault = true
+    static let interfaceStyle = "Workspace.interfaceStyle"
+    static let toolbarBehavior = "Workspace.toolbarBehavior"
+    static let terminalPaddingColor = "Workspace.terminalPaddingColor"
+    static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
+    static let cursorShader = "Workspace.cursorShader"
+    static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
 }
 
 enum TerminalCursorShape: String, CaseIterable {
@@ -68,7 +74,11 @@ struct SpotSettingsView: View {
     @Binding var destination: SettingsDestination
     @Binding var appearance: SpotAppearance
     @Binding var fontSize: Double
+    @Environment(\.colorScheme) private var scheme
     @State private var search = ""
+    @State private var shortcutSearch = ""
+    @State private var history: [SettingsDestination] = []
+    @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
@@ -76,82 +86,279 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
+    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = ""
+    @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
+    @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
+    @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
+    @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
+
+    private var background: Color { color(9, 13, 19, light: .windowBackgroundColor) }
+    private var sidebarColor: Color { color(13, 17, 23, light: .controlBackgroundColor) }
+    private var cardColor: Color { color(16, 20, 26, light: .controlBackgroundColor) }
+
+    private func color(_ r: Double, _ g: Double, _ b: Double, light: NSColor) -> Color {
+        scheme == .dark ? Color(.sRGB, red: r / 255, green: g / 255, blue: b / 255) : Color(nsColor: light)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                TextField("Search Settings", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.bottom, 4)
-                ForEach(SettingsDestination.allCases.filter { page in
-                    search.isEmpty || "\(page.rawValue) \(page.searchTerms)".localizedCaseInsensitiveContains(search)
-                }, id: \.self) { page in
-                    Button { destination = page } label: {
-                        Label(page.rawValue, systemImage: page.systemImage)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(6)
-                            .background(destination == page ? Color.primary.opacity(0.08) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(destination == page ? .isSelected : [])
+            sidebar
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 30) { detail }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                        .padding(.bottom, 20)
                 }
-                Spacer()
+                .id(destination)
             }
-            .padding(12)
-            .frame(width: 205)
-            .background(.quaternary.opacity(0.35))
-            Divider()
+        }
+        .frame(minWidth: 640, minHeight: 460)
+        .background(background)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            searchField("Search Settings", text: $search)
+                .padding(.horizontal, 10)
+                .padding(.top, 56)
+                .padding(.bottom, 12)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(destination.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
-                    switch destination {
-                    case .general:
-                        LabeledContent("Spot", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                    case .appearance:
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsDestination.allCases.filter { page in
+                        search.isEmpty || "\(page.rawValue) \(page.searchTerms)".localizedCaseInsensitiveContains(search)
+                    }, id: \.self) { page in
+                        if search.isEmpty && page != .general && page != .shortcuts && page != .notifications {
+                            Spacer().frame(height: 12)
+                        }
+                        Button {
+                            guard destination != page else { return }
+                            history.append(destination)
+                            forward.removeAll()
+                            destination = page
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: page.systemImage)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 20, height: 20)
+                                    .background(iconColor(page).gradient, in: RoundedRectangle(cornerRadius: 5))
+                                Text(page.rawValue)
+                                    .font(.system(size: 13, weight: destination == page ? .semibold : .regular))
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(destination == page ? Color.primary.opacity(0.06) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(destination == page ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityLabel("Settings categories")
+        }
+        .frame(width: 207)
+        .background(sidebarColor, in: RoundedRectangle(cornerRadius: 17))
+        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(0.13)).allowsHitTesting(false) }
+        .padding(.leading, 8)
+        .padding(.vertical, 8)
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 0) {
+                Button {
+                    if let page = history.popLast() { forward.append(destination); destination = page }
+                } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }
+                    .disabled(history.isEmpty).accessibilityLabel("Back")
+                Divider().frame(height: 18)
+                Button {
+                    if let page = forward.popLast() { history.append(destination); destination = page }
+                } label: { Image(systemName: "chevron.right").frame(width: 35, height: 36) }
+                    .disabled(forward.isEmpty).accessibilityLabel("Forward")
+            }
+            .buttonStyle(.plain)
+            .background(.primary.opacity(0.04), in: Capsule())
+            .overlay { Capsule().strokeBorder(.primary.opacity(0.10)).allowsHitTesting(false) }
+            Text(destination.rawValue).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Spacer()
+        }
+        .padding(.leading, 8)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch destination {
+        case .general:
+            card {
+                row("Spot") { Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(.secondary) }
+            }
+        case .appearance:
+            section("Appearance") {
+                card {
+                    row("Color scheme") {
                         Picker("Color scheme", selection: $appearance) {
                             ForEach(SpotAppearance.allCases, id: \.self) { option in
                                 Text(option == .system ? "Auto" : option.rawValue.capitalized).tag(option)
                             }
                         }
-                        .pickerStyle(.segmented)
-                        Text("Padding").font(.subheadline.weight(.semibold))
-                        Stepper(value: $paddingX, in: 0...40) {
-                            LabeledContent("Padding X", value: "\(Int(paddingX)) pt")
+                        .labelsHidden().pickerStyle(.segmented).frame(width: 216)
+                    }
+                    rule
+                    row("Tint with theme") {
+                        Toggle("Tint with theme", isOn: Binding(
+                            get: { interfaceStyle != "modern" },
+                            set: { interfaceStyle = $0 ? "blendTheme" : "modern" }
+                        ))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+            }
+            section("Toolbar") {
+                card {
+                    row("Toolbar behavior") {
+                        Picker("Toolbar behavior", selection: $toolbarBehavior) {
+                            Text("Always show").tag("")
+                            Text("Show on hover").tag("onHover")
                         }
-                        Stepper(value: $paddingY, in: 0...40) {
-                            LabeledContent("Padding Y", value: "\(Int(paddingY)) pt")
+                        .labelsHidden().frame(width: 152)
+                    }
+                }
+            }
+            section("Padding") {
+                card {
+                    row("Padding X") { Stepper("\(Int(paddingX)) pt", value: $paddingX, in: 0...40) }
+                    rule
+                    row("Padding Y") { Stepper("\(Int(paddingY)) pt", value: $paddingY, in: 0...40) }
+                    rule
+                    row("Fill with program colors") {
+                        Picker("Fill with program colors", selection: $paddingColor) {
+                            Text("Automatic").tag("")
+                            Text("Always").tag("extend-always")
                         }
-                        Text("Splits & Focus").font(.subheadline.weight(.semibold))
-                        Toggle("Focus follows mouse", isOn: $focusFollowsMouse)
-                    case .fontSize:
-                        Text("Typography").font(.subheadline.weight(.semibold))
-                        Stepper(value: $fontSize, in: 7...32) {
-                            LabeledContent("Font size", value: "\(Int(fontSize)) pt")
-                        }
-                        Text("Cursor").font(.subheadline.weight(.semibold))
+                        .labelsHidden().frame(width: 134)
+                    }
+                    rule
+                    toggleRow("Include pane header", value: $tintPaneHeader)
+                }
+            }
+            section("Splits & Focus") { card { toggleRow("Focus follows mouse", value: $focusFollowsMouse) } }
+        case .fontSize:
+            section("Typography") {
+                card {
+                    row("Font size") { Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32) }
+                }
+            }
+            section("Cursor") {
+                card {
+                    row("Cursor style") {
                         Picker("Cursor style", selection: $cursorShape) {
                             ForEach(TerminalCursorShape.allCases, id: \.self) { shape in
                                 Text(shape.rawValue.capitalized).tag(shape)
                             }
                         }
-                        Toggle("Force style", isOn: $forceCursorShape)
-                    case .shortcuts:
-                        ForEach(Array(ActionCatalog.shortcuts.enumerated()), id: \.offset) { _, shortcut in
-                            LabeledContent(ActionCatalog.actions.first(where: { $0.id == shortcut.action })?.title ?? shortcut.action,
-                                           value: ActionCatalog.display(shortcut.chord))
+                        .labelsHidden().frame(width: 120)
+                    }
+                    rule
+                    toggleRow("Force style", value: $forceCursorShape)
+                    rule
+                    row("Cursor shader") {
+                        Picker("Cursor shader", selection: Binding(
+                            get: { cursorShadersEnabled ? cursorShader : "" },
+                            set: {
+                                if !$0.isEmpty { cursorShader = $0 }
+                                cursorShadersEnabled = !$0.isEmpty
+                            }
+                        )) {
+                            Text("Off").tag("")
+                            Text("Comet").tag("comet")
                         }
-                    case .notifications:
-                        Text("Program Activity").font(.subheadline.weight(.semibold))
-                        Toggle("Show activity in tabs", isOn: $showsInTabs)
-                        Toggle("Include idle processes in activity", isOn: $showsIdle)
+                        .labelsHidden().frame(width: 120)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
+            }
+        case .shortcuts:
+            searchField("Filter Shortcuts…", text: $shortcutSearch)
+            card {
+                ForEach(Array(ActionCatalog.shortcuts.enumerated()), id: \.offset) { index, shortcut in
+                    let title = ActionCatalog.actions.first(where: { $0.id == shortcut.action })?.title ?? shortcut.action
+                    if shortcutSearch.isEmpty || "\(title) \(shortcut.chord)".localizedCaseInsensitiveContains(shortcutSearch) {
+                        if index > 0 { rule }
+                        row(title) {
+                            Text(ActionCatalog.display(shortcut.chord))
+                                .font(.system(size: 13, weight: .medium))
+                                .frame(width: 160, height: 24)
+                                .background(.primary.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                        }
+                    }
+                }
+            }
+        case .notifications:
+            section("Program Activity") {
+                card {
+                    toggleRow("Show activity in tabs", value: $showsInTabs)
+                    rule
+                    toggleRow("Include idle processes in activity", value: $showsIdle)
+                }
             }
         }
-        .frame(minWidth: 640, minHeight: 460)
-        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func searchField(_ title: String, text: Binding<String>) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(title, text: text).textFieldStyle(.plain)
+        }
+        .padding(.horizontal, 10).frame(height: 28)
+        .background(.primary.opacity(0.07), in: Capsule())
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.system(size: 13, weight: .semibold))
+                .padding(.leading, 10).accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0, content: content)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 10)
+            .background(cardColor, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var rule: some View { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
+
+    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 12)
+            content()
+        }
+        .font(.system(size: 13))
+        .frame(minHeight: 38)
+    }
+
+    private func toggleRow(_ title: String, value: Binding<Bool>) -> some View {
+        row(title) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(.small) }
+    }
+
+    private func iconColor(_ page: SettingsDestination) -> Color {
+        switch page {
+        case .general: .gray
+        case .appearance: .indigo
+        case .fontSize: .green
+        case .shortcuts: .gray
+        case .notifications: .orange
+        }
     }
 }

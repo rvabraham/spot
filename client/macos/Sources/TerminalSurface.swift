@@ -253,6 +253,15 @@ final class TerminalSurface {
         return Self.color(color)
     }
 
+    var programBackground: NSColor? {
+        guard let terminal else { return nil }
+        var color = GhosttyColorRgb(), defaultColor = GhosttyColorRgb()
+        guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, &color) == GHOSTTY_SUCCESS else { return nil }
+        if ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT, &defaultColor) == GHOSTTY_SUCCESS,
+           color.r == defaultColor.r, color.g == defaultColor.g, color.b == defaultColor.b { return nil }
+        return Self.color(color)
+    }
+
     private static func color(_ value: GhosttyColorRgb) -> NSColor {
         NSColor(srgbRed: CGFloat(value.r) / 255, green: CGFloat(value.g) / 255,
                 blue: CGFloat(value.b) / 255, alpha: 1)

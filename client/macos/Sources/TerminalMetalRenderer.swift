@@ -68,6 +68,7 @@ final class TerminalMetalRenderer {
     private let compositor: TerminalFrameCompositor
     private var liveScene: MTLTexture?
     private var previousScene: (texture: MTLTexture, started: CFTimeInterval)?
+    private var comet = CursorComet()
     private var atlas: (fontSize: CGFloat, cellSize: CGSize, value: TerminalGlyphAtlas)?
 
     init(device: MTLDevice, pixelFormat: MTLPixelFormat = .rgba8Unorm) throws {
@@ -99,7 +100,8 @@ final class TerminalMetalRenderer {
 
     func renderOffscreen(surface: TerminalSurface, width: Int, height: Int, cellSize: CGSize, fontSize: CGFloat,
                          origin: CGPoint = .zero, foreground: NSColor, background: NSColor,
-                         focused: Bool = true, blinkVisible: Bool = true) throws -> MTLTexture {
+                         focused: Bool = true, blinkVisible: Bool = true,
+                         cursorComet: [CursorComet.Segment] = []) throws -> MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
                                                                     width: width, height: height, mipmapped: false)
         descriptor.storageMode = .shared
@@ -109,7 +111,7 @@ final class TerminalMetalRenderer {
         }
         let command = try encode(surface: surface, target: target, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
-                                 focused: focused, blinkVisible: blinkVisible)
+                                 focused: focused, blinkVisible: blinkVisible, cursorComet: cursorComet)
         command.commit()
         command.waitUntilCompleted()
         if let error = command.error { throw error }
@@ -118,7 +120,7 @@ final class TerminalMetalRenderer {
 
     func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
                  origin: CGPoint, foreground: NSColor, background: NSColor,
-                 focused: Bool, blinkVisible: Bool) throws -> Bool {
+                 focused: Bool, blinkVisible: Bool, cometEnabled: Bool) throws -> Bool {
         let target = drawable.texture
         let now = CACurrentMediaTime()
         if liveScene?.width != target.width || liveScene?.height != target.height {
@@ -132,11 +134,16 @@ final class TerminalMetalRenderer {
             }
             if let liveScene { previousScene = (liveScene, now) }
             liveScene = next
+            comet = CursorComet()
         }
         guard let scene = liveScene else { throw SpotError.message("Missing live terminal scene") }
+        let position = cometEnabled && focused ? surface?.cursor.map {
+            CGPoint(x: CGFloat($0.viewport_x), y: CGFloat($0.viewport_y))
+        } : nil
+        let segments = comet.update(position, at: now)
         let command = try encode(surface: surface, target: scene, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
-                                 focused: focused, blinkVisible: blinkVisible)
+                                 focused: focused, blinkVisible: blinkVisible, cursorComet: segments)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -153,12 +160,12 @@ final class TerminalMetalRenderer {
         }
         command.present(drawable)
         command.commit()
-        return previousWeight > 0
+        return previousWeight > 0 || !segments.isEmpty
     }
 
     private func encode(surface: TerminalSurface?, target: MTLTexture, cellSize: CGSize, fontSize: CGFloat,
                         origin: CGPoint, foreground: NSColor, background: NSColor,
-                        focused: Bool, blinkVisible: Bool) throws -> MTLCommandBuffer {
+                        focused: Bool, blinkVisible: Bool, cursorComet: [CursorComet.Segment]) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
         }
@@ -206,6 +213,15 @@ final class TerminalMetalRenderer {
         if let cursor {
             let rect = bounds(Int(cursor.viewport_x), Int(cursor.viewport_y))
             let color = Self.components(surface?.cursorColor ?? .systemBlue)
+            let blue = Self.components(.systemBlue)
+            for segment in cursorComet {
+                let width = Float(cellSize.width)
+                let height = Float(cellSize.height) * segment.strength
+                let x = Float(origin.x + segment.position.x * cellSize.width)
+                let y = Float(origin.y + segment.position.y * cellSize.height) + (Float(cellSize.height) - height) / 2
+                let tint = clear + (blue - clear) * segment.strength
+                cells.append(CellBackground(bounds: SIMD4(x, y, width, height), color: tint))
+            }
             func append(_ rect: SIMD4<Float>) { cells.append(CellBackground(bounds: rect, color: color)) }
             switch cursorStyle {
             case GHOSTTY_CURSOR_STYLE_BLOCK: append(rect)
@@ -421,4 +437,37 @@ final class TerminalMetalRenderer {
             return float4(in.color.rgb, in.color.a * atlas.read(uint2(in.atlas)).r);
         }
         """
+}
+
+struct CursorComet {
+    struct Segment {
+        let position: CGPoint
+        let strength: Float
+    }
+
+    private var position: CGPoint?
+    private var move: (from: CGPoint, time: CFTimeInterval)?
+
+    mutating func update(_ next: CGPoint?, at time: CFTimeInterval) -> [Segment] {
+        guard let next else {
+            position = nil
+            move = nil
+            return []
+        }
+        if let position, next != position { move = (position, time) }
+        position = next
+        guard let move else { return [] }
+        let fade = 1 - (time - move.time) / 0.22
+        guard fade > 0 else {
+            self.move = nil
+            return []
+        }
+        let dx = move.from.x - next.x, dy = move.from.y - next.y
+        let tail = min(1, 8 / max(1, hypot(dx, dy))) * fade
+        return (1...8).reversed().map { step in
+            let offset = tail * Double(step) / 8
+            return Segment(position: CGPoint(x: next.x + dx * offset, y: next.y + dy * offset),
+                           strength: Float(fade * (9 - Double(step)) / 10))
+        }
+    }
 }

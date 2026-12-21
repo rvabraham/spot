@@ -4,17 +4,23 @@ import SwiftUI
 struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     @State private var keyboardMonitor: Any?
+    @State private var hoveringToolbar = false
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = ""
+    @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
 
     private var chrome: Color {
-        scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(nsColor: .windowBackgroundColor)
+        if interfaceStyle == "modern" { return Color(nsColor: .windowBackgroundColor) }
+        if interfaceStyle == "blendTheme" { return Color(nsColor: TerminalColors.background) }
+        return scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(nsColor: .windowBackgroundColor)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
+            if toolbarBehavior != "onHover" { toolbar }
             HStack(spacing: 0) {
                 if workspace.sidebar { sidebar }
                 content.padding(.horizontal, 5).padding(.bottom, 5)
@@ -26,6 +32,15 @@ struct WorkspaceView: View {
         }
         .frame(minWidth: 640, minHeight: 420)
         .background(chrome)
+        .overlay(alignment: .top) {
+            if toolbarBehavior == "onHover" {
+                Group {
+                    if hoveringToolbar { toolbar.background(chrome) }
+                    else { Rectangle().fill(.clear).frame(height: 8).contentShape(Rectangle()) }
+                }
+                .onHover { hoveringToolbar = $0 }
+            }
+        }
         .overlay(alignment: .top) {
             if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 64) }
         }
@@ -187,19 +202,21 @@ struct WorkspaceView: View {
 
     private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
-                PaneTitle(pane: pane)
-                Spacer()
-                if focused {
-                    chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
-                    chromeButton("rectangle.split.1x2", label: "Split Down") { workspace.split(.down) }
-                    chromeButton("xmark", label: "Close Pane") { workspace.closePane() }
+            PaneHeader(pane: pane, tint: tintPaneHeader) {
+                HStack(spacing: 7) {
+                    PaneTitle(pane: pane)
+                    Spacer()
+                    if focused {
+                        chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
+                        chromeButton("rectangle.split.1x2", label: "Split Down") { workspace.split(.down) }
+                        chromeButton("xmark", label: "Close Pane") { workspace.closePane() }
+                    }
                 }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .contentShape(Rectangle())
+                .onTapGesture { workspace.focus(pane.id) }
             }
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .contentShape(Rectangle())
-            .onTapGesture { workspace.focus(pane.id) }
             NativeTerminalView(pane: pane, workspace: workspace, focused: focused)
                 .overlay(alignment: .bottomLeading) {
                     if let failure = pane.failure { Text(failure).font(.caption).padding(8) }
@@ -212,6 +229,18 @@ struct WorkspaceView: View {
             RoundedRectangle(cornerRadius: 7)
                 .strokeBorder(.primary.opacity(focused ? 0.11 : 0.07))
                 .allowsHitTesting(false)
+        }
+    }
+
+    private struct PaneHeader<Content: View>: View {
+        @ObservedObject var pane: TerminalPane
+        let tint: Bool
+        @ViewBuilder var content: () -> Content
+
+        var body: some View {
+            content().background {
+                if tint, let fill = pane.surface?.programBackground { Color(nsColor: fill) }
+            }
         }
     }
 

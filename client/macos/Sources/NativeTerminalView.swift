@@ -23,6 +23,9 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
+    @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
+    @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
+    @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
@@ -33,6 +36,8 @@ struct NativeTerminalView: NSViewRepresentable {
         view.surface?.forceCursorShape = forceCursorShape
         view.fontSize = workspace.fontSize
         view.padding = CGSize(width: paddingX, height: paddingY)
+        view.fillPaddingWithProgramColor = paddingColor == "extend-always"
+        view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
         view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker
         view.input = { [weak workspace] in workspace?.terminal("write", pane: pane.id, args: ["data": $0]) }
         view.focus = { [weak workspace] in workspace?.focus(pane.id) }
@@ -62,6 +67,8 @@ final class PlatformRenderView: NSView {
         }
     }
     var padding = CGSize(width: 8, height: 8)
+    var fillPaddingWithProgramColor = false
+    var cometEnabled = false
     var focusFollowsMouse = false
     private var focusTracking: NSTrackingArea?
     private var renderer: TerminalMetalRenderer?
@@ -176,12 +183,14 @@ final class PlatformRenderView: NSView {
                 fg = TerminalColors.foreground.usingColorSpace(.sRGB) ?? fg
                 bg = TerminalColors.background.usingColorSpace(.sRGB) ?? bg
             }
+            bg = renderBackground(theme: bg)
             let animating = try renderer.present(surface: surface, drawable: drawable,
                                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
                                                 fontSize: fontSize * scale,
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,
-                                                focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible)
+                                                focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
+                                                cometEnabled: cometEnabled)
             updateCursorTimer(blinking: wantsFocus && window.isKeyWindow && surface?.cursor?.blinking == true)
             if animating && !resizeUpdatePending {
                 resizeUpdatePending = true
@@ -193,6 +202,11 @@ final class PlatformRenderView: NSView {
         } catch {
             setAccessibilityValue(error.localizedDescription)
         }
+    }
+
+    func renderBackground(theme: NSColor) -> NSColor {
+        if fillPaddingWithProgramColor, let fill = surface?.programBackground { return fill }
+        return theme
     }
 
     override func updateTrackingAreas() {

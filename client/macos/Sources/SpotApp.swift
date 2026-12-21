@@ -36,6 +36,7 @@ struct SpotApp: App {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize)
                 .preferredColorScheme(appearance.colorScheme)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 740, height: 520)
     }
 }
