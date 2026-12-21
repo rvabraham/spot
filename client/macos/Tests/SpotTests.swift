@@ -148,7 +148,7 @@ final class SpotTests: XCTestCase {
     func testPaneStylePickerUsesNativeSegmentWidths() throws {
         var selection = ""
         let binding = Binding(get: { selection }, set: { selection = $0 })
-        let host = NSHostingView(rootView: SettingsPaneStylePicker(title: "Pane style", comfortableValue: "",
+        let host = NSHostingView(rootView: SettingsSegmentedPicker(title: "Pane style", comfortableValue: "",
                                                                     selection: binding).controlSize(.large).fixedSize())
         host.frame = NSRect(x: 0, y: 0, width: 240, height: 40)
         host.layoutSubtreeIfNeeded()
