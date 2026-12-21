@@ -26,6 +26,17 @@ func (s *SessionControl) Records(ctx context.Context) ([]session.Record, error) 
 	return out, ctx.Err()
 }
 
+func (s *SessionControl) TerminalStateRecords(clean bool) []session.Record {
+	s.mu.RLock()
+	all := slices.Clone(s.sessions)
+	s.mu.RUnlock()
+	out := make([]session.Record, 0, len(all))
+	for _, sess := range all {
+		out = append(out, sess.RecordWithTerminalState(clean))
+	}
+	return out
+}
+
 // RestoreRecords restores fixture state before the server begins accepting requests.
 func (s *SessionControl) RestoreRecords(ctx context.Context, records []*session.Record) error {
 	s.mu.Lock()

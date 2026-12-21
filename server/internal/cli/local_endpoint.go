@@ -24,10 +24,7 @@ func isLocalEndpoint(value string) bool {
 }
 
 func macOSServerPaths(endpoint localendpoint.Endpoint, stateDir string) (state, log string, err error) {
-	if stateDir != "" {
-		return stateDir, endpointLogPath(stateDir, endpoint), nil
-	}
-	root, err := serverStateRoot("")
+	root, err := serverStateRoot(stateDir)
 	if err != nil {
 		return "", "", err
 	}

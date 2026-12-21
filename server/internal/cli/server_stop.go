@@ -206,8 +206,6 @@ func (t *endpoint) serverStateDir(dir string) (string, error) {
 }
 
 func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, endpoint localendpoint.Endpoint, stateDir string, stopped, managed bool) error {
-	// ? The fixture uses the persistence lock and removes its JSON record,
-	// not the native snapshot directory guarded by the launcher.
 	if stopped {
 		wait := func(ctx context.Context, endpoint localendpoint.Endpoint) error {
 			return waitServerStopped(ctx, endpoint, managed)
@@ -219,10 +217,10 @@ func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, 
 			return err
 		}
 	}
-	var state *persist.FixtureStore
+	var state persist.StateStore
 	for {
 		var err error
-		state, err = persist.OpenFixtureStore(stateDir)
+		state, err = persist.OpenState(stateDir, "", "")
 		if err == nil {
 			break
 		}

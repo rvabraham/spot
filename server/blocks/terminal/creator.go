@@ -108,6 +108,34 @@ func (c *Creator) Restore(flavor string, raw json.RawMessage, size ResizeReq, fo
 	return c.create(flavor, raw, &size, forwardedAgent)
 }
 
+func (c *Creator) RestoreServerTerminal(flavor string, raw json.RawMessage, cwd string, cols, rows int) (*exec.Cmd, ShellOptions, string, error) {
+	var options ShellOptions
+	if flavor != ShellFlavor {
+		return nil, options, "", fmt.Errorf("unsupported terminal flavor %q", flavor)
+	}
+	if len(raw) != 0 {
+		if err := json.Unmarshal(raw, &options); err != nil {
+			return nil, options, "", err
+		}
+	}
+	options.Command, options.Args, options.InitialInput = nil, nil, ""
+	explicitCommand := options.Shell == "none"
+	if explicitCommand {
+		options.Shell = ""
+	}
+	if cwd != "" {
+		options.CWD = cwd
+	}
+	if cols > 0 && rows > 0 {
+		options.Size = &ResizeReq{Columns: uint32(cols), Rows: uint32(rows)}
+	}
+	cmd, home, err := c.command(options, nil)
+	if explicitCommand {
+		options.Shell = "none"
+	}
+	return cmd, options, home, err
+}
+
 func (c *Creator) create(flavor string, raw json.RawMessage, restoredSize *ResizeReq, forwardedAgent func() string) (*exec.Cmd, ShellOptions, string, error) {
 	var options ShellOptions
 	if flavor != ShellFlavor {

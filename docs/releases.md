@@ -149,23 +149,27 @@ cannot save the native terminal screen.
 
 On Apple silicon, a Ghostty-enabled Spot server and Rex Preview produced
 byte-identical VT captures for an 80×24 terminal printing colored text,
-Unicode and a final marker before exit. Rex created
-`servers/<endpoint-hash>/snapshot/snapshot.db` with a WAL and
-`blocks/<block-id>/1/state.json` relative to the snapshot directory. The
-first block record appeared within three seconds while the process was
-still running; the same generation remained after process exit. A clean
-server stop left generation 2 and removed the WAL. The JSON contained
-the process working directory, terminal dimensions and theme. No separate
-Rex terminal screen payload was found for this session.
+Unicode and a final marker before exit. This verifies live terminal output,
+not the format of saved sessions.
 
-Spot wrote `sessions.json` directly under the supplied state directory
-on clean server stop only. The block's base64 snapshot decodes to a
-`rex-clean-terminal-v1` JSON envelope containing a Ghostty `GHOSTSNP` v1
-screen, terminal output and cell dimensions. The pinned Ghostty decoder
-read the saved screen through FINISH. After restarting, Spot restored
-the screen and reran the command; Rex opened a shell without the prior
-output in this fixture. The save timing, disk layout and restart behavior
-are not yet at parity.
+Rex and Spot use `servers/<endpoint-hash>/snapshot/snapshot.db` below the
+macOS state root. The SQLite WAL store has separate metadata, session and
+block tables. The options BLOB contains JSON block options, not screen data.
+In the tested Rex sessions, including one with 3,000 lines of output and
+one still running at SIGKILL, the only per-block file was
+`blocks/<block-id>/<generation>/state.json` relative to the snapshot
+directory, with process working directory, terminal size and theme.
+Generation 1 was present within a second of creating the blocks; subsequent
+terminal output alone did not save another generation. A clean stop saved a
+new generation. After SIGKILL, both products reopened the saved sessions
+with fresh shells, without restoring their prior output or rerunning their
+original commands.
+
+Spot checks for changed sessions every 250 ms; this approximates the
+observed Rex checkpoint timing. The SQLite session revision still reflects
+Spot's own session revision model. Non-macOS Spot builds keep their existing
+fixture store; the native Ghostty disk-write test exercises emulator
+suspension separately from macOS server session persistence.
 
 ### Bundled helper handoff for the macOS client
 

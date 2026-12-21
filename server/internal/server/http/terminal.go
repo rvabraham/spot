@@ -183,7 +183,18 @@ func startTerminal(ctx context.Context, sess *session.Session, record session.Bl
 	var state terminal.SavedState
 	var err error
 	agent := func() string { return forwardedAgent(sess) }
-	if len(record.Snapshot) == 0 {
+	if record.TerminalState != nil {
+		saved := record.TerminalState
+		cmd, options, home, err = creator.RestoreServerTerminal(record.Flavor, record.Options, saved.CWD, saved.Size.Cols, saved.Size.Rows)
+		if err == nil && len(saved.Resume) != 0 {
+			var resume terminal.SavedResume
+			if json.Unmarshal(saved.Resume, &resume) == nil {
+				if planned, job := creator.PlanResume(&resume, cmd, options); planned != cmd {
+					fallback, cmd, resumeJob = cmd, planned, job
+				}
+			}
+		}
+	} else if len(record.Snapshot) == 0 {
 		cmd, options, home, err = creator.Create(record.Flavor, record.Options, agent)
 	} else {
 		state, emu, err = terminal.DecodeSavedScreen(bytes.NewReader(record.Snapshot))
@@ -413,6 +424,30 @@ func (b *terminalBlock) Snapshot(ctx context.Context, dst io.Writer) error {
 		resume = b.reports.resume.Pick(process, policy)
 	}
 	return terminal.SaveScreenWithResume(dst, b.outputMux().Peek, b.output, b.cellWidth, b.cellHeight, resume)
+}
+
+func (b *terminalBlock) TerminalState(clean bool) *session.TerminalState {
+	var process terminal.ProcessResponse
+	var policy *trust.Policy
+	if clean && b.resumePolicy != nil {
+		policy = b.resumePolicy()
+		if policy.Enabled() {
+			process = b.process(context.Background())
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil
+	}
+	state := &session.TerminalState{Version: 1, CWD: b.cwd, Theme: json.RawMessage(`{}`)}
+	state.Size.Cols, state.Size.Rows = b.wraps.columns, b.wraps.rows
+	if b.exit == nil && process.Foreground != nil && terminal.ForegroundGroup(b.pty) == process.ForegroundGroup {
+		if resume := b.reports.resume.Pick(process, policy); resume != nil {
+			state.Resume, _ = json.Marshal(resume)
+		}
+	}
+	return state
 }
 
 func (b *terminalBlock) BlockInput(_ context.Context, kind string, payload json.RawMessage) error {

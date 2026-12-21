@@ -77,8 +77,34 @@ type BlockRecord struct {
 	Host        string           `json:"host,omitempty"`
 	Owner       string           `json:"-"`
 	// ? Use the standard library's raw JSON representation in this module.
-	Options  json.RawMessage `json:"options,omitempty"`
-	Snapshot []byte          `json:"snapshot,omitempty"`
+	Options       json.RawMessage `json:"options,omitempty"`
+	Snapshot      []byte          `json:"snapshot,omitempty"`
+	TerminalState *TerminalState  `json:"-"`
+}
+
+type TerminalState struct {
+	Version int    `json:"version"`
+	CWD     string `json:"process_cwd"`
+	Size    struct {
+		Cols int `json:"cols"`
+		Rows int `json:"rows"`
+	} `json:"size"`
+	Theme  json.RawMessage `json:"theme"`
+	Resume json.RawMessage `json:"program_resume,omitempty"`
+}
+
+func (s *Session) RecordWithTerminalState(clean bool) Record {
+	record := s.Record()
+	for i := range record.Blocks {
+		block := &record.Blocks[i]
+		_ = s.WithBlockImplementation(block.BlockID, func(impl BlockImplementation) error {
+			if terminal, ok := impl.(interface{ TerminalState(bool) *TerminalState }); ok {
+				block.TerminalState = terminal.TerminalState(clean)
+			}
+			return nil
+		})
+	}
+	return record
 }
 
 const maxSnapshotBytes = 64 << 20
