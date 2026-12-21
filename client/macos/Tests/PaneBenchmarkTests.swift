@@ -3,7 +3,7 @@ import Darwin
 import Metal
 import XCTest
 
-final class PaneBenchmarkTests: XCTestCase {
+final class PaneBenchmarkTests: HelperOwningTestCase {
     private let workload = "LC_ALL=C awk 'BEGIN {for (i=1;i<=2048;i++) printf \"%05d Spot pane benchmark: abcdefghijklmnopqrstuvwxyz0123456789\\n\",i}'; printf '\\nSPOT_%s\\n' THROUGHPUT_DONE"
     private let input = "printf '\\nSPOT_%s\\n' INPUT_DONE"
     private let layout = ["block": ["flavor": "com.superlogical.terminal.shell"]]
@@ -19,6 +19,7 @@ final class PaneBenchmarkTests: XCTestCase {
 
     func testPrivateSocketRejectsUnexpectedPeerBeforeUpgrade() throws {
         let (_, server) = try startServer()
+        defer { server.stop() }
         let control = try server.connect()
         defer { control.close() }
         XCTAssertNotEqual(server.pid, Int(getpid()))
@@ -30,6 +31,7 @@ final class PaneBenchmarkTests: XCTestCase {
 
     func testTerminalAdmission() throws {
         let (_, server) = try startServer()
+        defer { server.stop() }
         let first = try server.connect()
         let second = try server.connect()
         defer { first.close(); second.close() }
@@ -60,6 +62,7 @@ final class PaneBenchmarkTests: XCTestCase {
         XCTAssertTrue((1...50).contains(paneCount))
         guard (1...50).contains(paneCount) else { return }
         let (backend, server) = try startServer(allowReference: true)
+        defer { server.stop() }
         let control = try server.connect()
         defer { control.close() }
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())

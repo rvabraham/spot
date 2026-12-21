@@ -177,6 +177,7 @@ final class LocalSpotServer {
                                                     attributes: [.posixPermissions: 0o700])
             try process.run()
         } catch {
+            exited.leave()
             if ephemeral { try? FileManager.default.removeItem(at: directory) }
             throw error
         }
@@ -254,7 +255,7 @@ final class LocalSpotServer {
     }
 
     deinit {
-        if process.isRunning { process.terminate() }
+        stop()
         if ephemeral { try? FileManager.default.removeItem(at: directory) }
     }
 }
