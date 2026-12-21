@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -166,6 +167,38 @@ func TestServerStartExistingFixture(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"started":false`) || !strings.Contains(diagnostic.String(), "--env SPOT_TEST_VALUE did not apply") || strings.Contains(diagnostic.String(), "fixture-value") {
 		t.Fatalf("start did not report an unchanged server and unapplied environment")
+	}
+}
+
+func TestMacOSDefaultServerEndpoint(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS default server")
+	}
+	home, err := os.MkdirTemp("/tmp", "spot-mac-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	t.Setenv("SPOT_SERVER", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	var out bytes.Buffer
+	app := App{IO: IO{Stdout: &out, Stderr: io.Discard}}
+	err = app.Run(context.Background(), "spot", []string{"server", "status", "--json"})
+	if err == nil || !strings.Contains(err.Error(), "Error: spot server is not running") ||
+		!strings.Contains(err.Error(), "/Library/Application%20Support/spot/server.sock") {
+		t.Fatalf("default macOS status error: %v", err)
+	}
+	socket := filepath.Join(home, "Library", "Application Support", "spot", "server.sock")
+	address := "unix://" + strings.ReplaceAll(socket, " ", "%20")
+	endpoint, err := resolveLocalEndpoint(address)
+	if err != nil || endpoint.Address != socket || endpoint.String() != address {
+		t.Fatalf("endpoint %v: %v", endpoint, err)
+	}
+	state, log, err := macOSServerPaths(endpoint, "")
+	wantLog := serverLogPath(filepath.Dir(socket), socket)
+	if err != nil || log != wantLog || state != strings.TrimSuffix(wantLog, ".log") {
+		t.Fatalf("macOS state %q and log %q: %v", state, log, err)
 	}
 }
 

@@ -66,7 +66,7 @@ func (e *UnsupportedError) Error() string {
 	os := e.OS
 	switch os {
 	case "darwin":
-		os = "macOS"
+		return `Error: Run "spot server start" for a server that runs until the machine restarts. spot server install, which starts one at boot, is not supported on macOS yet`
 	case "freebsd":
 		os = "FreeBSD"
 	case "netbsd":

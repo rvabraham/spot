@@ -22,6 +22,7 @@ import (
 
 type serverStartOptions struct {
 	stateDir      string
+	logPath       string
 	config        string
 	restore, json bool
 	mode          socketMode
@@ -64,7 +65,7 @@ func addServerStartFlags(cmd *cobra.Command, opts *serverStartOptions) {
 var serverEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (opts serverStartOptions) validate() error {
-	if !filepath.IsAbs(opts.stateDir) && (opts.stateDir != "" || runtime.GOOS != "windows") {
+	if !filepath.IsAbs(opts.stateDir) && (opts.stateDir != "" || runtime.GOOS != "windows" && runtime.GOOS != "darwin") {
 		return errors.New("server start requires an explicit absolute --state-dir")
 	}
 	for _, entry := range opts.env {
@@ -109,6 +110,21 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 			return err
 		}
 		address = local.String()
+	} else if runtime.GOOS == "darwin" {
+		address = local.String()
+		opts.stateDir, opts.logPath, err = macOSServerPaths(local, opts.stateDir)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(local.Address), 0700); err != nil {
+			return err
+		}
+		if err := requirePrivateDirectory(filepath.Dir(local.Address)); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(opts.stateDir, 0700); err != nil {
+			return err
+		}
 	} else {
 		if opts.stateDir == "" {
 			return errors.New("server start requires an explicit absolute --state-dir")
@@ -119,6 +135,9 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	}
 	if err := requirePrivateDirectory(opts.stateDir); err != nil {
 		return err
+	}
+	if opts.logPath == "" {
+		opts.logPath = endpointLogPath(opts.stateDir, local)
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 	defer cancel()
@@ -146,7 +165,7 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		for {
 			select {
 			case err = <-done:
-				return fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(endpointLogPath(opts.stateDir, local)))
+				return fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(opts.logPath))
 			case <-ctx.Done():
 				return fmt.Errorf("starting the server: %w", ctx.Err())
 			case <-tick.C:
@@ -230,7 +249,10 @@ func detachedServerCommand(local localendpoint.Endpoint, opts serverStartOptions
 		}
 		child.Env = append(child.Env, name+"="+value)
 	}
-	logPath := endpointLogPath(opts.stateDir, local)
+	if runtime.GOOS == "darwin" {
+		child.Env = append(child.Env, "SPOT_SERVER_LOG_PATH="+opts.logPath)
+	}
+	logPath := opts.logPath
 	if err := os.Mkdir(filepath.Dir(logPath), 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, "", err
 	}
@@ -251,7 +273,7 @@ func startDetachedServer(ctx context.Context, local localendpoint.Endpoint, opts
 	}
 	defer log.Close()
 	if runtime.GOOS == "darwin" {
-		return startLaunchdServer(ctx, local.String(), child.Args, child.Env, logPath)
+		return startLaunchdServer(ctx, local, child.Args, child.Env, logPath, opts.stateDir)
 	}
 	if err := detachFixtureServer(child); err != nil {
 		return nil, nil, nil, err

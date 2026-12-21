@@ -121,6 +121,8 @@ class ReleaseTest(unittest.TestCase):
                     site = root / "site"
                     self.assertEqual((site / "channel-stable/version.txt").read_text(), "1.0.2\n")
                     formula = site / "manifests/stable/Formula/spot.rb"
+                    self.assertIn('generate_completions_from_executable(bin/"spot", "completion")',
+                                  formula.read_text())
                     self.assertIn(f"{base}/v1.0.2/spot-linux-amd64.tar.gz", formula.read_text())
                     self.assertTrue((site / "appcast.xml").is_file())
                     (source / "spot-linux-amd64.deb").write_bytes(b"changed")

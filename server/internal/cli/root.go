@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/spf13/cobra"
 )
 
@@ -35,11 +36,16 @@ func (a *App) newRootCommand() *cobra.Command {
 	root.PersistentFlags().BoolVar(&target.autostartEnabled, "autostart", true, "allow starting a missing local server")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		a.resolveAutostart(cmd, &target)
-		if !cmd.Flags().Changed("server") && (runtime.GOOS == "windows" || runtime.GOOS == "linux") {
+		if !cmd.Flags().Changed("server") && (runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 			target.server = a.WorldEnv.Getenv("SPOT_SERVER")
 			if target.server == "" && runtime.GOOS == "linux" {
 				if dir := a.WorldEnv.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(dir) {
 					target.server = "unix://" + filepath.Join(dir, "spot", "server.sock")
+				}
+			}
+			if target.server == "" && runtime.GOOS == "darwin" {
+				if home := a.WorldEnv.Getenv("HOME"); filepath.IsAbs(home) {
+					target.server = (localendpoint.Endpoint{Network: "unix", Address: filepath.Join(home, "Library", "Application Support", "spot", "server.sock")}).String()
 				}
 			}
 		}

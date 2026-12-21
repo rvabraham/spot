@@ -16,6 +16,7 @@ BREW = '''class Spot < Formula
   def install
     bin.install "spot"
     bin.install_symlink "spot" => "spot-open"
+    generate_completions_from_executable(bin/"spot", "completion")
   end
 
   test do
