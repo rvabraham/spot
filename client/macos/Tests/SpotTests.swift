@@ -2327,7 +2327,13 @@ final class SpotTests: XCTestCase {
             XCTAssertTrue(predicate())
         }
         var notifications: [(title: String, body: String, activate: () -> Void)] = []
-        workspace.deliverTerminalNotification = { notifications.append(($0, $1, $2)) }
+        var notificationTabs: [String] = []
+        var closedTabs: [String] = []
+        workspace.deliverTerminalNotification = { tab, notice in
+            notificationTabs.append(tab)
+            notifications.append((notice.title, notice.body, notice.open))
+        }
+        workspace.removeTerminalNotifications = { closedTabs.append($0) }
         workspace.start()
         waitFor { workspace.activePane != nil }
         let origin = try XCTUnwrap(workspace.tab)
@@ -2356,6 +2362,9 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(notifications.count, 2)
         XCTAssertTrue(workspace.perform("client.notice.dismiss"))
         XCTAssertNil(workspace.terminalNotice)
+        XCTAssertEqual(notificationTabs, [origin.id, origin.id])
+        workspace.closeTab(origin.id)
+        waitFor { closedTabs == [origin.id] }
     }
 
     @MainActor
