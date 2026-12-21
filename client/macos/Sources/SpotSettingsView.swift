@@ -315,6 +315,24 @@ enum WorkspaceAnimationStyle: String, CaseIterable {
     }
 }
 
+enum PaneHeaderBehavior: String, CaseIterable {
+    case always = ""
+    case onHover
+    case hidden
+
+    init(visible: Bool, preference: String) {
+        self = visible ? .always : preference == Self.onHover.rawValue ? .onHover : .hidden
+    }
+
+    var title: String {
+        switch self {
+        case .always: "Always show"
+        case .onHover: "Show on hover"
+        case .hidden: "Hidden"
+        }
+    }
+}
+
 enum WorkspaceToolbarPlacement: String, CaseIterable {
     case above, left, right, below
 
@@ -457,6 +475,8 @@ struct SpotSettingsView: View {
     @State private var fallbackFonts: [String] = []
     @AppStorage(WorkspacePreference.paneBorder) private var activePaneBorder = false
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
+    @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
+    @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.inactiveContent) private var inactiveContent = 0.7
     @AppStorage(WorkspacePreference.inactiveSurface) private var inactiveSurface = 0.7
     @AppStorage("Workspace.balancesSplitsOnCreation") private var autobalance = true
@@ -1112,6 +1132,14 @@ struct SpotSettingsView: View {
                         }
                         .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
+                    rule
+                    menu("Pane header behavior", Binding(
+                        get: { PaneHeaderBehavior(visible: showsPaneHeaders, preference: paneHeaderVisibility).rawValue },
+                        set: {
+                            paneHeaderVisibility = $0
+                            showsPaneHeaders = $0 == PaneHeaderBehavior.always.rawValue
+                        }
+                    ), PaneHeaderBehavior.allCases.map { ($0.title, $0.rawValue) })
                     rule
                     settingsLink("Customize panes", to: .customizePanes)
                 }
