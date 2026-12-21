@@ -57,6 +57,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
     @AppStorage(WorkspacePreference.terminalDisplayP3) private var displayP3 = false
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var minimumContrast = true
+    @AppStorage(WorkspacePreference.terminalBoldBrightColors) private var boldBrightColors = false
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var forceThemePalette = false
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
@@ -70,7 +71,6 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
-    @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(TerminalOptionKey.preferenceKey) private var optionKey = TerminalOptionKey.automatic
     @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
@@ -98,6 +98,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.lightTheme = lightTheme
         view.displayP3 = displayP3
         view.minimumContrast = minimumContrast
+        view.boldBrightColors = boldBrightColors
         view.forceThemePalette = forceThemePalette
         view.importedThemes = SettingsTheme.imported(from: importedThemes)
         view.darkGlassTint = glassTint
@@ -108,7 +109,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  fontName: fontName, boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
                                  fallbackFonts: UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? [],
-                                 baseItalic: baseItalic, weight: fontWeight)
+                                 baseItalic: baseItalic)
         view.lineHeight = lineHeight
         view.optionKey = optionKey
         view.cursorBlinkSpeed = cursorBlinkSpeed
@@ -201,6 +202,7 @@ final class PlatformRenderView: NSView {
     var lightTheme = "merino-light"
     var displayP3 = false
     var minimumContrast = true
+    var boldBrightColors = false
     var forceThemePalette = false
     var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
@@ -387,7 +389,8 @@ final class PlatformRenderView: NSView {
             return
         }
         let scale = window.backingScaleFactor
-        var colors = TerminalColorOptions(displayP3: displayP3, minimumContrast: minimumContrast)
+        var colors = TerminalColorOptions(displayP3: displayP3, minimumContrast: minimumContrast,
+                                          boldBrightColors: boldBrightColors)
         if layer.colorspace != colors.colorSpace { layer.colorspace = colors.colorSpace }
         layer.contentsScale = scale
         let drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))

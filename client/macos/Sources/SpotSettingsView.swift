@@ -25,7 +25,6 @@ enum SpotAppIcon: String, CaseIterable {
     static let preference = "Spot.appIcon"
 
     func image(in bundle: Bundle = .main) -> NSImage? {
-        guard self != .system else { return nil }
         return bundle.image(forResource: NSImage.Name("SpotIcon" + rawValue))
     }
 
@@ -554,6 +553,7 @@ enum WorkspacePreference {
     static let terminalDisplayP3 = "Workspace.terminalDisplayP3"
     static let terminalMinimumContrast = "Workspace.terminalMinimumContrast"
     static let terminalForceThemePalette = "Workspace.terminalForceThemePalette"
+    static let terminalBoldBrightColors = "Workspace.terminalBoldBrightColors"
     static let characterSpacing = "Workspace.terminalCharacterSpacing"
     static let characterSpacingUnit = "Workspace.terminalCharacterSpacingUnit"
     static let terminalLigatures = "Workspace.terminalAllowsLigatures"
@@ -564,7 +564,6 @@ enum WorkspacePreference {
     static let terminalItalicFace = "Workspace.terminalItalicFaceStyle"
     static let terminalBoldItalicFace = "Workspace.terminalBoldItalicFaceStyle"
     static let terminalBaseItalic = "Workspace.terminalBaseItalic"
-    static let terminalFontWeight = "Workspace.terminalFontWeight"
     static let terminalLineHeight = "Workspace.terminalLineHeight"
     static let showWindowAtLaunch = "Workspace.showWindowAtLaunch"
     static let clientLabel = "Workspace.clientLabel"
@@ -750,7 +749,6 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalFontName) private var terminalFontName = TerminalFontOptions.defaultFace
     @AppStorage(ShellStartupCommand.preferenceKey) private var shellStartupCommand = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
-    @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
@@ -811,6 +809,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalDisplayP3) private var terminalDisplayP3 = false
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var terminalMinimumContrast = true
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var terminalForceThemePalette = false
+    @AppStorage(WorkspacePreference.terminalBoldBrightColors) private var terminalBoldBrightColors = false
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.characterSpacingUnit) private var characterSpacingUnit = TerminalCharacterSpacingUnit.pixels
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
@@ -1048,8 +1047,10 @@ struct SpotSettingsView: View {
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(page.rawValue)
                                         .font(.system(size: 13, weight: isSelected(page) ? .semibold : .regular))
+                                        .offset(y: page == .server && serverStatus != nil ? -1 : 0)
                                     if page == .server, serverStatus != nil {
-                                        Text("Running").font(.caption2).foregroundStyle(.secondary)
+                                        Text("Running").font(.system(size: 10)).foregroundStyle(settingsFootnoteColor)
+                                            .offset(x: -1)
                                     }
                                 }
                                 Spacer()
@@ -1087,17 +1088,23 @@ struct SpotSettingsView: View {
             HStack(spacing: 0) {
                 Button {
                     if let page = history.popLast() { forward.append(destination); destination = page }
-                } label: { Image(systemName: "chevron.left").frame(width: 37, height: 36) }
+                } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
+                        .offset(y: -1).frame(width: 37, height: 36).contentShape(Rectangle())
+                }
                     .disabled(history.isEmpty).accessibilityLabel("Back")
                 Divider().frame(height: 18)
                 Button {
                     if let page = forward.popLast() { history.append(destination); destination = page }
-                } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }
+                } label: {
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium))
+                        .offset(y: -1).frame(width: 36, height: 36).contentShape(Rectangle())
+                }
                     .disabled(forward.isEmpty).accessibilityLabel("Forward")
             }
             .buttonStyle(.plain)
-            .background(scheme == .dark ? .white.opacity(0.04) : .white.opacity(0.8), in: Capsule())
-            .overlay { Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.10 : 0.9)).allowsHitTesting(false) }
+            .background(color(dark: (19, 22, 26), light: (252, 252, 252)), in: Capsule())
+            .overlay { Capsule().strokeBorder(color(dark: (39, 45, 52), light: (255, 255, 255))).allowsHitTesting(false) }
             Text(destination.rawValue).font(.system(size: 15, weight: .semibold))
                 .offset(y: -1)
                 .accessibilityAddTraits(.isHeader)
@@ -1379,7 +1386,7 @@ struct SpotSettingsView: View {
         case .general:
             card {
                 HStack(spacing: 10) {
-                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                    Image(nsImage: NSApp.applicationIconImage)
                         .resizable().frame(width: 32, height: 32)
                         .accessibilityHidden(true)
                         .padding(.leading, 2)
@@ -1523,8 +1530,8 @@ struct SpotSettingsView: View {
                 card {
                     HStack(spacing: 0) {
                         VStack(spacing: 10) {
-                            Image(systemName: "laptopcomputer").font(.system(size: 24))
-                                .foregroundStyle(.secondary).accessibilityHidden(true)
+                            Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 24))
+                                .foregroundStyle(.secondary).offset(y: -1).accessibilityHidden(true)
                             Text("Use on another device").font(.system(size: 13, weight: .semibold))
                             Button("Set Up…") { showPairing.wrappedValue = true }
                                 .buttonBorderShape(.capsule)
@@ -1533,11 +1540,12 @@ struct SpotSettingsView: View {
                         Divider().frame(height: 98)
                         VStack(spacing: 10) {
                             HStack(spacing: 10) {
-                                Image(systemName: "terminal")
                                 Image(systemName: "face.smiling")
+                                Image(systemName: "terminal")
                                 Image(systemName: "square.grid.2x2.fill")
                             }
                             .font(.system(size: 24)).foregroundStyle(.secondary)
+                            .offset(y: -1)
                             .accessibilityHidden(true)
                             Text("Set up a new server").font(.system(size: 13, weight: .semibold))
                             Button("Installation Guide") {
@@ -1770,11 +1778,7 @@ struct SpotSettingsView: View {
                             .font(.system(size: 12, design: .monospaced))
                         Menu("Choose…") {
                             ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
-                                Button(family) {
-                                    if let face = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: fontSize) {
-                                        terminalFontName = face.fontName
-                                    }
-                                }
+                                terminalFontFamily(family)
                             }
                         }
                         .menuIndicator(.hidden)
@@ -1799,10 +1803,7 @@ struct SpotSettingsView: View {
                         .frame(width: 104)
                         Divider()
                         typographyControl("Weight") {
-                            Picker("Font weight", selection: $fontWeight) {
-                                ForEach(TerminalFontWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                            }
-                            .labelsHidden()
+                            terminalFaceWeight
                         }
                         .frame(width: 85)
                         Divider()
@@ -1830,6 +1831,14 @@ struct SpotSettingsView: View {
                     rule
                     toggleRow("Force theme palette for text", value: $terminalForceThemePalette,
                               subtitle: "Map text colors to the nearest theme color.", subtitleSpacing: 4, controlSize: .mini)
+                    rule
+                    let title = "Bold text uses bright colors"
+                    row(title) {
+                        roundPopUp(title, Binding(
+                            get: { terminalBoldBrightColors ? "On" : "Off" },
+                            set: { terminalBoldBrightColors = $0 == "On" }
+                        ), [("Off", "Off"), ("On", "On")], width: 70)
+                    }
                 }
             }
             section("Cursor") {
@@ -2266,7 +2275,7 @@ struct SpotSettingsView: View {
     }
 
     private func appIconPreview(_ icon: SpotAppIcon) -> some View {
-        Image(nsImage: icon.image() ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+        Image(nsImage: icon.image() ?? NSApp.applicationIconImage)
             .resizable()
             .interpolation(.high)
             .frame(width: 44, height: 44)
@@ -2383,7 +2392,7 @@ struct SpotSettingsView: View {
                     .overlay {
                         appearanceWindow(dark: false)
                             .mask {
-                                Rectangle().rotationEffect(.degrees(15)).offset(x: -18)
+                                Rectangle().rotationEffect(.degrees(17)).offset(x: -23)
                             }
                     }
             } else {
@@ -2545,10 +2554,11 @@ struct SpotSettingsView: View {
     }
 
     private func searchField(_ title: String, text: Binding<String>, outlined: Bool = false) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: outlined ? 7 : 9) {
             Image(systemName: "magnifyingglass")
-                .font(outlined ? nil : .system(size: 13))
-                .foregroundStyle(.secondary)
+                .font(outlined ? nil : .system(size: 13, weight: .medium))
+                .foregroundStyle(outlined ? .secondary : color(dark: (151, 157, 162), light: (113, 116, 119)))
+                .offset(y: outlined ? 0 : -1)
                 .accessibilityHidden(true)
             if outlined {
                 TextEditor(text: text)
@@ -2649,7 +2659,7 @@ struct SpotSettingsView: View {
 
     private func themeSection(_ title: String, choices: [SettingsTheme], selection: Binding<String>,
                               extended: Binding<Bool>, dark: Bool) -> some View {
-        section((scheme == .dark) == dark ? title + " — Active" : title) {
+        section(title, status: (scheme == .dark) == dark ? " — Active" : nil) {
             card {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 8) {
@@ -2823,6 +2833,40 @@ struct SpotSettingsView: View {
         Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(settingsSecondaryLabelColor)
     }
 
+    @ViewBuilder private func terminalFontFamily(_ family: String) -> some View {
+        let faces = (NSFontManager.shared.availableMembers(ofFontFamily: family) ?? []).compactMap { member -> (String, String)? in
+            guard let name = member.first as? String, let label = member.dropFirst().first as? String else { return nil }
+            return (name, label)
+        }
+        if faces.count > 1 {
+            Menu(family) {
+                ForEach(faces, id: \.0) { face in
+                    Button(face.1) { terminalFontName = face.0 }
+                }
+            }
+        } else if let face = faces.first {
+            Button(family) { terminalFontName = face.0 }
+        }
+    }
+
+    private var terminalFaceWeight: some View {
+        let font = TerminalFontOptions(fontName: terminalFontName).font(size: fontSize)
+        return HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal.decrease").frame(width: 13)
+                .accessibilityHidden(true)
+            TextField("Font weight, fixed by the font", text: .constant(String(TerminalFontOptions.faceWeight(of: font))))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .accessibilityLabel("Font weight, fixed by the font")
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(settingsFootnoteColor)
+        .padding(.leading, 8)
+        .frame(width: 81, height: 22)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+        .disabled(true)
+    }
+
     private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
                                   step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false,
                                   fieldWidth: CGFloat = 26) -> some View {
@@ -2853,14 +2897,14 @@ struct SpotSettingsView: View {
     }
 
     private var terminalSample: some View {
-        let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
+        let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic)
         let font = options.font(size: fontSize)
         let advance = TerminalFontOptions.cellAdvance(for: font)
         let spacing = TerminalFontOptions.cellWidth(advance: advance, spacing: CGFloat(Int(characterSpacing) ?? 0),
                                                     unit: characterSpacingUnit, scale: 1) - advance
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            (Text("~/app").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
+            (Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
                 + Text(" ⑂ main").foregroundColor(scheme == .dark ? Color(red: 188/255, green: 140/255, blue: 1) : .purple)
                 + Text(" $ swift build && swift test"))
                 .tracking(spacing)
@@ -3419,7 +3463,7 @@ struct SpotSettingsView: View {
             if failure != nil, let retryRemoteHost {
                 Button { retryRemoteHost(host) } label: {
                     Text("Retry")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10))
                         .foregroundStyle(.orange)
                         .offset(y: 1)
                         .frame(width: 42, height: 20)
@@ -3466,12 +3510,14 @@ struct SpotSettingsView: View {
 
     private var settingsSecondaryLabelColor: Color { color(dark: (130, 135, 140), light: (105, 109, 113)) }
 
-    private func section<Content: View>(_ title: String, subtitle: String? = nil,
+    private func section<Content: View>(_ title: String, subtitle: String? = nil, status: String? = nil,
                                         titleWeight: Font.Weight = .semibold, fixedSubtitleLine: Bool = false,
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: titleWeight))
+                let heading = Text(title).fontWeight(titleWeight)
+                let suffix = Text(status ?? "").foregroundColor(settingsSecondaryLabelColor)
+                (heading + suffix).font(.system(size: 13))
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle)
@@ -3561,22 +3607,33 @@ struct SpotSettingsView: View {
                 Circle().fill(.indigo.gradient).frame(width: 19, height: 19)
                 Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold))
             case .appearance:
-                Image(systemName: "macwindow").font(.system(size: 14, weight: .medium))
+                RoundedRectangle(cornerRadius: 3).fill(.black.opacity(0.20))
+                    .padding(.horizontal, 2).padding(.vertical, 3)
                 HStack(spacing: 1) {
                     ForEach([Color.red, .yellow, .green], id: \.self) {
                         Circle().fill($0).frame(width: 3, height: 3)
                     }
                 }
-                .offset(x: -1, y: -3)
+                .offset(x: -1, y: -4)
+                HStack(spacing: 1) {
+                    ForEach(0..<3) { _ in RoundedRectangle(cornerRadius: 1).fill(.white.opacity(0.14)) }
+                }
+                .frame(width: 14, height: 7).offset(y: 3)
+            case .fontSize:
+                HStack(alignment: .bottom, spacing: 1) {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    Capsule().frame(width: 5, height: 1.5)
+                }
+                .foregroundStyle(Color(red: 0.66, green: 0.93, blue: 0.50))
             default:
                 Image(systemName: page == .shortcuts ? "command" : page.systemImage)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(page == .fontSize ? Color(red: 0.66, green: 0.93, blue: 0.50) : .white)
             }
         }
         .foregroundStyle(.white)
         .frame(width: isServer ? 28 : 20, height: isServer ? 28 : 20)
         .overlay { shape.strokeBorder(.white.opacity(0.16)) }
+        .offset(y: page == .shortcuts || page == .notifications ? -1 : 0)
         .accessibilityHidden(true)
     }
 

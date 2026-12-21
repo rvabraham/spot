@@ -505,11 +505,20 @@ final class TerminalSurface {
     }
 
     func forEachRenderCell(defaultForeground: NSColor = .textColor, defaultBackground: NSColor = .textBackgroundColor,
+                           boldBrightColors: Bool = false,
                            _ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int, Bool, Int?) -> Void) {
         guard let terminal, let render, let iterator, let cells,
               ghostty_render_state_update(render, terminal) == GHOSTTY_SUCCESS else { return }
         var iteratorRef: GhosttyRenderStateRowIterator? = iterator
         guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &iteratorRef) == GHOSTTY_SUCCESS else { return }
+        var palette: [GhosttyColorRgb] = []
+        if boldBrightColors {
+            palette = Array(repeating: GhosttyColorRgb(), count: 256)
+            let result = palette.withUnsafeMutableBufferPointer {
+                ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_COLOR_PALETTE, $0.baseAddress)
+            }
+            if result != GHOSTTY_SUCCESS { palette = [] }
+        }
         var buffer = [UInt8](repeating: 0, count: 128)
         let hasSelection = hasSelection
         var y = 0
@@ -543,6 +552,14 @@ final class TerminalSurface {
                     ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil
                 var style = GhosttyStyle()
                 ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
+                func ansiIndex(_ color: GhosttyStyleColor) -> Int? {
+                    color.tag == UInt8(GHOSTTY_STYLE_COLOR_PALETTE.rawValue) ? Int(color.value.palette) : nil
+                }
+                var foregroundIndex = ansiIndex(style.fg_color)
+                if style.flags & 17 == 1, let index = foregroundIndex, index < 8, palette.indices.contains(index + 8) {
+                    foregroundIndex = index + 8
+                    foreground = Self.color(palette[index + 8])
+                }
                 if selected {
                     let inverse = style.flags & 16 != 0
                     let cellForeground = foreground ?? defaultForeground
@@ -561,9 +578,7 @@ final class TerminalSurface {
                            ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide) == GHOSTTY_SUCCESS,
                            wide == GHOSTTY_CELL_WIDE_WIDE { width = 2 }
                     }
-                    let textColor = style.flags & 16 != 0 ? style.bg_color : style.fg_color
-                    let index = textColor.tag == UInt8(GHOSTTY_STYLE_COLOR_PALETTE.rawValue)
-                        ? Int(textColor.value.palette) : nil
+                    let index = style.flags & 16 != 0 ? ansiIndex(style.bg_color) : foregroundIndex
                     draw(x, y, text, foreground, background, style.flags, width, selected, index)
                 }
                 x += 1

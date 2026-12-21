@@ -231,7 +231,8 @@ final class TerminalMetalRenderer {
         let grid = extendCellBackgroundsIntoPadding ? surface?.gridSize : nil
         var glyphCells: [(column: Int, row: Int, string: String, tint: SIMD4<Float>, flags: UInt16, columns: Int)] = []
         var selectionSpan: (index: Int, row: Int, column: Int)?
-        surface?.forEachRenderCell(defaultForeground: foreground, defaultBackground: background) {
+        surface?.forEachRenderCell(defaultForeground: foreground, defaultBackground: background,
+                                   boldBrightColors: colorOptions.boldBrightColors) {
             column, row, string, fg, bg, flags, columns, selected, ansiIndex in
             let rect = bounds(column, row)
             guard rect.x < Float(target.width), rect.y < Float(target.height) else { return }

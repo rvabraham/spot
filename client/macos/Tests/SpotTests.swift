@@ -1554,6 +1554,9 @@ final class SpotTests: HelperOwningTestCase {
         let boldBase = TerminalFontOptions(fontName: face.fontName, weight: .bold)
         XCTAssertEqual(boldBase.font(size: 14), face)
         XCTAssertEqual(boldBase.font(size: 14, style: 1), face)
+        let regular = try XCTUnwrap(NSFont(name: "Menlo-Regular", size: 14))
+        XCTAssertEqual(TerminalFontOptions.faceWeight(of: regular), 400)
+        XCTAssertEqual(TerminalFontOptions.faceWeight(of: face), 700)
     }
 
     @MainActor
@@ -1613,10 +1616,9 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
-    func testBundledAlternateAppIconsResolve() {
+    func testBundledAppIconsResolve() {
         let bundle = Bundle(for: Self.self)
-        XCTAssertNil(SpotAppIcon.system.image(in: bundle))
-        for icon in SpotAppIcon.allCases where icon != .system {
+        for icon in SpotAppIcon.allCases {
             XCTAssertEqual(icon.image(in: bundle)?.size, NSSize(width: 128, height: 128), icon.rawValue)
         }
     }
@@ -4294,6 +4296,19 @@ final class SpotTests: HelperOwningTestCase {
         try surface.append(Data("\u{1b}[H\u{1b}[44m \u{1b}[0m".utf8))
         let backgroundOnly = try colorFrame(.init(textOpacity: 0))
         XCTAssertTrue(first.allSatisfy { hiddenText[$0...$0 + 3] == backgroundOnly[$0...$0 + 3] })
+
+        try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[1;31m█\u{1b}[0;31m█\u{1b}[0;1;38;2;50;80;120m█\u{1b}[0m".utf8))
+        let originalPalette = surface.themePalette
+        var boldTestPalette = Array(repeating: UInt32(0), count: 16)
+        boldTestPalette[1] = 0x800000
+        boldTestPalette[9] = 0x00ff00
+        surface.themePalette = boldTestPalette
+        let normalBold = try colorFrame(.init())
+        let brightBold = try colorFrame(.init(boldBrightColors: true))
+        surface.themePalette = originalPalette
+        let third = first.map { $0 + 16 * 4 }
+        XCTAssertTrue(first.contains { Int(brightBold[$0 + 1]) > Int(normalBold[$0 + 1]) + 30 })
+        XCTAssertTrue((second + third).allSatisfy { brightBold[$0...$0 + 3] == normalBold[$0...$0 + 3] })
 
         try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[48;2;255;0;0m \u{1b}[0;7m \u{1b}[0m\u{1b}[6 q\u{1b}[?25h".utf8))
         let frameTexture = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
