@@ -98,6 +98,7 @@ def manifests(release, output):
             f"pkgname=spot-bin\npkgver={version.replace('-', '.')}\npkgrel=1\n"
             f"pkgdesc='{DESCRIPTION}'\nurl='{HOST}'\nlicense=('custom')\n"
             "arch=('x86_64' 'aarch64')\nprovides=('spot')\nconflicts=('spot')\noptions=('!debug' '!strip')\n"
+            "backup=('etc/spot/accounts.jsonc' 'etc/pam.d/spot-login-server')\n"
             f"install=spot.install\nsource=({unit_sources})\nsha256sums=({unit_checksums})\n"
             f"source_x86_64=('{sources[0]}')\nsha256sums_x86_64=('{linux[0]['sha256']}')\n"
             f"source_aarch64=('{sources[1]}')\nsha256sums_aarch64=('{linux[1]['sha256']}')\n"

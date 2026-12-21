@@ -56,16 +56,25 @@ def add_alias(archive, dirname, group="root"):
     archive.addfile(member)
 
 
-def systemd_files():
-    return {
+def systemd_files(kind="arch"):
+    files = {
         "usr/lib/systemd/system/spot.service": (SYSTEMD / "spot.service").read_text(),
         "usr/lib/systemd/system/spot.socket": (SYSTEMD / "spot.socket").read_text(),
+        "usr/lib/systemd/system/spot-login-server.service": (SYSTEMD / "spot-login-server.service").read_text(),
+        "usr/lib/systemd/system/spot-login-server.socket": (SYSTEMD / "spot-login-server.socket").read_text(),
         "usr/lib/systemd/user/spot.service": (PERSONAL / "personal.service").read_text().replace(
             "@SPOT_EXECUTABLE@", "/usr/bin/spot"),
         "usr/lib/systemd/user/spot.socket": (PERSONAL / "personal.socket").read_text(),
         "usr/lib/sysusers.d/spot.conf": (SYSTEMD / "sysusers.conf").read_text(),
         "usr/lib/tmpfiles.d/spot.conf": (SYSTEMD / "tmpfiles.conf").read_text(),
+        "etc/spot/accounts.jsonc": (SYSTEMD / "accounts.jsonc").read_text(),
     }
+    if kind == "rpm":
+        for family in ("redhat", "suse"):
+            files[f"usr/share/spot/pam.d/spot-login-server.{family}"] = (SYSTEMD / f"pam.{family}").read_text()
+    else:
+        files["etc/pam.d/spot-login-server"] = (SYSTEMD / f"pam.{kind}").read_text()
+    return files
 
 
 def shell_function(name, file):
@@ -91,7 +100,8 @@ def deb(out, binary, arch, version, stage):
     )
     shutil.copy2(binary, root / "usr/bin/spot")
     (root / "usr/bin/spot-open").symlink_to("spot")
-    for name, contents in systemd_files().items():
+    (root / "DEBIAN/conffiles").write_text("/etc/spot/accounts.jsonc\n/etc/pam.d/spot-login-server\n")
+    for name, contents in systemd_files("debian").items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents)
@@ -117,7 +127,7 @@ def rpm(out, binary, arch, version, stage):
     target = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
     num, _, pre = version.partition("~")
     units = stage / "systemd"
-    for name, contents in systemd_files().items():
+    for name, contents in systemd_files("rpm").items():
         path = units / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents)
@@ -137,6 +147,7 @@ def archpkg(out, binary, arch, version, stage):
         add_text(archive, ".PKGINFO", (
             f"pkgname = spot\npkgbase = spot\npkgver = {version}-1\npkgdesc = {DESCRIPTION}\n"
             f"url = {HOST}\npackager = Spot maintainers\nsize = {binary.stat().st_size}\narch = {target}\n"
+            "backup = etc/spot/accounts.jsonc\nbackup = etc/pam.d/spot-login-server\n"
         ))
         add_binary(archive, binary, "usr/bin/spot")
         add_alias(archive, "usr/bin")

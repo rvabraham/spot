@@ -14,7 +14,7 @@ Spot terminal multiplexer server and CLI.
 %install
 install -Dm755 "%{spot_binary}" "%{buildroot}%{_bindir}/spot"
 ln -s spot "%{buildroot}%{_bindir}/spot-open"
-cp -a "%{spot_units}/usr/lib" "%{buildroot}/usr/"
+cp -a "%{spot_units}/." "%{buildroot}/"
 
 %post
 if [ "$1" -gt 1 ]; then set -- upgrade; else set -- install; fi
@@ -35,7 +35,12 @@ fi
 %{_bindir}/spot-open
 /usr/lib/systemd/system/spot.service
 /usr/lib/systemd/system/spot.socket
+/usr/lib/systemd/system/spot-login-server.service
+/usr/lib/systemd/system/spot-login-server.socket
 /usr/lib/systemd/user/spot.service
 /usr/lib/systemd/user/spot.socket
 /usr/lib/sysusers.d/spot.conf
 /usr/lib/tmpfiles.d/spot.conf
+%config(noreplace) /etc/spot/accounts.jsonc
+/usr/share/spot/pam.d/spot-login-server.redhat
+/usr/share/spot/pam.d/spot-login-server.suse
