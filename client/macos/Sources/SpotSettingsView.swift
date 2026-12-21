@@ -291,6 +291,39 @@ extension SettingsSegmentedPicker where Value == String {
     }
 }
 
+private struct RemoteHostReorderAccessibility: NSViewRepresentable {
+    let title: String
+    let moveUp: (() -> Void)?
+    let moveDown: (() -> Void)?
+
+    func makeNSView(context: Context) -> RemoteHostReorderHandle {
+        RemoteHostReorderHandle(frame: .zero)
+    }
+
+    func updateNSView(_ view: RemoteHostReorderHandle, context: Context) {
+        view.setAccessibilityLabel(title)
+        view.setAccessibilityCustomActions([("Move Up", moveUp), ("Move Down", moveDown)].compactMap { name, move in
+            guard let move else { return nil }
+            return NSAccessibilityCustomAction(name: name) { _ in
+                move()
+                return true
+            }
+        })
+    }
+}
+
+final class RemoteHostReorderHandle: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.handle)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct SettingsWindowTitle: NSViewRepresentable {
     let destination: SettingsDestination
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -595,6 +628,7 @@ struct SpotSettingsView: View {
     @State private var showServerChannel = false
     @State private var pendingServerChannel: ServerHelperCatalog.Channel?
     @State private var submittedServerChannel: ServerHelperCatalog.Channel?
+    @State private var submittedBundledServer = false
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -738,6 +772,8 @@ struct SpotSettingsView: View {
         }
         .sheet(isPresented: $showServerChannel, onDismiss: {
             confirmServerChannel = submittedServerChannel
+            if submittedBundledServer { confirmBundledServer = true }
+            submittedBundledServer = false
             pendingServerChannel = nil
             submittedServerChannel = nil
         }) {
@@ -759,6 +795,16 @@ struct SpotSettingsView: View {
                         .frame(width: 98)
                     }
                     .frame(minHeight: 45)
+                    if showBundledServerManagement {
+                        rule
+                        row("Bundled with Spot") {
+                            Button("Use Bundled Server") {
+                                submittedBundledServer = true
+                                showServerChannel = false
+                            }
+                            .disabled(serverStatus == nil)
+                        }
+                    }
                 }
                 .padding(20)
                 Divider()
@@ -1132,13 +1178,13 @@ struct SpotSettingsView: View {
                     .padding(.leading, 2)
                 }
             }
-            if serverUpdateFailure != nil || showBundledServerManagement {
+            if serverUpdateFailure != nil || (showBundledServerManagement && updateServerChannel == nil) {
                 section("Server Management") {
                     card {
                         if let serverUpdateFailure {
                             Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
                         }
-                        if showBundledServerManagement {
+                        if showBundledServerManagement && updateServerChannel == nil {
                             if serverUpdateFailure != nil { rule }
                             row("Bundled with Spot") {
                                 bundledServerButton
@@ -1693,7 +1739,7 @@ struct SpotSettingsView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                        Grid(horizontalSpacing: 3, verticalSpacing: 13) {
                             ForEach(0..<2) { row in
                                 GridRow {
                                     ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
@@ -1708,7 +1754,7 @@ struct SpotSettingsView: View {
                                                     }
                                                 }
                                                 .frame(width: 28, height: 14)
-                                                .frame(width: 34, height: 27)
+                                                .frame(width: 34, height: 25)
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -2355,7 +2401,7 @@ struct SpotSettingsView: View {
                     HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
-                                .overlay { Circle().stroke(background, lineWidth: 2) }
+                                .overlay { Circle().strokeBorder(background, lineWidth: 1) }
                                 .zIndex(-Double(index))
                         }
                     }
@@ -2383,7 +2429,7 @@ struct SpotSettingsView: View {
     private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color) -> some View {
         Canvas { context, size in
             guard selected else { return }
-            let rect = CGRect(origin: .zero, size: size).insetBy(dx: -3, dy: -3)
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
             context.stroke(Path(roundedRect: rect, cornerRadius: radius - 1), with: .color(tint), lineWidth: 2)
         }
         .padding(-4)
@@ -2437,7 +2483,7 @@ struct SpotSettingsView: View {
         let font = options.font(size: fontSize)
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            Text("~/spot").foregroundColor(.blue) + Text(" ❯ ") + Text("main").foregroundColor(.purple)
+            Text("~/spot").foregroundColor(.blue) + Text(" ⑂ ").foregroundColor(.purple) + Text("main").foregroundColor(.purple)
                 + Text(" $ swift build && swift test")
             Text("main.swift:4: ") + Text("warning:").foregroundColor(.orange)
                 + Text(" 'run() -> Bool' is deprecated")
@@ -2478,7 +2524,7 @@ struct SpotSettingsView: View {
                 terminalSample.padding(.horizontal, -4).padding(.top, 6)
                 row("Character spacing", minHeight: 39) {
                     HStack(spacing: 4) {
-                        Image(systemName: "character.textbox")
+                        Image(systemName: "textformat")
                             .foregroundStyle(.secondary).accessibilityHidden(true)
                         TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
                             .labelsHidden().textFieldStyle(.plain).frame(width: 28)
@@ -2486,12 +2532,12 @@ struct SpotSettingsView: View {
                         Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
                             .labelsHidden().controlSize(.mini)
                     }
-                    .padding(.leading, 8)
+                    .padding(.leading, 9)
                     .frame(width: 86, height: 24, alignment: .leading)
-                    .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+                    .background(color(dark: (30, 32, 35), light: (250, 251, 252)), in: RoundedRectangle(cornerRadius: 5))
                     .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
-                    Text("px").foregroundStyle(.secondary)
-                        .frame(width: 52, alignment: .center)
+                    Text("px").foregroundStyle(.primary)
+                        .frame(width: 44, alignment: .leading)
                 }
                 rule
                 row("Ligatures") {
@@ -2858,6 +2904,7 @@ struct SpotSettingsView: View {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
                 .frame(width: 20, height: 28)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("remoteHostRows"))
@@ -2868,14 +2915,13 @@ struct SpotSettingsView: View {
                         guard let target = remoteHostTarget(at: drag.location.y), target != host.id else { return }
                         reorderRemoteHost(host.id, to: target)
                     })
-                .accessibilityLabel("Reorder \(host.title)")
-                .accessibilityActions {
-                    if let index, index > 0 {
-                        Button("Move Up") { moveRemoteHost(host.id, by: -1) }
-                    }
-                    if let index, index + 1 < remoteHosts.hosts.count {
-                        Button("Move Down") { moveRemoteHost(host.id, by: 1) }
-                    }
+                .overlay {
+                    RemoteHostReorderAccessibility(
+                        title: "Reorder \(host.title)",
+                        moveUp: index.map { $0 > 0 } == true ? { moveRemoteHost(host.id, by: -1) } : nil,
+                        moveDown: index.map { $0 + 1 < remoteHosts.hosts.count } == true
+                            ? { moveRemoteHost(host.id, by: 1) } : nil
+                    )
                 }
             Image(systemName: host.displayIcon.symbol)
                 .font(.system(size: 17))
@@ -2889,7 +2935,7 @@ struct SpotSettingsView: View {
                 }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(host.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(host.title).font(.system(size: 13)).lineLimit(1)
                 HStack(spacing: 4) {
                     Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
                     if let failure {
@@ -2905,7 +2951,7 @@ struct SpotSettingsView: View {
             if failure != nil, let retryRemoteHost {
                 Button { retryRemoteHost(host) } label: {
                     Text("Retry")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.orange)
                         .frame(width: 42, height: 20)
                         .background(.orange.opacity(0.16), in: Capsule())

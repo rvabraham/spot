@@ -1534,6 +1534,14 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteHostReorderHandleExposesNativeAccessibilityRole() {
+        let handle = RemoteHostReorderHandle(frame: NSRect(x: 0, y: 0, width: 20, height: 28))
+        XCTAssertTrue(handle.isAccessibilityElement())
+        XCTAssertEqual(handle.accessibilityRole(), .handle)
+        XCTAssertNil(handle.hitTest(NSPoint(x: 10, y: 14)))
+    }
+
+    @MainActor
     func testRemoteHostOrderPersistsWithoutChangingHostIdentity() throws {
         let suite = "SpotRemoteHostOrder.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
