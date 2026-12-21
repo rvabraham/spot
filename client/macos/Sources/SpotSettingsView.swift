@@ -1526,23 +1526,46 @@ struct SpotSettingsView: View {
                 .accessibilityLabel("Automatic Updates")
                 .help("Automatic Updates")
                 .sheet(isPresented: $appUpdateAutomationVisible) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Toggle("Download new updates when available", isOn: Binding(
-                            get: { updates.automation != .notify },
-                            set: { updates.setAutomation($0 ? .download : .notify) }
-                        ))
-                        Text("Downloads updates in the background and asks to install.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Toggle("Install updates automatically", isOn: Binding(
-                            get: { updates.automation == .install },
-                            set: { updates.setAutomation($0 ? .install : .download) }
-                        ))
-                        Text("Relaunches when Spot’s windows are out of sight.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            row("Check for updates") {
+                                Picker("Check for updates", selection: Binding(
+                                    get: { updates.checkFrequency }, set: updates.setCheckFrequency
+                                )) {
+                                    ForEach(AppUpdates.CheckFrequency.allCases, id: \.self) { frequency in
+                                        if frequency == .manual { Divider() }
+                                        Text(frequency.rawValue).tag(frequency)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 164)
+                            }
+                            rule
+                            toggleRow("Download new updates when available", value: Binding(
+                                get: { updates.automation != .notify },
+                                set: { updates.setAutomation($0 ? .download : .notify) }
+                            ), subtitle: "Downloads updates in the background and asks to install.")
+                            .disabled(updates.automation == .install)
+                            rule
+                            toggleRow("Install updates automatically", value: Binding(
+                                get: { updates.automation == .install },
+                                set: { updates.setAutomation($0 ? .install : .download) }
+                            ), subtitle: "Waits until Spot is not visible and then relaunches.\nSessions will continue to run uninterrupted.")
+                            .frame(height: 58)
+                        }
+                        .padding(.horizontal, 10)
+                        .background(cardColor, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(20)
+                        Spacer(minLength: 0)
+                        Divider()
                         Button("Done") { appUpdateAutomationVisible = false }
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
+                            .keyboardShortcut(.defaultAction)
                             .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(16)
                     }
-                    .padding()
+                    .frame(width: 480, height: 247)
                 }
         }
     }
