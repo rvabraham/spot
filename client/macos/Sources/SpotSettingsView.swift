@@ -2267,20 +2267,21 @@ struct SpotSettingsView: View {
         return VStack(spacing: 10) {
             card {
                 terminalSample.padding(.horizontal, -4).padding(.top, 6)
-                row("Character spacing") {
+                row("Character spacing", minHeight: 39) {
                     HStack(spacing: 4) {
                         Image(systemName: "character.textbox")
                             .foregroundStyle(.secondary).accessibilityHidden(true)
                         TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
-                            .labelsHidden().textFieldStyle(.plain).frame(width: 22)
+                            .labelsHidden().textFieldStyle(.plain).frame(width: 28)
                         Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
-                            .labelsHidden().controlSize(.small)
+                            .labelsHidden().controlSize(.mini)
                     }
                     .padding(.leading, 8)
-                    .frame(height: 24)
+                    .frame(width: 86, height: 24, alignment: .leading)
                     .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
                     .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
                     Text("px").foregroundStyle(.secondary)
+                        .frame(width: 52, alignment: .center)
                 }
                 rule
                 row("Ligatures") {
