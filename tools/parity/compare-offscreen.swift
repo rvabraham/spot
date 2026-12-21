@@ -116,7 +116,7 @@ struct Lab {
     }
 }
 
-func compareStructure(_ golden: Pixels, _ actual: Pixels, output: String) throws {
+func compareStructure(_ golden: Pixels, _ actual: Pixels, output: String, heatmap: Bool) throws {
     guard stride(from: 3, to: golden.rgba.count, by: 4).allSatisfy({
         golden.rgba[$0] == 255 && actual.rgba[$0] == 255
     }) else { throw ComparisonError("Perceptual comparison requires opaque images") }
@@ -136,9 +136,18 @@ func compareStructure(_ golden: Pixels, _ actual: Pixels, output: String) throws
         let y = luma(actual.rgba, p)
         moments.append(SIMD8(x, y, x * x, y * y, x * y, 0, 0, 0))
         if golden.rgba[p] != actual.rgba[p] || golden.rgba[p + 1] != actual.rgba[p + 1]
-            || golden.rgba[p + 2] != actual.rgba[p + 2],
-           Lab(golden.rgba, at: p).deltaE2000(to: Lab(actual.rgba, at: p)) > 3 {
-            changed += 1
+            || golden.rgba[p + 2] != actual.rgba[p + 2] {
+            let delta = Lab(golden.rgba, at: p).deltaE2000(to: Lab(actual.rgba, at: p))
+            if delta > 3 { changed += 1 }
+            if heatmap {
+                edges.rgba[p] = delta > 3 ? 255 : 0
+                edges.rgba[p + 1] = UInt8(min(delta * 8, 255))
+                edges.rgba[p + 2] = 0
+            }
+        } else if heatmap {
+            edges.rgba[p] = 0
+            edges.rgba[p + 1] = 0
+            edges.rgba[p + 2] = 0
         }
     }
     let radius = 5
@@ -172,6 +181,7 @@ func compareStructure(_ golden: Pixels, _ actual: Pixels, output: String) throws
             let xy = m[0] * m[1]
             ssim += ((2 * xy + c1) * (2 * (m[4] - xy) + c2))
                 / ((x2 + y2 + c1) * (m[2] - x2 + m[3] - y2 + c2))
+            if heatmap { continue }
             let dx = moments[row * width + min(width - 1, col + 1)] - moments[row * width + max(0, col - 1)]
             let dy = moments[min(height - 1, row + 1) * width + col] - moments[max(0, row - 1) * width + col]
             let goldenEdge = hypot(dx[0], dy[0]) >= 18
@@ -197,12 +207,13 @@ func compareStructure(_ golden: Pixels, _ actual: Pixels, output: String) throws
 
 func compare(_ inputs: [String]) throws -> Int32 {
     var arguments = inputs
-    let perceptual = arguments.first == "--perceptual"
+    let heatmap = arguments.first == "--heatmap"
+    let perceptual = arguments.first == "--perceptual" || heatmap
     if perceptual { arguments.removeFirst() }
     guard (3...4).contains(arguments.count),
           !perceptual || arguments.count == 3,
           let allowed = arguments.count == 4 ? Int(arguments[3]) : 0, allowed >= 0 else {
-        throw ComparisonError("Usage: swift compare-offscreen.swift [--perceptual] GOLDEN_IMAGE ACTUAL_IMAGE DIFF_PNG [MAX_CHANGED_PIXELS]")
+        throw ComparisonError("Usage: swift compare-offscreen.swift [--perceptual|--heatmap] GOLDEN_IMAGE ACTUAL_IMAGE DIFF_PNG [MAX_CHANGED_PIXELS]")
     }
     let golden = try Pixels(path: arguments[0])
     let actual = try Pixels(path: arguments[1])
@@ -214,7 +225,7 @@ func compare(_ inputs: [String]) throws -> Int32 {
         throw ComparisonError("Diff path already exists: \(diffURL.path)")
     }
     if perceptual {
-        try compareStructure(golden, actual, output: diffURL.path)
+        try compareStructure(golden, actual, output: diffURL.path, heatmap: heatmap)
         return 0
     }
     var diff = actual

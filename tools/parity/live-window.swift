@@ -17,10 +17,20 @@ func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
 
 struct AXNode: Encodable {
     var attributes: [String: String] = [:]
+    var frame: Frame?
     var actions: [String] = []
     var children: [AXNode] = []
 
     init(_ element: AXUIElement, depth: Int = 0) {
+        if let position: AXValue = attribute(element, kAXPositionAttribute),
+           let size: AXValue = attribute(element, kAXSizeAttribute) {
+            var origin = CGPoint.zero
+            var dimensions = CGSize.zero
+            if AXValueGetValue(position, .cgPoint, &origin),
+               AXValueGetValue(size, .cgSize, &dimensions) {
+                frame = Frame(x: origin.x, y: origin.y, width: dimensions.width, height: dimensions.height)
+            }
+        }
         for key in ["AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXDescription", "AXHelp",
                     "AXEnabled", "AXFocused", "AXSelected"] {
             if let value: NSObject = attribute(element, key) { attributes[key] = value.description }
@@ -33,6 +43,13 @@ struct AXNode: Encodable {
             let descendants: [AXUIElement] = attribute(element, kAXChildrenAttribute) ?? []
             children = descendants.map { AXNode($0, depth: depth + 1) }
         }
+    }
+
+    struct Frame: Encodable {
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+        let height: CGFloat
     }
 }
 

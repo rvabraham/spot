@@ -111,6 +111,18 @@ class PixelComparisonTest(unittest.TestCase):
         self.assertIn("1/1 (100.0000%); SSIM:", result.stdout)
         self.assertGreater(float(result.stdout.split("SSIM:")[1]), 0.9999)
 
+    def test_heatmap_retains_perceptual_metrics(self):
+        write_png(self.actual, self.black, self.white)
+        edge = subprocess.check_output(
+            [self.executable, "--perceptual", self.golden, self.actual, self.diff], text=True,
+        )
+        heatmap = self.diff.with_name("heatmap.png")
+        colored = subprocess.check_output(
+            [self.executable, "--heatmap", self.golden, self.actual, heatmap], text=True,
+        )
+        self.assertEqual(colored, edge)
+        self.assertNotEqual(heatmap.read_bytes(), self.diff.read_bytes())
+
     def test_live_capture_csv_with_missing_after(self):
         root = self.golden.parent
         scene = root / "light-classic/workspace"

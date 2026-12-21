@@ -379,12 +379,12 @@ struct SpotSettingsView: View {
                             navigate(to: page)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: page.systemImage)
+                                Image(systemName: sidebarSymbol(page))
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .frame(width: 20, height: 20)
-                                    .background(iconColor(page).gradient, in: RoundedRectangle(cornerRadius: 5))
-                                VStack(alignment: .leading, spacing: 1) {
+                                    .frame(width: page == .server ? 28 : 20, height: page == .server ? 28 : 20)
+                                    .background(sidebarIconGradient(page), in: RoundedRectangle(cornerRadius: page == .server ? 14 : 5))
+                                VStack(alignment: .leading, spacing: 0) {
                                     Text(page.rawValue)
                                         .font(.system(size: 13, weight: isSelected(page) ? .semibold : .regular))
                                     if page == .server, serverStatus != nil {
@@ -395,6 +395,7 @@ struct SpotSettingsView: View {
                             }
                             .padding(.horizontal, 10)
                             .frame(height: page == .server ? 42 : 30)
+                            .offset(y: 1)
                             .background(isSelected(page) ? Color.primary.opacity(0.06) : .clear,
                                         in: RoundedRectangle(cornerRadius: 8))
                             .contentShape(Rectangle())
@@ -759,11 +760,17 @@ struct SpotSettingsView: View {
         case .developer:
             section("Developer") {
                 card {
-                    toggleRow("Developer Mode", value: $developerMode)
-                    Text("Expose settings for development and debugging.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 12)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Developer Mode").font(.system(size: 13))
+                            Text("Expose settings for development and debugging.")
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        Toggle("Developer Mode", isOn: $developerMode)
+                            .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    }
+                    .frame(minHeight: 45)
                 }
             }
             if developerMode {
@@ -1216,5 +1223,23 @@ struct SpotSettingsView: View {
         case .developer: .blue
         case .advancedFont, .customizePanes, .customizeQuickTerminal, .customizeTabs: .indigo
         }
+    }
+
+    private func sidebarSymbol(_ page: SettingsDestination) -> String {
+        page == .shortcuts ? "command" : page.systemImage
+    }
+
+    private func sidebarIconGradient(_ page: SettingsDestination) -> LinearGradient {
+        let colors: [Color]
+        switch page {
+        case .server: colors = [.orange, .pink, .purple, .cyan]
+        case .appearance: colors = [Color(white: 0.25), Color(white: 0.10)]
+        case .themes: colors = [.cyan, .purple, .orange, .yellow]
+        case .fontSize: colors = [Color(red: 0.25, green: 0.34, blue: 0.23), Color(red: 0.08, green: 0.14, blue: 0.08)]
+        case .integrations: colors = [Color(white: 0.35), Color(white: 0.15), .purple]
+        case .developer: colors = [Color(red: 0.68, green: 0.75, blue: 0.79), Color(red: 0.45, green: 0.53, blue: 0.58)]
+        default: return LinearGradient(colors: [iconColor(page).opacity(0.72), iconColor(page)], startPoint: .top, endPoint: .bottom)
+        }
+        return LinearGradient(colors: colors, startPoint: .topTrailing, endPoint: .bottomLeading)
     }
 }
