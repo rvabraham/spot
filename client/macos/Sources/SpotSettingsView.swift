@@ -251,6 +251,9 @@ struct SpotSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
     @State private var shortcutSearch = ""
+    @State private var recordingShortcut: DefaultShortcut?
+    @State private var shortcutMonitor: Any?
+    @State private var shortcutConflict = false
     @State private var history: [SettingsDestination] = []
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
@@ -340,6 +343,39 @@ struct SpotSettingsView: View {
         }
         .sheet(item: $hostEditor) { draft in
             RemoteHostEditor(draft: draft, save: remoteHosts.save)
+        }
+        .sheet(isPresented: Binding(
+            get: { recordingShortcut != nil },
+            set: { if !$0 { recordingShortcut = nil } }
+        )) {
+            VStack(spacing: 12) {
+                Text("Press a shortcut").font(.headline)
+                Text(shortcutConflict ? "That shortcut is already assigned." : "Press a key with Command, Control, or Option.")
+                Button("Cancel", role: .cancel) { recordingShortcut = nil }
+            }
+            .padding(24)
+            .onAppear {
+                shortcutConflict = false
+                shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard let shortcut = recordingShortcut, event.window?.isSheet == true else { return event }
+                    if event.keyCode == 53 {
+                        recordingShortcut = nil
+                        return nil
+                    }
+                    guard !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                          let chord = ActionCatalog.chord(event) else { return nil }
+                    if ShortcutPreferences.record(chord, for: shortcut) {
+                        recordingShortcut = nil
+                    } else {
+                        shortcutConflict = true
+                    }
+                    return nil
+                }
+            }
+            .onDisappear {
+                if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+                shortcutMonitor = nil
+            }
         }
         .sheet(item: $remoteHosts.selectedFailure) { failure in
             VStack(alignment: .leading, spacing: 16) {
@@ -791,11 +827,15 @@ struct SpotSettingsView: View {
                                     .frame(height: 1)
                             }
                             row(entry.title) {
-                                Text(ActionCatalog.display(entry.chord))
+                                Button(ActionCatalog.display(ShortcutPreferences.chord(for: entry.binding))) {
+                                    recordingShortcut = entry.binding
+                                }
+                                    .buttonStyle(.plain)
                                     .font(.system(size: 13, weight: .medium))
                                     .frame(width: 160, height: 24)
                                     .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
                                                 in: RoundedRectangle(cornerRadius: 5))
+                                    .accessibilityLabel("Change the shortcut for \(entry.title)")
                             }
                         }
                     }
@@ -871,16 +911,16 @@ struct SpotSettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var shortcutGroups: [(name: String, rows: [(title: String, chord: String)])] {
+    private var shortcutGroups: [(name: String, rows: [(title: String, binding: DefaultShortcut)])] {
         let actions = Dictionary(uniqueKeysWithValues: ActionCatalog.actions.map { ($0.id, $0) })
         var names: [String] = []
-        var groups: [String: [(title: String, chord: String)]] = [:]
+        var groups: [String: [(title: String, binding: DefaultShortcut)]] = [:]
         for shortcut in ActionCatalog.shortcuts {
             guard let action = actions[shortcut.action],
                   shortcutSearch.isEmpty ||
-                  "\(action.title) \(shortcut.chord)".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
+                  "\(action.title) \(ShortcutPreferences.chord(for: shortcut))".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
             if groups[action.group] == nil { names.append(action.group) }
-            groups[action.group, default: []].append((action.title, shortcut.chord))
+            groups[action.group, default: []].append((action.title, shortcut))
         }
         return names.map { ($0, groups[$0] ?? []) }
     }
@@ -888,7 +928,20 @@ struct SpotSettingsView: View {
     private func searchField(_ title: String, text: Binding<String>, outlined: Bool = false) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(title, text: text).textFieldStyle(.plain)
+            if outlined {
+                TextEditor(text: text)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 18)
+                    .overlay(alignment: .leading) {
+                        if text.wrappedValue.isEmpty {
+                            Text(title).foregroundStyle(.secondary).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel("Filter Shortcuts")
+            } else {
+                TextField(title, text: text).textFieldStyle(.plain)
+            }
         }
         .padding(.horizontal, 10).frame(height: 28)
         .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),

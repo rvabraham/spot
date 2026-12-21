@@ -62,6 +62,7 @@ struct SpotApp: App {
         .appendingPathComponent("Library/Application Support/spot/Server"))
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
+    @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
     @State private var settingsDestination = SettingsDestination.general
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.workspace) private var focusedWorkspace
@@ -74,8 +75,26 @@ struct SpotApp: App {
         openWindow(id: "settings")
     }
 
-    private func menuAction(_ title: String, _ action: String) -> some View {
+    private func menuShortcut(_ action: String, _ defaultChord: String) -> KeyboardShortcut? {
+        let chord = ShortcutPreferences.overrides(from: shortcutOverrides)["\(action):\(defaultChord)"] ?? defaultChord
+        let pieces = chord.split(separator: "+")
+        guard let key = pieces.last else { return nil }
+        let special: [Substring: KeyEquivalent] = [
+            "enter": .return, "tab": .tab, "backspace": .delete,
+            "left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow,
+            "home": .home, "end": .end, "pageup": .pageUp, "pagedown": .pageDown
+        ]
+        guard let equivalent = special[key] ?? (key.count == 1 ? key.first.map { KeyEquivalent($0) } : nil)
+        else { return nil }
+        let flags: [Substring: EventModifiers] = ["cmd": .command, "ctrl": .control, "alt": .option, "shift": .shift]
+        return KeyboardShortcut(equivalent, modifiers: pieces.dropLast().reduce(into: []) {
+            if let flag = flags[$1] { $0.insert(flag) }
+        })
+    }
+
+    private func menuAction(_ title: String, _ action: String, shortcut: String? = nil) -> some View {
         WorkspaceMenuAction(title: title, action: action, workspace: activeWorkspace)
+            .keyboardShortcut(shortcut.flatMap { menuShortcut(action, $0) })
     }
 
     var body: some Scene {
@@ -90,13 +109,13 @@ struct SpotApp: App {
             }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { showSettings(.general) }
-                    .keyboardShortcut(",", modifiers: .command)
+                    .keyboardShortcut(menuShortcut("client.settings", "cmd+,"))
             }
             CommandGroup(replacing: .newItem) {
-                menuAction("New Session", "session.new").keyboardShortcut("n")
-                menuAction("New Window", "client.window.new").keyboardShortcut("n", modifiers: [.command, .shift])
+                menuAction("New Session", "session.new", shortcut: "cmd+n")
+                menuAction("New Window", "client.window.new", shortcut: "cmd+shift+n")
                 menuAction("Add Remote Host…", "client.host.add")
-                menuAction("New Tab", "client.tab.new").keyboardShortcut("t")
+                menuAction("New Tab", "client.tab.new", shortcut: "cmd+t")
                 Button("Go to Directory…") {
                     let panel = NSOpenPanel()
                     panel.canChooseFiles = false
@@ -108,14 +127,14 @@ struct SpotApp: App {
                 .disabled(!activeWorkspace.supports("pane.go_to_directory") || activeWorkspace.currentRemoteHost != nil)
                 Divider()
                 menuAction("Close", "client.close")
-                menuAction("Close Tab", "client.tab.close").keyboardShortcut("w", modifiers: [.option, .command])
+                menuAction("Close Tab", "client.tab.close", shortcut: "alt+cmd+w")
                 menuAction("Close Session", "session.close")
-                menuAction("Close Window", "client.window.close").keyboardShortcut("w", modifiers: [.command, .shift])
+                menuAction("Close Window", "client.window.close", shortcut: "cmd+shift+w")
             }
             CommandGroup(after: .toolbar) {
-                menuAction("Command Palette…", "client.palette.toggle").keyboardShortcut("p", modifiers: [.command, .shift])
-                menuAction("Change Session…", "session.switch").keyboardShortcut("k")
-                menuAction("Refresh Sessions", "session.refresh").keyboardShortcut("r")
+                menuAction("Command Palette…", "client.palette.toggle", shortcut: "cmd+shift+p")
+                menuAction("Change Session…", "session.switch", shortcut: "cmd+k")
+                menuAction("Refresh Sessions", "session.refresh", shortcut: "cmd+r")
                 Divider()
                 Menu("Pane") {
                     menuAction("Split Left", "pane.split.left")
@@ -141,16 +160,15 @@ struct SpotApp: App {
                 }
                 Button("Customize View") { showSettings(.appearance) }
                 Divider()
-                menuAction("Reset Font Size", "client.font.reset").keyboardShortcut("0")
-                menuAction("Increase Font Size", "client.font.increase").keyboardShortcut("=")
-                menuAction("Decrease Font Size", "client.font.decrease").keyboardShortcut("-")
+                menuAction("Reset Font Size", "client.font.reset", shortcut: "cmd+0")
+                menuAction("Increase Font Size", "client.font.increase", shortcut: "cmd+=")
+                menuAction("Decrease Font Size", "client.font.decrease", shortcut: "cmd+-")
                 Divider()
-                menuAction("Toggle Sidebar", "client.sidebar.toggle").keyboardShortcut("/")
-                menuAction("Toggle Activity", "client.sidebar.activity.toggle").keyboardShortcut(".")
-                menuAction("Focus Tab Filter", "client.sidebar.filter.focus").keyboardShortcut("f", modifiers: [.option, .command])
-                menuAction("Reveal Toolbar", "client.toolbar.reveal").keyboardShortcut("t", modifiers: [.option, .command])
-                menuAction("Reveal Pane Header", "client.pane_header.reveal")
-                    .keyboardShortcut("t", modifiers: [.option, .command, .shift])
+                menuAction("Toggle Sidebar", "client.sidebar.toggle", shortcut: "cmd+/")
+                menuAction("Toggle Activity", "client.sidebar.activity.toggle", shortcut: "cmd+.")
+                menuAction("Focus Tab Filter", "client.sidebar.filter.focus", shortcut: "alt+cmd+f")
+                menuAction("Reveal Toolbar", "client.toolbar.reveal", shortcut: "alt+cmd+t")
+                menuAction("Reveal Pane Header", "client.pane_header.reveal", shortcut: "alt+cmd+shift+t")
             }
         }
 

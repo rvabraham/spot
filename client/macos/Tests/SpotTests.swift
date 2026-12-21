@@ -122,6 +122,20 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(GlobalShortcutSettings.titles(matching: "cmd+k").isEmpty)
     }
 
+    func testShortcutOverridePersistsAndReplacesOnlyItsBinding() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shortcut = try XCTUnwrap(ActionCatalog.byAction["client.window.new"]?.first)
+        XCTAssertFalse(ShortcutPreferences.record("cmd+w", for: shortcut, defaults: defaults))
+        XCTAssertTrue(ShortcutPreferences.record("ctrl+shift+9", for: shortcut, defaults: defaults))
+        let loaded = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: loaded).map(\.action), [shortcut.action])
+        XCTAssertFalse(ShortcutPreferences.bindings(for: shortcut.chord, defaults: loaded).contains { $0.action == shortcut.action })
+        XCTAssertTrue(ShortcutPreferences.record(shortcut.chord, for: shortcut, defaults: loaded))
+        XCTAssertEqual(ShortcutPreferences.chord(for: shortcut, defaults: defaults), shortcut.chord)
+    }
+
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let queue = try XCTUnwrap(device.makeCommandQueue())
