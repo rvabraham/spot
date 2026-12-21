@@ -865,6 +865,11 @@ private struct PalettePreference {
             toggle(WorkspacePreference.trackpadGestures, initial: true, acceptsValue: true),
         "client.setting.interface.launch.show_window":
             toggle(WorkspacePreference.showWindowAtLaunch, initial: true, acceptsValue: true),
+        "client.setting.interface.app_icon.show_app_icon":
+            cycle(AppIconVisibility.preference, AppIconVisibility.allCases.map(\.rawValue),
+                  values: Dictionary(uniqueKeysWithValues: AppIconVisibility.allCases.map {
+                      ($0.rawValue.lowercased().replacingOccurrences(of: " ", with: "_"), $0.rawValue)
+                  })),
         "client.setting.terminal.advanced_fonts.ligatures": toggle(WorkspacePreference.terminalLigatures, initial: true),
         "client.setting.terminal.advanced_fonts.smoothing": toggle(WorkspacePreference.terminalSmoothing, initial: false),
         "client.setting.terminal.advanced_fonts.bold_italic": Self { defaults in

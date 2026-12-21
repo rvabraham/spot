@@ -1622,6 +1622,23 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPaletteAppIconVisibilityPersistsSelectionAndCycles() throws {
+        let suite = "SpotTests.AppIconVisibility.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let action = "client.setting.interface.app_icon.show_app_icon"
+        XCTAssertFalse(workspace.perform(action, value: "invalid", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: AppIconVisibility.preference))
+        XCTAssertTrue(workspace.perform(action, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: AppIconVisibility.preference), AppIconVisibility.dockOnly.rawValue)
+        XCTAssertTrue(workspace.perform(action, value: "menu_bar_only", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: AppIconVisibility.preference), AppIconVisibility.menuBarOnly.rawValue)
+        XCTAssertTrue(workspace.perform(action, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: AppIconVisibility.preference), AppIconVisibility.dockAndMenuBar.rawValue)
+    }
+
+    @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()
         var destination = SettingsDestination.appearance
