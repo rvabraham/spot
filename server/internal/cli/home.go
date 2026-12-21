@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,13 +54,55 @@ func (t *endpoint) newHomeSetCommand() *cobra.Command {
 	return cmd
 }
 
-// ? Account-local fixture storage; there is no native home override or synchronization.
 func homeRecordPath() (string, error) {
 	root, err := serverStateRoot("")
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(root, "home.json"), nil
+}
+
+func (t *endpoint) hostsTarget() (endpoint, homeJSONRecord, error) {
+	if t.server != "" {
+		return *t, homeJSONRecord{}, nil
+	}
+	home, err := t.homeConnectConfig()
+	if err != nil {
+		return endpoint{}, homeJSONRecord{}, t.homeError(err)
+	}
+	if home.Endpoint == "" {
+		return t.pairEndpoint(), home, nil
+	}
+	target := *t
+	target.server = home.Endpoint
+	return target, home, nil
+}
+
+func (t *endpoint) callHostsStore(cmd *cobra.Command, home homeJSONRecord, method string, payload json.RawMessage) (json.RawMessage, error) {
+	if home.Endpoint == "" {
+		return t.callAPIMethod(cmd, "", method, payload)
+	}
+	return requestWithTimeout(cmd.Context(), t.timeout, method, func(ctx context.Context) (json.RawMessage, error) {
+		client, err := t.openControl(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("connecting to home: %w", err)
+		}
+		defer client.Close()
+		if home.HostID != "" {
+			raw, err := client.Call(ctx, "server.status", nil)
+			if err != nil {
+				return nil, err
+			}
+			var status statusReport
+			if err := json.Unmarshal(raw, &status); err != nil {
+				return nil, err
+			}
+			if status.Host != home.HostID {
+				return nil, errors.New("home host ID changed; run spot home set to confirm the new home")
+			}
+		}
+		return client.Call(ctx, method, payload)
+	})
 }
 
 func (t *endpoint) homeShow(cmd *cobra.Command, asJSON bool) error {

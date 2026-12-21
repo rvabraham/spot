@@ -71,9 +71,12 @@ func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
 		return nil, err
 	}
 	var response struct{ Hosts []hostRecord }
-	target := t.pairEndpoint()
-	if socket, local := strings.CutPrefix(target.server, "unix://"); t.server != "" || os.Getenv("SPOT_SERVER") != "" || (local && socketExists(socket)) {
-		raw, err := target.callAPIMethod(cmd, "", "hosts.list", nil)
+	target, home, err := t.hostsTarget()
+	if err != nil {
+		return nil, err
+	}
+	if socket, local := strings.CutPrefix(target.server, "unix://"); home.Endpoint != "" || t.server != "" || os.Getenv("SPOT_SERVER") != "" || (local && socketExists(socket)) {
+		raw, err := target.callHostsStore(cmd, home, "hosts.list", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -316,8 +319,11 @@ func (t *endpoint) changeHost(cmd *cobra.Command, method string, input any) (jso
 	if err != nil {
 		return nil, err
 	}
-	target := t.pairEndpoint()
-	return target.callAPIMethod(cmd, "", method, raw)
+	target, home, err := t.hostsTarget()
+	if err != nil {
+		return nil, err
+	}
+	return target.callHostsStore(cmd, home, method, raw)
 }
 
 type hostsCheckJSONAttempt struct {

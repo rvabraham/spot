@@ -165,6 +165,56 @@ func TestHomeSetShowUnset(t *testing.T) {
 	}
 }
 
+func TestHostsUseConfiguredHome(t *testing.T) {
+	store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	store.SetUnixStatus("/fixture", "fixture-home")
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	first, second := t.TempDir(), t.TempDir()
+	run := func(dir string, args ...string) (string, error) {
+		t.Helper()
+		t.Setenv("XDG_STATE_HOME", dir)
+		var out bytes.Buffer
+		app := App{IO: IO{Stdout: &out}}
+		err := app.Run(t.Context(), "spot", args)
+		return out.String(), err
+	}
+	must := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := run(dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, dir := range []string{first, second} {
+		must(dir, "home", "set", srv.URL)
+	}
+	must(first, "hosts", "add", "Lab", "https://lab.example")
+	if got := must(second, "hosts", "--json"); !strings.Contains(got, "https://lab.example") {
+		t.Fatal(got)
+	}
+	must(second, "hosts", "edit", "Lab", "--label", "Studio")
+	if got := must(first, "hosts", "--json"); !strings.Contains(got, "Studio") {
+		t.Fatal(got)
+	}
+	must(first, "hosts", "remove", "Studio")
+	if got := must(second, "hosts", "--json"); got != "[]\n" {
+		t.Fatal(got)
+	}
+	store.SetUnixStatus("/fixture", "replaced-home")
+	if _, err := run(first, "hosts", "add", "Wrong", "http://other.example"); err == nil || !strings.Contains(err.Error(), "home host ID changed") {
+		t.Fatalf("expected home identity error, got %v", err)
+	}
+	if got := must(first, "-S", srv.URL, "hosts", "--json"); got != "[]\n" {
+		t.Fatalf("unexpected mutation: %s", got)
+	}
+}
+
 func TestServerStartExistingFixture(t *testing.T) {
 	dir, err := os.MkdirTemp("", "spot-start-")
 	if err != nil {
