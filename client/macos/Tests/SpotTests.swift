@@ -2796,6 +2796,9 @@ final class SpotTests: HelperOwningTestCase {
             creditPaletteEffects(action)
         }
         for (action, key, initial) in [
+            ("client.setting.notifications.activity.system_notifications", NotificationPreference.activityAlerts, true),
+            ("client.setting.notifications.activity.dock_badge", NotificationPreference.badge, true),
+            ("client.setting.notifications.activity.sounds", NotificationPreference.sound, true),
             ("client.setting.notifications.activity.tab_activity", WorkspacePreference.showsTabActivity, true),
             ("client.setting.notifications.activity.idle_in_activity", WorkspacePreference.showsIdleActivity, true),
             ("client.setting.interface.pane_padding.program_background", WorkspacePreference.tintsPanesWithProgramBackground, true),
@@ -2861,7 +2864,16 @@ final class SpotTests: HelperOwningTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = Workspace()
+        let socketAction = "client.setting.remote_hosts.ssh.custom_path"
+        let socketPath = "~/Library/Application Support/Agent/agent.sock"
+        XCTAssertTrue(workspace.perform(socketAction, value: socketPath, preferences: defaults))
+        let persistedSocket = try XCTUnwrap(defaults.string(forKey: SSHAgentChoice.socketPreferenceKey))
+        XCTAssertEqual(persistedSocket, socketPath)
+        XCTAssertEqual(try SSHAgentChoice.custom.customSocket(persistedSocket),
+                       FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Application Support/Agent/agent.sock")
+        creditPaletteEffects(socketAction)
         for (action, key, value, expected) in [
+            ("client.setting.notifications.activity.sound_volume", NotificationPreference.volume, "2", 1.0),
             ("client.setting.interface.pane_padding.horizontal", WorkspacePreference.paddingX, "12", 12.0),
             ("client.setting.interface.pane_padding.vertical", WorkspacePreference.paddingY, "99", 40.0),
             ("client.setting.terminal.typography.size", "Workspace.terminalFontPointSize", "1", 7.0),

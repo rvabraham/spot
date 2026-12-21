@@ -518,6 +518,10 @@ struct PaletteInput {
     }
 
     static let actions: [String: Self] = [
+        "client.setting.remote_hosts.ssh.custom_path": setting(SSHAgentChoice.socketPreferenceKey, prompt: "SSH agent socket path") {
+            $0
+        },
+        "client.setting.notifications.activity.sound_volume": number(NotificationPreference.volume, 0...1),
         "client.setting.terminal.shell.command": setting(ShellStartupCommand.preferenceKey, prompt: "Executable and arguments") {
             ShellStartupCommand.arguments($0) == nil ? nil : $0
         },
@@ -659,6 +663,9 @@ private struct PalettePreference {
     }
 
     static let actions: [String: Self] = [
+        "client.setting.notifications.activity.system_notifications": toggle(NotificationPreference.activityAlerts, initial: true),
+        "client.setting.notifications.activity.dock_badge": toggle(NotificationPreference.badge, initial: true),
+        "client.setting.notifications.activity.sounds": toggle(NotificationPreference.sound, initial: true),
         "client.setting.notifications.activity.tab_activity":
             toggle(WorkspacePreference.showsTabActivity, initial: WorkspacePreference.showsTabActivityDefault),
         "client.setting.notifications.activity.idle_in_activity":
