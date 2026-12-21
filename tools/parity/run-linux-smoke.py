@@ -58,6 +58,7 @@ def probe(prefix, client, server, root, server_flags=(), preview=False):
                 method = "com.superlogical.terminal.input"
                 for revision in (31, 57):
                     with Control().connect(fixture, api_revision=revision) as peer:
+                        preview_wire[f"device-policy-feature-{revision}"] = peer.welcome.get("features", [])
                         peer.call("session.attach", session_id=created["session_id"])
                         result = peer.call(method, **selector, args={"parts": [{"paste": "preview-input"}, {"key": "enter"}]})
                         if revision == 31:
@@ -132,7 +133,7 @@ def main():
             print(f"  {k}: failed on Spot", flush=True)
         preview_diff = [k for k, expected in baseline_preview.items() if expected != spot_preview[k]]
         if preview:
-            print(f"Preview terminal input: {len(baseline_preview) - len(preview_diff)}/{len(baseline_preview)}", flush=True)
+            print(f"Preview extended wire: {len(baseline_preview) - len(preview_diff)}/{len(baseline_preview)}", flush=True)
             for k in preview_diff:
                 print(f"  {k}: Rex={baseline_preview[k]!r}, Spot={spot_preview[k]!r}", flush=True)
         results[label] = dict(shell=dict(rex=baseline_shell, spot=spot_shell),

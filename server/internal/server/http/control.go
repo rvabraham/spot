@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +44,7 @@ type ControlMessage struct {
 	ReconnectToken string          `json:"reconnect_token,omitempty"`
 	Client         *welcomeClient  `json:"client,omitempty"`
 	ServerRevision *int            `json:"api_server_revision,omitempty"`
+	Features       []string        `json:"features,omitempty"`
 	Limits         map[string]int  `json:"limits,omitempty"`
 	Seq            *uint64         `json:"seq,omitempty"`
 	Payload        json.RawMessage `json:"payload,omitempty"`
@@ -88,6 +90,7 @@ type Control struct {
 	ObserveOpen       func(context.Context)
 	RevisionChanges   map[string]RevisionChange
 	APIRevision       int
+	Features          []string
 	Methods           map[string]Method
 	Registry          *Registry
 	connectionContext func(context.Context) (context.Context, func())
@@ -181,7 +184,7 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 		return ctx, control.Welcome{}, control.InvalidHello()
 	}
 	negotiated := min(*hello.APIRevision, revision)
-	message := ControlMessage{Type: "welcome", Protocol: ControlProtocol, ServerRevision: &revision, Limits: map[string]int{"max_message_bytes": maxControlBytes}}
+	message := ControlMessage{Type: "welcome", Protocol: ControlProtocol, ServerRevision: &revision, Features: h.Features, Limits: map[string]int{"max_message_bytes": maxControlBytes}}
 	welcome := control.Welcome{Open: h.ObserveOpen}
 	var core *server.Stream
 	if h.api != nil && h.principal != nil {
@@ -374,7 +377,10 @@ type ControlClient struct {
 	conn       *websocket.Conn
 	events     []ControlMessage
 	writeLimit int
+	features   []string
 }
+
+func (c *ControlClient) HasFeature(feature string) bool { return slices.Contains(c.features, feature) }
 
 type RequestTooLargeError struct {
 	Size, Limit int
@@ -416,7 +422,7 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 		return nil, errors.New("invalid welcome")
 	}
 	ok = true
-	return &ControlClient{conn: conn, writeLimit: welcome.Limits["max_message_bytes"]}, nil
+	return &ControlClient{conn: conn, writeLimit: welcome.Limits["max_message_bytes"], features: welcome.Features}, nil
 }
 
 func CallUnix(ctx context.Context, socket, method string, payload json.RawMessage) (json.RawMessage, error) {

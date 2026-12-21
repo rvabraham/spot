@@ -154,6 +154,12 @@ def workflows(client, server, root, flags=(), preview=False):
               lambda p: "invalid color mode" in p.stderr, code=None)
         probe("verbose-count-json", ("-vv", "server", "status", "--json"), member("session_count", 0))
         if preview:
+            probe("device-policy-offline", ("server", "device-policy", "--json"),
+                  lambda p: json.loads(p.stdout)["stores"][0]["state"] == "absent" and
+                  json.loads(p.stdout)["anonymous"]["allowed"])
+            probe("device-policy-check", ("server", "device-policy", "--check", "--json"),
+                  lambda p: json.loads(p.stdout)["server"]["applies_policy"] and
+                  json.loads(p.stdout)["server"]["endpoint"] == endpoint)
             probe("app-folder-found", ("app", str(root)), extra_env={"REX_APP": "/bin/true", "SPOT_APP": "/bin/true"})
             probe("app-no-packaged-client", ("app",), lambda p: "no packaged" in p.stderr, code=1,
                   extra_env={"REX_APP": "", "SPOT_APP": ""})

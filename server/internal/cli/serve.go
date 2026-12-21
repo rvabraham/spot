@@ -307,6 +307,14 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	creator.SubscribeResumePolicy = store.SubscribeProgramResumePolicy
 	store.SetMaxSessions(limits.sessions)
 	store.SetExitEmpty(exitEmpty)
+	if runtime.GOOS == "linux" {
+		policy := currentDevicePolicy()
+		listen.applyDevicePolicy(policy, logger)
+		if revision == control.PreviewRevision {
+			handler.Features = []string{"device_policy"}
+			installPolicyStatus(&handler, policy)
+		}
+	}
 	handler.OriginPatterns = listen.origins
 	handler.ObserveOpen = func(ctx context.Context) {
 		logger.InfoContext(ctx, "control opened", "endpoint", socket, "transport", "control", "protocol", "rex.control.v1")
