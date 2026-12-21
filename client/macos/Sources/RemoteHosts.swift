@@ -141,8 +141,8 @@ struct RemoteHostEditor: View {
                 Image(systemName: "globe").font(.system(size: 26)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .bold))
-                    Text("Save an SSH address to connect from this Mac.")
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    Text("Spot saves the host on this Mac for SSH connections.")
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 20)
@@ -170,7 +170,7 @@ struct RemoteHostEditor: View {
                 }
                 .padding(.horizontal, 10)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local.")
+                Text(error ?? "Enter the server’s SSH address, such as ssh://you@studio.local.")
                     .font(.system(size: 11))
                     .foregroundStyle(error == nil ? Color.secondary : .red)
                     .padding(.leading, 10)
