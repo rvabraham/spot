@@ -456,6 +456,12 @@ func (s *SessionControl) methods() map[string]Method {
 		}) (uint64, error) {
 			return sessionapi.MoveWindow(sess, args.WindowID, args.Before)
 		}),
+		"session.merge_window": revision(s, func(sess *session.Session, args struct {
+			windowTarget
+			Into apitypes.WindowID `json:"into_window_id"`
+		}) (uint64, error) {
+			return sess.MergeWindow(args.WindowID, args.Into)
+		}),
 		"session.transfer_window": decodeMethod(func(ctx context.Context, args server.TransferWindowInput) (any, error) {
 			if s.apiRevision == PreviewRevision && !args.SessionID.IsZero() && !args.WindowID.IsZero() && args.SessionID == args.ToSessionID {
 				return nil, previewError("bad_request", "to_session_id must identify a different session; use session.move_window to reorder windows within a session")

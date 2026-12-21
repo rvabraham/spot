@@ -775,6 +775,10 @@ struct WorkspaceView: View {
                 workspace.moveTab(1)
             }
             .disabled(workspace.tabs.last?.id == tab.id)
+            Button("Move into Current Tab") {
+                workspace.mergeTabIntoCurrent(tab.id)
+            }
+            .disabled(!workspace.canMergeTab(tab.id))
             Menu("Move to Session") {
                 ForEach(workspace.tabDestinations) { session in
                     Button(session.title) { workspace.transferTab(tab.id, to: session.id) }
