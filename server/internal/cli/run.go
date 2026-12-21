@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,16 +25,13 @@ func (t *endpoint) newRunOrSplitCommand(split bool) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, command := splitNewArgs(cmd, args)
-			if wait {
-				return errors.New("--wait is not implemented by the fixture")
-			}
 			if direction == "" && (split || cmd.Flags().Changed("split") || cmd.Flags().Changed("ratio") || block != "" || window != "") {
 				return errors.New("split direction is required for split placement options")
 			}
 			return t.createTerminalBlock(cmd, command, runSplitOptions{
 				terminal: options, scope: scopeOptions{session: session, window: window},
 				anchorQuery: block, label: label, splitDirection: direction,
-				ratio: ratio, focus: focus, json: asJSON,
+				ratio: ratio, focus: focus, json: asJSON, wait: wait,
 			})
 		},
 	}
@@ -66,7 +64,7 @@ type runSplitOptions struct {
 	scope                              scopeOptions
 	anchorQuery, label, splitDirection string
 	ratio                              float64
-	focus, json                        bool
+	focus, json, wait                  bool
 }
 
 func (o runSplitOptions) splitPlacement() (axis, side string, ratio float64, err error) {
@@ -78,7 +76,6 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 	if err != nil {
 		return err
 	}
-	// ? Fixture placement uses one-shot requests and cannot watch the terminal child.
 	ids, err := t.listSessionIDs(cmd, opts.scope.session, false)
 	if err != nil {
 		return err
@@ -102,11 +99,50 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 	if err != nil {
 		return err
 	}
+	if opts.wait {
+		return t.createAndWaitTerminal(cmd, ids[0], method, raw, opts.json)
+	}
 	reply, err := t.callAPIMethod(cmd, "", method, raw)
 	if err != nil {
 		return err
 	}
 	return writeTerminalCreationResult(cmd, reply, opts.json)
+}
+
+func (t *endpoint) createAndWaitTerminal(cmd *cobra.Command, sessionID, method string, raw json.RawMessage, asJSON bool) error {
+	ctx := cmd.Context()
+	open, cancel := context.WithTimeout(ctx, t.timeout)
+	client, err := t.openControl(open)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	call := t.waitCall(ctx, client)
+	if err := call("session.attach", map[string]string{"session_id": sessionID}, nil); err != nil {
+		return err
+	}
+	var reply json.RawMessage
+	if err := call(method, raw, &reply); err != nil {
+		return err
+	}
+	if err := writeTerminalCreationResult(cmd, reply, asJSON); err != nil {
+		return err
+	}
+	var result struct {
+		Blocks []string `json:"block_ids"`
+	}
+	if err := json.Unmarshal(reply, &result); err != nil {
+		return err
+	}
+	if len(result.Blocks) != 1 {
+		return errors.New("expected one new terminal block")
+	}
+	_, code, err := waitForTerminalBlock(ctx, client, call, targetCandidate{Kind: "block", Session: sessionID, Block: result.Blocks[0]})
+	if err != nil {
+		return err
+	}
+	return waitExitError(code)
 }
 
 // ? Frame metadata in JSON is the fixture's creation result.

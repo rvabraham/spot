@@ -30,6 +30,7 @@ const terminalCaptureLimit = 32 << 10
 type terminalBlock struct {
 	id                    apitypes.BlockID
 	pty                   *os.File
+	ptyProcess            *terminal.PTYProcess
 	cmd                   *exec.Cmd
 	done                  chan struct{}
 	lifetime              terminal.Lifetime
@@ -230,25 +231,24 @@ func startTerminal(ctx context.Context, sess *session.Session, record session.Bl
 		return nil, err
 	}
 	size := terminalWinsize(columns, rows, width, height)
-	file, removeGroup, err := creator.StartPTY(cmd, size, record.BlockID)
+	process, err := creator.StartPTYProcess(cmd, size, record.BlockID)
 	if err != nil && fallback != nil {
 		resumeJob.RemoveTempDir()
 		resumeJob = nil
 		cmd = fallback
 		cmd.Env = append(cmd.Env, "OSC7577_TOKEN="+resumeToken)
-		file, removeGroup, err = creator.StartPTY(cmd, size, record.BlockID)
+		process, err = creator.StartPTYProcess(cmd, size, record.BlockID)
 	}
 	if err != nil {
 		emu.Close()
 		return nil, err
 	}
-	b := &terminalBlock{id: record.BlockID, pty: file, cmd: cmd, done: make(chan struct{}), wraps: terminalWraps{columns: columns, rows: rows},
+	b := &terminalBlock{id: record.BlockID, pty: process.Input, ptyProcess: process, cmd: cmd, done: make(chan struct{}), wraps: terminalWraps{columns: columns, rows: rows},
 		emulator: emu, cellWidth: width, cellHeight: height, cwd: cmd.Dir, home: home,
 		resumePolicy: creator.ProgramResumePolicy, resumeJob: resumeJob}
 	b.started = time.Now()
-	b.reader = terminal.NewPTYReader(file)
-	file = b.reader.File()
-	b.pty = file
+	b.reader = process.Reader
+	file := process.Input
 	resumeJob = nil
 	b.results = terminal.NewResults(creator.StateDir)
 	b.reports.clipboard = terminal.NewResults(creator.StateDir)
@@ -275,7 +275,7 @@ func startTerminal(ctx context.Context, sess *session.Session, record session.Bl
 		defer b.mu.Unlock()
 		b.emit("clipboard_written", b.reports.clipboard.StoreClipboard(text))
 	})
-	go b.collect(ctx, removeGroup)
+	go b.collect(ctx)
 	b.ports.Start(ctx, b.scanPortsChanged)
 	b.foregroundTimer.Schedule()
 	if options.InitialInput != "" {
@@ -297,9 +297,9 @@ func (b *terminalBlock) outputMux() *terminal.OutputMux {
 	return b.mux
 }
 
-func (b *terminalBlock) collect(ctx context.Context, removeGroup func()) {
+func (b *terminalBlock) collect(ctx context.Context) {
 	defer close(b.done)
-	defer removeGroup()
+	defer b.ptyProcess.Close()
 	b.mu.Lock()
 	output := b.outputMux()
 	b.mu.Unlock()
@@ -310,7 +310,7 @@ func (b *terminalBlock) collect(ctx context.Context, removeGroup func()) {
 		b.reports.consume(p, b.emit)
 		return write()
 	}, func(reply []byte) { _, _ = b.pty.Write(reply) })
-	err := b.cmd.Wait()
+	err := b.ptyProcess.Wait()
 	b.resumeJob.ShellExited()
 	b.ports.End()
 	b.foregroundTimer.Stop()
@@ -555,7 +555,7 @@ func terminalWinsize(cols, rows, width, height int) *pty.Winsize {
 func (b *terminalBlock) applyResize(cols, rows, width, height int) error {
 	record := terminal.ResizeAPC{Cols: cols, Rows: rows, CellWidth: width, CellHeight: height, Owner: b.owner}
 	return b.outputMux().Resize(record, func() error {
-		if err := pty.Setsize(b.pty, terminalWinsize(cols, rows, width, height)); err != nil {
+		if err := b.ptyProcess.Resize(terminalWinsize(cols, rows, width, height)); err != nil {
 			return err
 		}
 		if err := b.emulator.Resize(cols, rows, width, height); err != nil {
