@@ -76,33 +76,29 @@ func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
 		return nil, err
 	}
 	if socket, local := strings.CutPrefix(target.server, "unix://"); home.Endpoint != "" || t.server != "" || os.Getenv("SPOT_SERVER") != "" || (local && socketExists(socket)) {
-		raw, err := target.callHostsStore(cmd, home, "hosts.list", nil)
-		if err != nil {
+		if home.Endpoint != "" {
+			err = target.replayPairedHosts(cmd, root, home)
+		}
+		var raw json.RawMessage
+		if err == nil {
+			raw, err = target.callHostsStore(cmd, home, "hosts.list", nil)
+		}
+		if err != nil && (!errors.Is(err, errHomeUnreachable) || len(paired) == 0) {
 			return nil, err
 		}
-		if err := json.Unmarshal(raw, &response); err != nil {
-			return nil, err
+		if err == nil {
+			if err := json.Unmarshal(raw, &response); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, host := range paired {
-		record := hostRecord{}
-		record.set("id", host.ID)
-		record.set("label", host.Label)
-		addresses := host.Endpoints
-		if len(addresses) == 0 {
-			addresses = []string{host.Endpoint()}
-		}
-		record.set("endpoints", addresses)
-		record.set("source", "stored")
-		record.set("paired_here", true)
-		if host.AddedFrom != "" {
-			record.set("added_from", host.AddedFrom)
-		}
-		if host.Icon != "" {
-			record.set("icon", host.Icon)
-		}
+		record := pairedHostRecord(host)
 		i := slices.IndexFunc(response.Hosts, func(record hostRecord) bool {
-			return strings.EqualFold(record.field("label"), host.Label)
+			var endpoints []string
+			_ = json.Unmarshal(record["endpoints"], &endpoints)
+			return string(record["paired_here"]) != "true" && slices.Contains(endpoints, host.Endpoint()) ||
+				strings.EqualFold(record.field("label"), host.Label)
 		})
 		if i >= 0 {
 			response.Hosts[i] = record
@@ -111,6 +107,39 @@ func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
 		}
 	}
 	return response.Hosts, nil
+}
+
+func pairedHostRecord(host devicepair.Host) hostRecord {
+	record := hostRecord{}
+	record.set("id", host.ID)
+	record.set("label", host.Label)
+	addresses := host.Endpoints
+	if len(addresses) == 0 {
+		addresses = []string{host.Endpoint()}
+	}
+	record.set("endpoints", addresses)
+	record.set("source", "stored")
+	record.set("paired_here", true)
+	if host.AddedFrom != "" {
+		record.set("added_from", host.AddedFrom)
+	}
+	if host.Icon != "" {
+		record.set("icon", host.Icon)
+	}
+	return record
+}
+
+func (t *endpoint) syncPairedLabel(cmd *cobra.Command, root, label string) error {
+	hosts, err := devicepair.ListHosts(root)
+	if err != nil {
+		return err
+	}
+	for _, host := range hosts {
+		if strings.EqualFold(host.Label, label) {
+			return t.syncPairedHost(cmd, root, pairedHostRecord(host), false)
+		}
+	}
+	return os.ErrNotExist
 }
 
 func socketExists(path string) bool {
@@ -129,7 +158,7 @@ func renderHosts(out io.Writer, items []hostRecord) error {
 		var endpoints []string
 		_ = json.Unmarshal(item["endpoints"], &endpoints)
 		for i, endpoint := range endpoints {
-			if strings.HasPrefix(endpoint, "pair://") {
+			if strings.HasPrefix(endpoint, "pair://") && string(item["paired_here"]) == "true" {
 				endpoints[i] = "paired with this device"
 			}
 		}
@@ -215,13 +244,33 @@ func (t *endpoint) hostsEdit(cmd *cobra.Command, selector, label, icon string, e
 					}
 				}
 			}
-			return devicepair.EditHost(root, host.field("label"), label, newIcon, replacement)
+			if err := devicepair.EditHost(root, host.field("label"), label, newIcon, replacement); err != nil {
+				return err
+			}
+			return t.syncPairedLabel(cmd, root, label)
 		}
 		if !cmd.Flags().Changed("icon") {
 			icon = host.field("icon")
 		}
-		if err := t.hostsAdd(cmd, label, endpoints, icon); err != nil {
-			return err
+		home, err := t.homeConnectConfig()
+		if err != nil {
+			return t.homeError(err)
+		}
+		if home.Endpoint != "" && t.server == "" {
+			host.set("label", label)
+			host.set("endpoints", endpoints)
+			if icon == "" {
+				delete(host, "icon")
+			} else {
+				host.set("icon", icon)
+			}
+			if err := t.syncPairedHost(cmd, root, host, false); err != nil {
+				return err
+			}
+		} else {
+			if err := t.hostsAdd(cmd, label, endpoints, icon); err != nil {
+				return err
+			}
 		}
 		return removeClientPairing(cmd, root, host.field("label"), false)
 	}
@@ -255,6 +304,9 @@ func (t *endpoint) hostsRemove(cmd *cobra.Command, label string) error {
 	if pairedHostAddress(host) != "" {
 		root, err := serverStateRoot("")
 		if err != nil {
+			return err
+		}
+		if err := t.syncPairedHost(cmd, root, host, true); err != nil {
 			return err
 		}
 		return removeClientPairing(cmd, root, host.field("label"), true)

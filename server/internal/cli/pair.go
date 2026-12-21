@@ -39,10 +39,10 @@ func (t *endpoint) newPairCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return joinPairedServer(cmd, strings.TrimSpace(string(data)), name)
+				return t.joinPairedServer(cmd, strings.TrimSpace(string(data)), name)
 			}
 			if len(args) == 1 {
-				return joinPairedServer(cmd, args[0], name)
+				return t.joinPairedServer(cmd, args[0], name)
 			}
 			return local.pairOpen(cmd, name, noWait, asJSON)
 		}}
@@ -96,7 +96,7 @@ func (t *endpoint) pairEndpoint() endpoint {
 	return local
 }
 
-func joinPairedServer(cmd *cobra.Command, link, label string) error {
+func (t *endpoint) joinPairedServer(cmd *cobra.Command, link, label string) error {
 	if err := devicepolicy.Current().AllowPairing(); err != nil {
 		return fmt.Errorf("pairing is turned off by this machine's device policy: %w", err)
 	}
@@ -109,6 +109,9 @@ func joinPairedServer(cmd *cobra.Command, link, label string) error {
 		return err
 	})
 	if err != nil {
+		return err
+	}
+	if err := t.syncPairedLabel(cmd, root, peer.Label); err != nil {
 		return err
 	}
 	target := endpoint{server: peer.Label}

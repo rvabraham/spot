@@ -43,6 +43,10 @@ func ValidHostEndpoint(endpoint string) bool {
 		return false
 	}
 	if strings.Contains(endpoint, "://") {
+		if id, ok := strings.CutPrefix(endpoint, "pair://"); ok {
+			_, err := hex.DecodeString(id)
+			return len(id) == 32 && err == nil && strings.ToLower(id) == id
+		}
 		u, err := url.Parse(endpoint)
 		if err == nil && u.Scheme == "unix" {
 			return u.Host == "" && u.User == nil && filepath.IsAbs(u.Path) && u.RawQuery == "" && u.Fragment == ""

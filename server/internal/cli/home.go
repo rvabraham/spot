@@ -29,6 +29,8 @@ type homeJSONOutput struct {
 	Config    json.RawMessage `json:"config,omitempty"`
 }
 
+var errHomeUnreachable = errors.New("home is not reachable")
+
 func (t *endpoint) newHomeCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{Use: "home", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -85,7 +87,7 @@ func (t *endpoint) callHostsStore(cmd *cobra.Command, home homeJSONRecord, metho
 	return requestWithTimeout(cmd.Context(), t.timeout, method, func(ctx context.Context) (json.RawMessage, error) {
 		client, err := t.openControl(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("connecting to home: %w", err)
+			return nil, fmt.Errorf("%w: %w", errHomeUnreachable, err)
 		}
 		defer client.Close()
 		if home.HostID != "" {

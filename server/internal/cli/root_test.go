@@ -13,11 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/session"
+	"github.com/spf13/cobra"
 )
 
 func TestAppRun(t *testing.T) {
@@ -212,6 +214,68 @@ func TestHostsUseConfiguredHome(t *testing.T) {
 	}
 	if got := must(first, "-S", srv.URL, "hosts", "--json"); got != "[]\n" {
 		t.Fatalf("unexpected mutation: %s", got)
+	}
+}
+
+func TestPairedHostsReplayWhenHomeReturns(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	store.SetUnixStatus("/fixture", "fixture-home")
+	var offline atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	app := App{IO: IO{Stdout: &out}}
+	if err := app.Run(t.Context(), "spot", []string{"home", "set", srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	cmd.SetErr(&out)
+	target := endpoint{timeout: time.Second}
+	root := filepath.Join(state, "spot")
+	host := hostRecord{}
+	id := "0102030405060708090a0b0c0d0e0f10"
+	host.set("id", id)
+	host.set("label", "Workshop")
+	host.set("endpoints", []string{"pair://" + id, "https://workshop.example"})
+	host.set("added_from", "desk")
+	offline.Store(true)
+	out.Reset()
+	if err := target.syncPairedHost(cmd, root, host, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "home is not reachable, so this machine holds the change. It will be sent to home the next time spot hosts can reach it.\n" {
+		t.Fatalf("offline notice: %q", got)
+	}
+	offline.Store(false)
+	out.Reset()
+	if err := app.Run(t.Context(), "spot", []string{"hosts", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var hosts []hostRecord
+	if err := json.Unmarshal(out.Bytes(), &hosts); err != nil || len(hosts) != 1 ||
+		hosts[0].field("label") != "Workshop" || hosts[0].field("added_from") != "desk" ||
+		string(hosts[0]["endpoints"]) != string(host["endpoints"]) {
+		t.Fatalf("unexpected replayed host: %s (%v)", out.String(), err)
+	}
+	home, err := target.homeConnectConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := os.ReadDir(pairedHostChangesDir(root, home)); err != nil || len(pending) != 0 {
+		t.Fatalf("successful change was not cleared: %v, %v", pending, err)
 	}
 }
 
