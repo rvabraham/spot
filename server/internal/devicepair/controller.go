@@ -250,8 +250,12 @@ func (c *Controller) PairingOpen(_ context.Context, name string) (server.ServerP
 func (c *Controller) PairingClose(context.Context) (server.ServerPairingStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.expireLocked()
+	state := c.statusLocked().State
 	c.closeInvitationLocked()
-	return c.statusLocked(), nil
+	status := c.statusLocked()
+	status.State = state
+	return status, nil
 }
 
 func (c *Controller) PairingConfirm(_ context.Context, selector string) (server.ServerPairingStatus, error) {

@@ -93,7 +93,7 @@ func TestTailscaleCommands(t *testing.T) {
 	if out, err := run("", "off"); err != nil || out != "tailscale: disabled\n" {
 		t.Fatalf("disable: got %q, error: %v", out, err)
 	}
-	if out, err := run("", "pair", "--json"); err != nil || strings.TrimSpace(out) != `{"url":"https://demo.tail.test"}` {
+	if out, err := run("", "pair", "--json"); err != nil || out != "{\n  \"url\": \"https://demo.tail.test\"\n}\n" {
 		t.Fatalf("pair: got %q, error: %v", out, err)
 	}
 	if out, err := run("", "pair"); err != nil || !strings.Contains(out, "▀") || !strings.Contains(out, "https://demo.tail.test") {

@@ -83,3 +83,18 @@ func TestPairingConfirmationAndRevocation(t *testing.T) {
 		t.Fatalf("remove: %+v, %v", got, err)
 	}
 }
+
+func TestPairingCloseReportsPreviousState(t *testing.T) {
+	c, err := New(t.Context(), t.TempDir(), nil, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.invite, c.until = "test-invitation", time.Now().Add(time.Minute)
+	closed, err := c.PairingClose(t.Context())
+	if err != nil || closed.State != "on" || !closed.OpenUntil.IsZero() {
+		t.Fatalf("close returned %+v, %v", closed, err)
+	}
+	if status := c.PairingStatus(); status.State != "off" || !status.OpenUntil.IsZero() {
+		t.Fatalf("closed pairing status: %+v", status)
+	}
+}

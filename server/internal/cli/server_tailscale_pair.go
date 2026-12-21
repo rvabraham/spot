@@ -61,7 +61,9 @@ func pairingURL(status tailscaleStatus, invocation string) (string, error) {
 }
 
 func writePairingJSON(out io.Writer, address string) error {
-	return json.NewEncoder(out).Encode(struct {
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(struct {
 		URL string `json:"url"`
 	}{address})
 }
