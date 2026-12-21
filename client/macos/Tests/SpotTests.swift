@@ -637,6 +637,11 @@ final class SpotTests: HelperOwningTestCase {
         for invalid in ["0", "65536", "server:0", "ssh://username@server", "-bad name:7"] {
             XCTAssertNil(SSHForwardTarget(invalid), invalid)
         }
+        XCTAssertEqual(SSHForwardTarget.remoteWebLink("http://LOCALHOST:8080/test")?.port, 8080)
+        XCTAssertEqual(SSHForwardTarget.remoteWebLink("http://[::1]:8080/test")?.port, 8080)
+        for invalid in ["http://localhost.example.com:8080", "http://localhost@example.com:8080", "file://localhost/tmp"] {
+            XCTAssertNil(SSHForwardTarget.remoteWebLink(invalid), invalid)
+        }
     }
 
     func testShortcutTranslationUsesLayoutCharactersAndPositionalFallbacks() {
@@ -1957,6 +1962,38 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { workspace.portForwards.isEmpty }
         XCTAssertEqual(try fetchForward().0, 7)
         let pane = try XCTUnwrap(workspace.activePane)
+        let surface = try XCTUnwrap(pane.surface)
+        let link = "http://localhost:\(remotePort)/first?x=1"
+        try surface.append(Data("\u{1b}[2J\u{1b}[H(\(link)).\r\n\u{1b}]8;;\(link)\u{7}open\u{1b}]8;;\u{7}".utf8))
+        XCTAssertEqual(surface.webLink(column: 2, row: 0), link)
+        XCTAssertNil(surface.webLink(column: 0, row: 0))
+        XCTAssertEqual(surface.webLink(column: 2, row: 1), link)
+        let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 500, height: 200))
+        view.surface = surface
+        view.padding = .zero
+        var opened: [URL] = []
+        var clicked: [String] = []
+        view.openRemoteLink = { link in
+            clicked.append(link)
+            workspace.openRemoteLink(link) { opened.append($0) }
+        }
+        for flags: NSEvent.ModifierFlags in [[], .command] {
+            let location = view.convert(NSPoint(x: 10, y: 2), to: nil)
+            let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: flags,
+                                                       timestamp: 0, windowNumber: 0, context: nil,
+                                                       eventNumber: 0, clickCount: 1, pressure: 1))
+            view.mouseDown(with: click)
+            XCTAssertEqual(clicked, flags.isEmpty ? [] : [link])
+        }
+        waitFor { opened.count == 1 }
+        XCTAssertEqual(opened.first?.path, "/first")
+        XCTAssertEqual(opened.first?.query, "x=1")
+        XCTAssertEqual(opened.first?.host, "localhost")
+        XCTAssertEqual(opened.first?.port, Int(try XCTUnwrap(workspace.portForwards.first).localPort))
+        workspace.openRemoteLink("http://127.0.0.1:\(remotePort)/second") { opened.append($0) }
+        XCTAssertEqual(opened.last?.path, "/second")
+        XCTAssertEqual(opened.first?.port, opened.last?.port)
+        XCTAssertEqual(workspace.portForwards.count, 1)
         workspace.terminal("write", pane: pane.id, args: ["data": "printf '%s%s\\n' SPOT_SSH_ REMOTE_OUTPUT\n"])
         waitFor {
             var text = ""
@@ -2895,6 +2932,17 @@ final class SpotTests: HelperOwningTestCase {
             XCTAssertFalse(workspace.palette)
             creditPaletteEffects(action)
         }
+        let volume = "client.setting.notifications.activity.sound_volume"
+        XCTAssertTrue(workspace.perform(volume, value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: NotificationPreference.volume))
+        XCTAssertTrue(workspace.perform(volume, value: "increase 2", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: NotificationPreference.volume), 0.75)
+        XCTAssertFalse(workspace.perform(volume, value: "increase 1.5", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: NotificationPreference.volume), 0.75)
+        XCTAssertTrue(workspace.perform(volume, value: "decrease 1", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: NotificationPreference.volume), 0.625)
+        XCTAssertTrue(workspace.perform(volume, value: "decrease 100", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: NotificationPreference.volume), 0)
         let icons = "client.setting.interface.tabs.count"
         XCTAssertFalse(workspace.perform(icons, value: "2.5", preferences: defaults))
         XCTAssertTrue(workspace.perform(icons, value: "8", preferences: defaults))

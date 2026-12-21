@@ -109,6 +109,13 @@ struct SSHForwardTarget: Equatable {
         url.port = Int(port)
         return url.url
     }
+
+    static func remoteWebLink(_ link: String) -> Self? {
+        guard let url = URLComponents(string: link), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = url.host?.lowercased(),
+              ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host) else { return nil }
+        return Self(link)
+    }
 }
 
 private extension UInt8 {

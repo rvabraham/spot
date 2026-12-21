@@ -209,6 +209,50 @@ final class TerminalSurface {
         return (Int(columns), Int(rows))
     }
 
+    private static let webURL = #/https?://[^\s<>"`]+/#.ignoresCase()
+
+    func webLink(column: Int, row: Int) -> String? {
+        guard let terminal, let grid = gridSize,
+              (0..<grid.columns).contains(column), (0..<grid.rows).contains(row) else { return nil }
+        func reference(_ x: Int) -> GhosttyGridRef? {
+            var point = GhosttyPoint()
+            point.tag = GHOSTTY_POINT_TAG_VIEWPORT
+            point.value.coordinate = GhosttyPointCoordinate(x: UInt16(x), y: UInt32(row))
+            var ref = GhosttyGridRef()
+            return ghostty_terminal_grid_ref(terminal, point, &ref) == GHOSTTY_SUCCESS ? ref : nil
+        }
+        var length = 0
+        if var ref = reference(column),
+           ghostty_grid_ref_hyperlink_uri(&ref, nil, 0, &length) == GHOSTTY_OUT_OF_SPACE, length > 0 {
+            var bytes = [UInt8](repeating: 0, count: length)
+            if ghostty_grid_ref_hyperlink_uri(&ref, &bytes, bytes.count, &length) == GHOSTTY_SUCCESS {
+                return String(decoding: bytes.prefix(length), as: UTF8.self)
+            }
+        }
+
+        var line = ""
+        var clickOffset = 0
+        var codepoints = [UInt32](repeating: 0, count: 8)
+        for x in 0..<grid.columns {
+            if x == column { clickOffset = line.utf8.count }
+            guard var ref = reference(x),
+                  ghostty_grid_ref_graphemes(&ref, &codepoints, codepoints.count, &length) == GHOSTTY_SUCCESS, length > 0 else {
+                line.append(" ")
+                continue
+            }
+            for scalar in codepoints.prefix(length).compactMap(Unicode.Scalar.init) {
+                line.unicodeScalars.append(scalar)
+            }
+        }
+        for match in line.matches(of: Self.webURL) {
+            let raw = match.output
+            let link = raw.reversed().drop(while: { ".,;!)]}".contains($0) }).reversed()
+            let start = line[..<match.range.lowerBound].utf8.count
+            if (start..<(start + String(link).utf8.count)).contains(clickOffset) { return String(link) }
+        }
+        return nil
+    }
+
     var findResult: (position: Int, total: Int) {
         guard let search else { return (0, 0) }
         var total = 0, index = 0

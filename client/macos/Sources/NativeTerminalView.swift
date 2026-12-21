@@ -98,6 +98,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker
         view.input = { [weak workspace] in workspace?.terminal("write", pane: pane.id, args: ["data": $0]) }
         view.focus = { [weak workspace] in workspace?.focus(pane.id) }
+        view.openRemoteLink = workspace.canForwardPort ? { [weak workspace] in workspace?.openRemoteLink($0) } : nil
         view.resize = { [weak workspace, weak pane] geometry in
             guard let pane, pane.resized(geometry) else { return }
             workspace?.terminal("resize", pane: pane.id, args: geometry)
@@ -174,6 +175,7 @@ final class PlatformRenderView: NSView {
     var smoothResizing = true
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
+    var openRemoteLink: ((String) -> Void)?
     var resize: (([String: Int]) -> Void)?
     var observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)?
     var wantsFocus = false {
@@ -417,6 +419,16 @@ final class PlatformRenderView: NSView {
     override func mouseDown(with event: NSEvent) {
         focus?()
         window?.makeFirstResponder(self)
+        if event.clickCount == 1, event.modifierFlags.contains(.command), let openRemoteLink {
+            let location = convert(event.locationInWindow, from: nil)
+            let scale = window?.backingScaleFactor ?? 1
+            let cell = cellPixels(scale: scale)
+            let x = (location.x - padding.width) * scale / cell.width
+            let y = (location.y - padding.height) * scale / cell.height
+            if x >= 0, y >= 0, let link = surface?.webLink(column: Int(x), row: Int(y)) {
+                openRemoteLink(link)
+            }
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {

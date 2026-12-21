@@ -830,15 +830,29 @@ final class Workspace: ObservableObject {
     }
 
     func forwardPort(_ target: SSHForwardTarget) {
+        forwardPort(target, open: nil)
+    }
+
+    func openRemoteLink(_ link: String, open: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+        guard let target = SSHForwardTarget.remoteWebLink(link) else { return }
+        forwardPort(target, open: open)
+    }
+
+    private func forwardPort(_ target: SSHForwardTarget, open: ((URL) -> Void)?) {
         guard canForwardPort else { return }
-        if let existing = portForwards.first(where: { $0.target == target }) {
-            showPortForward(existing)
+        if let existing = portForwards.first(where: { $0.target.host == target.host && $0.target.port == target.port }),
+           let url = target.localURL(port: existing.localPort) {
+            showPortForward(SSHPortForward(localPort: existing.localPort, localURL: url, target: target))
+            open?(url)
             return
         }
         modifying = true
+        let connectionID = remoteConnection
         update(taking: { try $0.forwardPort(target) }, finish: { [weak self] forward in
-            self?.portForwards.append(forward)
-            self?.showPortForward(forward)
+            guard let self, self.remoteConnection == connectionID, self.reconnectingHost == nil else { return }
+            self.portForwards.append(forward)
+            self.showPortForward(forward)
+            open?(forward.localURL)
         })
     }
 
