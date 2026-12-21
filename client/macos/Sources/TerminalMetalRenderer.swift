@@ -63,6 +63,8 @@ final class TerminalMetalRenderer {
     private let queue: MTLCommandQueue
     private let backgroundPipeline: MTLRenderPipelineState
     private let textPipeline: MTLRenderPipelineState
+    private let imagePipeline: MTLRenderPipelineState
+    private let imageTextures = TerminalImageTextures()
     private let compositor: TerminalFrameCompositor
     private var liveScene: MTLTexture?
     private var previousScene: (texture: MTLTexture, started: CFTimeInterval)?
@@ -89,6 +91,9 @@ final class TerminalMetalRenderer {
         color.sourceAlphaBlendFactor = .one
         color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         textPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = library.makeFunction(name: "image_vertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "image_fragment")
+        imagePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         compositor = try TerminalFrameCompositor(device: device, pixelFormat: pixelFormat)
     }
 
@@ -228,6 +233,33 @@ final class TerminalMetalRenderer {
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
             throw SpotError.message("Could not encode terminal backgrounds")
         }
+        imageTextures.beginFrame(surface: surface)
+        var placements: [TerminalSurface.ImagePlacement] = []
+        surface?.forEachImage { placements.append($0) }
+        imageTextures.retainVisible(Set(placements.map(\.id)))
+        func drawImages(layer: GhosttyImageLayer) {
+            let images = placements.filter { $0.layer == layer }
+            guard !images.isEmpty else { return }
+            encoder.setRenderPipelineState(imagePipeline)
+            var screen = SIMD2(Float(target.width), Float(target.height))
+            encoder.setVertexBytes(&screen, length: MemoryLayout.size(ofValue: screen), index: 2)
+            for image in images {
+                guard image.size.width > 0, image.size.height > 0,
+                      let texture = imageTextures.texture(for: image, device: device) else { continue }
+                var destination = SIMD4(Float(origin.x + image.cell.x * cellSize.width + image.offset.x),
+                                        Float(origin.y + image.cell.y * cellSize.height + image.offset.y),
+                                        Float(image.size.width), Float(image.size.height))
+                var source = SIMD4(Float(image.source.minX) / Float(texture.width),
+                                   Float(image.source.minY) / Float(texture.height),
+                                   Float(image.source.width) / Float(texture.width),
+                                   Float(image.source.height) / Float(texture.height))
+                encoder.setVertexBytes(&destination, length: MemoryLayout.size(ofValue: destination), index: 0)
+                encoder.setVertexBytes(&source, length: MemoryLayout.size(ofValue: source), index: 1)
+                encoder.setFragmentTexture(texture, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
+        }
+        drawImages(layer: GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND)
         if !cells.isEmpty {
             guard let instanceBuffer = cells.withUnsafeBytes({ bytes in
                 bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count) }
@@ -241,6 +273,7 @@ final class TerminalMetalRenderer {
             encoder.setVertexBytes(&targetSize, length: MemoryLayout.size(ofValue: targetSize), index: 1)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: cells.count)
         }
+        drawImages(layer: GHOSTTY_IMAGE_LAYER_BELOW_TEXT)
         if !text.isEmpty {
             var uniforms = TextUniforms(screen: SIMD2(Float(target.width), Float(target.height)),
                                         cell: SIMD2(Float(cellSize.width), Float(cellSize.height)),
@@ -262,6 +295,7 @@ final class TerminalMetalRenderer {
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
             }
         }
+        drawImages(layer: GHOSTTY_IMAGE_LAYER_ABOVE_TEXT)
         encoder.endEncoding()
         return command
     }
@@ -297,6 +331,23 @@ final class TerminalMetalRenderer {
 
         fragment float4 cell_background_fragment(BackgroundVertex in [[stage_in]]) {
             return in.color;
+        }
+
+        struct ImageVertex {
+            float4 position [[position]];
+            float2 uv;
+        };
+
+        vertex ImageVertex image_vertex(uint corner [[vertex_id]], constant float4 &dst [[buffer(0)]],
+                                        constant float4 &src [[buffer(1)]], constant float2 &screen [[buffer(2)]]) {
+            float2 point = float2(corner & 1, corner >> 1);
+            float2 pixel = (dst.xy + point * dst.zw) / screen;
+            return {float4(pixel * float2(2, -2) + float2(-1, 1), 0, 1), src.xy + point * src.zw};
+        }
+
+        fragment float4 image_fragment(ImageVertex in [[stage_in]], texture2d<float> texture [[texture(0)]]) {
+            constexpr sampler filter(coord::normalized, address::clamp_to_edge, filter::linear);
+            return texture.sample(filter, in.uv);
         }
 
         struct TextInstance {

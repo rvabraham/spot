@@ -322,5 +322,21 @@ final class SpotTests: XCTestCase {
                                                       focused: false, blinkVisible: false)
         XCTAssertNotEqual(pixel(18, 2, in: unfocused), [0, 0, 0, 255])
         XCTAssertEqual(pixel(20, 5, in: unfocused), [0, 0, 0, 255])
+
+        let resize = "\u{1b}_rex1;\(stream.nonce);{\"type\":\"resize\",\"cols\":4,\"rows\":2,\"cell_width_px\":8,\"cell_height_px\":8}\u{1b}\\"
+        let place = "\u{1b}[?25l\u{1b}[H\u{1b}_Ga=T,f=24,s=1,v=1,c=1,r=1,i=42,q=2;AP8A\u{1b}\\"
+        try surface.append(Data((resize + place).utf8))
+        let kittyFrame = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
+                                                       cellSize: CGSize(width: 8, height: 8), fontSize: 12,
+                                                       origin: CGPoint(x: 2, y: 2), foreground: .white, background: .black)
+        XCTAssertEqual(pixel(5, 5, in: kittyFrame), [0, 255, 0, 255])
+        let pngPlace = "\u{1b}[1;2H\u{1b}_Ga=T,f=100,c=1,r=1,i=43,q=2;" +
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==" +
+            "\u{1b}\\"
+        try surface.append(Data(pngPlace.utf8))
+        let pngFrame = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
+                                                      cellSize: CGSize(width: 8, height: 8), fontSize: 12,
+                                                      origin: CGPoint(x: 2, y: 2), foreground: .white, background: .black)
+        XCTAssertEqual(pixel(13, 5, in: pngFrame), [255, 0, 0, 255])
     }
 }

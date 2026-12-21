@@ -2,10 +2,22 @@ import AppKit
 import Foundation
 
 final class TerminalSurface {
+    struct ImagePlacement {
+        let id: UInt32
+        let generation: UInt64
+        let layer: GhosttyImageLayer
+        let cell: CGPoint
+        let offset: CGPoint
+        let size: CGSize
+        let source: CGRect
+        let image: GhosttyKittyGraphicsImage
+    }
+
     private var terminal: GhosttyTerminal?
     private var render: GhosttyRenderState?
     private var iterator: GhosttyRenderStateRowIterator?
     private var cells: GhosttyRenderStateRowCells?
+    private var images: GhosttyRenderStateImageIterator?
     private var stream = Data()
     private var snapshotOffset = 10
     private let controlPrefix: Data
@@ -14,14 +26,17 @@ final class TerminalSurface {
     private(set) var childExited = false
 
     init(nonce: UInt64, onChange: @escaping () -> Void) {
+        _ = TerminalImageDecoder.install
         controlPrefix = Data("\u{1b}_rex1;\(nonce);".utf8)
         self.onChange = onChange
         ghostty_render_state_new(nil, &render)
         ghostty_render_state_row_iterator_new(nil, &iterator)
         ghostty_render_state_row_cells_new(nil, &cells)
+        ghostty_render_state_image_iterator_new(nil, &images)
     }
 
     deinit {
+        if let images { ghostty_render_state_image_iterator_free(images) }
         if let cells { ghostty_render_state_row_cells_free(cells) }
         if let iterator { ghostty_render_state_row_iterator_free(iterator) }
         if let render { ghostty_render_state_free(render) }
@@ -79,6 +94,10 @@ final class TerminalSurface {
                     defer { ghostty_snapshot_decoder_free(decoder) }
                     guard ghostty_snapshot_decoder_decode(decoder, &terminal) == GHOSTTY_SUCCESS, terminal != nil else {
                         throw SpotError.message("Ghostty rejected the terminal snapshot")
+                    }
+                    if let terminal {
+                        var storageLimit: UInt64 = 64 * 1024 * 1024
+                        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &storageLimit)
                     }
                 }
                 discard(end)
@@ -160,6 +179,40 @@ final class TerminalSurface {
         guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_CURSOR, &info) == GHOSTTY_SUCCESS,
               info.viewport_has_value, info.visible else { return nil }
         return info
+    }
+
+    func forEachImage(_ draw: (ImagePlacement) -> Void) {
+        guard let terminal, let render, let images else { return }
+        var iterator: GhosttyRenderStateImageIterator? = images
+        var graphics: GhosttyKittyGraphics?
+        guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR, &iterator) == GHOSTTY_SUCCESS,
+              ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, &graphics) == GHOSTTY_SUCCESS,
+              let graphics else { return }
+        func read<T>(_ key: GhosttyRenderStateImageData, _ initial: T) -> T {
+            var value = initial
+            withUnsafeMutablePointer(to: &value) { _ = ghostty_render_state_image_get(images, key, $0) }
+            return value
+        }
+        while ghostty_render_state_image_iterator_next(images) {
+            guard read(GHOSTTY_RENDER_STATE_IMAGE_DATA_PROTOCOL, GHOSTTY_IMAGE_PROTOCOL_KITTY) == GHOSTTY_IMAGE_PROTOCOL_KITTY
+            else { continue }
+            let id = read(GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID, UInt32(0))
+            guard let image = ghostty_kitty_graphics_image(graphics, id) else { continue }
+            func pixels(_ key: GhosttyRenderStateImageData) -> CGFloat { CGFloat(read(key, UInt32(0))) }
+            draw(ImagePlacement(id: id, generation: read(GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_GENERATION, UInt64(0)),
+                                layer: read(GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER, GHOSTTY_IMAGE_LAYER_BELOW_TEXT),
+                                cell: CGPoint(x: CGFloat(read(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_COL, Int32(0))),
+                                              y: CGFloat(read(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW, Int32(0)))),
+                                offset: CGPoint(x: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_X),
+                                                y: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_Y)),
+                                size: CGSize(width: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_WIDTH),
+                                             height: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_HEIGHT)),
+                                source: CGRect(x: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_X),
+                                               y: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_Y),
+                                               width: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_WIDTH),
+                                               height: pixels(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_HEIGHT)),
+                                image: image))
+        }
     }
 
     var cursorColor: NSColor? {
