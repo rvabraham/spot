@@ -6,7 +6,35 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rvabraham/spot/server/internal/server"
 )
+
+func TestPairingApprovalPrompt(t *testing.T) {
+	request := server.ServerPairingRequest{Name: "workspace", Code: "123 456"}
+	want := "\n\"workspace\" asks to pair. It shows the code 123 456.\nAllow it only if your device shows the same code. Allow? [y/N] "
+	if got := pairingApprovalPrompt(request); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestPairingActionDevice(t *testing.T) {
+	status := server.ServerPairingStatus{
+		Request: server.ServerPairingRequest{DeviceID: "pending", Name: "workspace", Code: "123 456"},
+		Devices: []server.ServerPairingDevice{{ID: "abc1", Name: "studio"}, {ID: "abc2", Name: "laptop"}},
+	}
+	for _, tc := range []struct{ action, selector, want string }{
+		{"confirm", "123456", "pending"},
+		{"reject", "123 456", "pending"},
+		{"confirm", "123 457", ""},
+		{"remove", "studio", "abc1"},
+		{"remove", "abc", ""},
+	} {
+		if got := pairingActionDevice(status, tc.action, tc.selector).ID; got != tc.want {
+			t.Errorf("%s %q: got %q, want %q", tc.action, tc.selector, got, tc.want)
+		}
+	}
+}
 
 func TestNetworkCommandDiagnostics(t *testing.T) {
 	for _, tc := range []struct {

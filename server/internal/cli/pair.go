@@ -123,7 +123,7 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Scan this code with Spot on another device, or run:\n\n%s\n  spot pair %s\n", qr, shellQuote(invite.Link)); err != nil {
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Scan this code with Spot on the other device:\n\n%s\nOr run this there:\n\n  spot pair %s\n\nWaiting for a device to ask. Press Ctrl-C to stop.\n", qr, shellQuote(invite.Link)); err != nil {
 		return err
 	}
 	defer func() {
@@ -149,7 +149,7 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 		if status.Request.DeviceID == "" {
 			continue
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Device: %s\nCode: %s\nDoes the code match? [y/N] ", status.Request.Name, status.Request.Code); err != nil {
+		if _, err := fmt.Fprint(cmd.OutOrStdout(), pairingApprovalPrompt(status.Request)); err != nil {
 			return err
 		}
 		input := make(chan string, 1)
@@ -168,6 +168,10 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 		}
 	}
 	return nil
+}
+
+func pairingApprovalPrompt(request server.ServerPairingRequest) string {
+	return fmt.Sprintf("\n%q asks to pair. It shows the code %s.\nAllow it only if your device shows the same code. Allow? [y/N] ", request.Name, request.Code)
 }
 
 func (t *endpoint) pairStatus(cmd *cobra.Command) (server.ServerPairingStatus, error) {
@@ -230,6 +234,17 @@ func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSO
 		return w.Flush()
 	}
 	var input any = struct{}{}
+	var device server.ServerPairingDevice
+	if !asJSON && action != "close" {
+		status, err := t.pairStatus(cmd)
+		if err != nil {
+			return err
+		}
+		device = pairingActionDevice(status, action, selector)
+		if device.ID != "" {
+			selector = device.ID
+		}
+	}
 	if selector != "" {
 		input = map[string]string{"device_id": selector}
 	}
@@ -240,8 +255,40 @@ func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSO
 	if asJSON {
 		return renderAPIJSON(out, raw, true)
 	}
+	if device.ID != "" {
+		switch action {
+		case "confirm":
+			_, err = fmt.Fprintf(out, "Paired %q, ID %.12s.\n", device.Name, device.ID)
+		case "reject":
+			_, err = fmt.Fprintf(out, "Turned away %q. The link still works for another device.\n", device.Name)
+		case "remove":
+			_, err = fmt.Fprintf(out, "Unpaired %q, ID %.12s.\n", device.Name, device.ID)
+		}
+		return err
+	}
 	_, err = fmt.Fprintln(out, map[string]string{
 		"close": "The pairing link no longer works.", "confirm": "Device paired.", "reject": "Device rejected.", "remove": "Device unpaired.",
 	}[action])
 	return err
+}
+
+func pairingActionDevice(status server.ServerPairingStatus, action, selector string) server.ServerPairingDevice {
+	if action != "remove" {
+		request := status.Request
+		if selector == request.DeviceID || strings.ReplaceAll(selector, " ", "") == strings.ReplaceAll(request.Code, " ", "") {
+			return server.ServerPairingDevice{ID: request.DeviceID, Name: request.Name}
+		}
+		return server.ServerPairingDevice{}
+	}
+	var match server.ServerPairingDevice
+	for _, device := range status.Devices {
+		if !strings.HasPrefix(device.ID, selector) && device.Name != selector {
+			continue
+		}
+		if match.ID != "" {
+			return server.ServerPairingDevice{}
+		}
+		match = device
+	}
+	return match
 }
