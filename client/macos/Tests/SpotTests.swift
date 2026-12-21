@@ -261,6 +261,13 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(GlobalShortcutSettings.titles(matching: "cmd+k").isEmpty)
     }
 
+    func testMuxTabContextMenuUsesRecordedShortcut() {
+        let action = "client.tab.mute"
+        XCTAssertNil(ShortcutPreferences.primaryChord(for: action, overrides: [:]))
+        let chord = ShortcutPreferences.primaryChord(for: action, overrides: ["\(action):#1": "ctrl+alt+shift+m"])
+        XCTAssertEqual(chord, "ctrl+alt+shift+m")
+    }
+
     func testShortcutOverridePersistsAndReplacesOnlyItsBinding() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -1219,6 +1226,36 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.perform("session.refresh"))
         waitFor { workspace.sessions.contains { $0.id == id && $0.label == "External session" } }
         creditPaletteEffects("session.refresh")
+
+        let activeSession = try XCTUnwrap(workspace.currentSession)
+        let originalPane = workspace.activePane
+        let originalTab = workspace.selection
+        var externalTabs: [String] = []
+        for index in 0..<12 {
+            let result = try control.request("session.new_window", [
+                "session_id": activeSession, "window_label": "Initial \(index)", "focus": false,
+                "layout": ["block": ["flavor": "com.superlogical.terminal.shell"]]
+            ])
+            externalTabs.append(try XCTUnwrap(result["window_id"] as? String))
+        }
+        for (index, tabID) in externalTabs.enumerated() {
+            _ = try control.request("session.set_window_label", [
+                "session_id": activeSession, "window_id": tabID, "label": "External tab \(index)"
+            ])
+        }
+        waitFor { externalTabs.enumerated().allSatisfy { index, tabID in
+            workspace.sidebarTabs.contains { $0.id == tabID && $0.title == "External tab \(index)" }
+        } }
+        XCTAssertEqual(workspace.selection, originalTab)
+        XCTAssertTrue(workspace.activePane === originalPane)
+        var destinations: [WorkspacePaletteDestination]?
+        workspace.loadPaletteDestinations { destinations = $0 }
+        waitFor { destinations != nil }
+        let found = try XCTUnwrap(destinations?.first { $0.matches(["External", "tab", "11"]) })
+        XCTAssertEqual(found.tab, externalTabs.last)
+        XCTAssertTrue(destinations?.contains { $0.tab == nil && $0.id == id && $0.matches(["external", "session"]) } == true)
+        workspace.openPaletteDestination(found)
+        XCTAssertEqual(workspace.selection, found.tab)
 
         workspace.showSessionPicker()
         workspace.newSession(label: "Picker session")
@@ -2468,7 +2505,18 @@ final class SpotTests: XCTestCase {
         waitFor { window.title == "Build tab - Build session" }
         waitFor { window.accessibilityTitle() == "Build tab - Build session" }
         waitFor { windowsMenu.items.contains { $0.title == "Build tab - Build session" } }
+        let pane = try XCTUnwrap(workspace.activePane)
+        workspace.beginPaneRename(pane)
+        XCTAssertEqual(workspace.rename?.currentTitle, "Build pane")
+        XCTAssertEqual(workspace.rename?.titleResult, "Restore Default Title")
+        workspace.submitRename()
+        waitFor { pane.title == pane.automaticTitle && pane.label.isEmpty }
         let tab = try XCTUnwrap(workspace.tab)
+        workspace.beginTabRename(tab, inline: false)
+        XCTAssertEqual(workspace.rename?.currentTitle, "Build tab")
+        XCTAssertEqual(workspace.rename?.titleResult, "Restore Default Title")
+        workspace.rename?.label = "New draft"
+        XCTAssertEqual(workspace.rename?.titleResult, "Rename to New draft")
         workspace.beginTabRename(tab, inline: true)
         XCTAssertTrue(workspace.rename?.inline == true && workspace.rename?.editsTab(tab.id) == true)
         workspace.submitRename(restoringDefault: true)
@@ -2476,6 +2524,15 @@ final class SpotTests: XCTestCase {
         waitFor { window.title == "zsh ~ - Build session" }
         waitFor { window.accessibilityTitle() == "zsh ~ - Build session" }
         waitFor { windowsMenu.items.contains { $0.title == "zsh ~ - Build session" } }
+        XCTAssertTrue(workspace.perform("client.tab.rename"))
+        workspace.rename?.label = "Temporary tab title"
+        workspace.submitRename()
+        waitFor { workspace.tab?.title == "Temporary tab title" }
+        XCTAssertTrue(workspace.perform("client.tab.rename"))
+        XCTAssertEqual(workspace.rename?.label, "")
+        workspace.submitRename()
+        waitFor { workspace.tab?.title == "zsh ~" }
+        print("SPOT_RESTORED_TITLES tab=\(workspace.tab?.title ?? "nil") pane=\(pane.title) window=\(window.title)")
         creditPaletteEffects("session.rename", "client.tab.rename", "pane.rename")
     }
 

@@ -135,19 +135,7 @@ struct SpotApp: App {
 
     private func menuShortcut(_ action: String, _ defaultChord: String) -> KeyboardShortcut? {
         let chord = ShortcutPreferences.overrides(from: shortcutOverrides)["\(action):\(defaultChord)"] ?? defaultChord
-        let pieces = chord.split(separator: "+")
-        guard let key = pieces.last else { return nil }
-        let special: [Substring: KeyEquivalent] = [
-            "enter": .return, "tab": .tab, "backspace": .delete,
-            "left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow,
-            "home": .home, "end": .end, "pageup": .pageUp, "pagedown": .pageDown
-        ]
-        guard let equivalent = special[key] ?? (key.count == 1 ? key.first.map { KeyEquivalent($0) } : nil)
-        else { return nil }
-        let flags: [Substring: EventModifiers] = ["cmd": .command, "ctrl": .control, "alt": .option, "shift": .shift]
-        return KeyboardShortcut(equivalent, modifiers: pieces.dropLast().reduce(into: []) {
-            if let flag = flags[$1] { $0.insert(flag) }
-        })
+        return WorkspaceView.keyboardShortcut(chord)
     }
 
     private func menuAction(_ title: String, _ action: String, shortcut: String? = nil) -> some View {
