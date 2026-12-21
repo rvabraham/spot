@@ -213,6 +213,7 @@ final class Workspace: ObservableObject {
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     var openNewWindow: (() -> Void)?
+    var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
     weak var window: NSWindow?
     private var starting = false
     private weak var sharedServerWorkspace: Workspace?
@@ -528,10 +529,21 @@ final class Workspace: ObservableObject {
     }
 
     func switchSession(_ id: String) {
+        switchSession(id, selecting: nil)
+    }
+
+    private func switchSession(_ id: String, selecting tab: String?) {
         guard !modifying else { return }
         guard id != currentSession else { sessionPicker = false; return }
         modifying = true
-        update(taking: { try $0.attach(id) }, finish: { [weak self] in self?.show($0) })
+        update(taking: { try $0.attach(id) }, finish: { [weak self] in
+            guard let self else { return }
+            self.show($0)
+            if let tab {
+                self.select(tab)
+                self.window?.makeKeyAndOrderFront(nil)
+            }
+        })
     }
 
     func cycleSession(_ delta: Int) {
@@ -596,6 +608,21 @@ final class Workspace: ObservableObject {
         guard event["type"] as? String == "block_event",
               let payload = data["payload"] as? ControlConnection.Object else { return }
         switch data["name"] as? String {
+        case "desktop_notification":
+            guard currentSession == sessionID,
+                  let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
+                  let title = payload["title"] as? String else { return }
+            let body = payload["body"] as? String ?? ""
+            let host = currentRemoteHost
+            deliverTerminalNotification?(title, body.isEmpty ? tab.title : body) { [weak self] in
+                guard let self, self.currentRemoteHost == host else { return }
+                if self.currentSession == sessionID {
+                    self.select(tab.id)
+                    self.window?.makeKeyAndOrderFront(nil)
+                } else {
+                    self.switchSession(sessionID, selecting: tab.id)
+                }
+            }
         case "program_status_changed":
             guard let record = payload["record"] as? ControlConnection.Object,
                   let item = TerminalActivity(record, session: sessionID, block: block) else { return }

@@ -1386,6 +1386,39 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalNotificationFallsBackToOriginatingTabTitleAndActivatesIt() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        var notifications: [(title: String, body: String, activate: () -> Void)] = []
+        workspace.deliverTerminalNotification = { notifications.append(($0, $1, $2)) }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let origin = try XCTUnwrap(workspace.tab)
+        let pane = try XCTUnwrap(workspace.activePane)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 && workspace.selection != origin.id }
+
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]777;notify;Title only;\\007'\r"])
+        waitFor { notifications.count == 1 }
+        let notice = try XCTUnwrap(notifications.first)
+        XCTAssertEqual(notice.title, "Title only")
+        XCTAssertEqual(notice.body, origin.title)
+        XCTAssertNotEqual(workspace.selection, origin.id)
+        notice.activate()
+        XCTAssertEqual(workspace.selection, origin.id)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]777;notify;Title;Explicit body\\007'\r"])
+        waitFor { notifications.count == 2 }
+        XCTAssertEqual(notifications.last?.body, "Explicit body")
+    }
+
+    @MainActor
     func testPaletteTerminalInputUsesPrivatePane() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spot palette's " + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
