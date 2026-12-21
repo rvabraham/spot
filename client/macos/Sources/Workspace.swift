@@ -218,6 +218,7 @@ final class Workspace: ObservableObject {
     var openSettings: ((SettingsDestination) -> Void)?
     var openNewWindow: (() -> Void)?
     var toggleQuickTerminal: (() -> Void)?
+    var appUpdates: AppUpdates?
     var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
     var deliverActivityEffects: ((ActivityNotificationEvent) -> Void)?
     @Published var terminalNotice: TerminalNotice?

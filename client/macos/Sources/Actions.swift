@@ -158,6 +158,12 @@ extension Workspace {
             return openNewWindow != nil && currentSession != nil
         case "client.quick_terminal.toggle":
             return toggleQuickTerminal != nil
+        case "client.update.check":
+            return appUpdates?.canCheck == true
+        case "client.update.status":
+            return appUpdates != nil
+        case "client.update.accept", "client.update.accept_when_idle", "client.update.install":
+            return appUpdates?.canInstall == true
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
              "client.debug.copy",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
@@ -200,6 +206,17 @@ extension Workspace {
         }
         switch action {
         case "client.quick_terminal.toggle": toggleQuickTerminal?()
+        case "client.update.check":
+            guard appUpdates?.check(quiet: true) == true else { return false }
+        case "client.update.status":
+            guard let appUpdates,
+                  let data = try? JSONSerialization.data(withJSONObject: appUpdates.status, options: [.prettyPrinted, .sortedKeys]),
+                  copyActionText(String(decoding: data, as: UTF8.self), to: pasteboard) else { return false }
+            showAppUpdateResult(appUpdates.state)
+        case "client.update.accept", "client.update.install":
+            guard appUpdates?.install() == true else { return false }
+        case "client.update.accept_when_idle":
+            guard appUpdates?.install(whenIdle: true) == true else { return false }
         case "client.notice.dismiss":
             if sshChallengeNotice {
                 dismissSSHChallengeNotice()
@@ -326,6 +343,20 @@ extension Workspace {
         guard action.hasPrefix(prefix) else { return nil }
         return SplitDirection(rawValue: String(action.dropFirst(prefix.count)))
     }
+
+    func showAppUpdateResult(_ state: AppUpdates.State) {
+        guard terminalNotice == nil else { return }
+        let detail: String
+        switch state {
+        case .failed(let message): detail = message
+        default: detail = ""
+        }
+        let notice = TerminalNotice(title: state.title, body: detail, open: { [weak self] in self?.openSettings?(.general) })
+        terminalNotice = notice
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+            if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
+        }
+    }
 }
 
 struct PaletteInput {
@@ -386,6 +417,12 @@ struct PaletteInput {
     }
 
     static let actions: [String: Self] = [
+        "client.update.set_automation": command(prompt: "notify, download, or install",
+            available: { $0.appUpdates != nil }, parse: { value, _ in AppUpdates.Automation(rawValue: value) },
+            run: { $0.appUpdates?.setAutomation($1) }),
+        "client.update.set_channel": command(prompt: "stable, preview, or snapshot",
+            available: { $0.appUpdates?.canChangeChannel == true }, parse: { value, _ in AppUpdates.Channel(rawValue: value) },
+            run: { $0.appUpdates?.setChannel($1) }),
         "pane.go_to_directory": terminalPath(prompt: "Enter a directory path", changeDirectory: true),
         "pane.insert_path": terminalPath(prompt: "Enter a path to insert", changeDirectory: false),
         "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),

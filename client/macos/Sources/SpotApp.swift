@@ -93,6 +93,7 @@ struct SpotApp: App {
     @StateObject private var workspace = Workspace(serverRoot: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/spot/Server"))
     @StateObject private var quickTerminal = QuickTerminal()
+    @StateObject private var appUpdates = AppUpdates()
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
     @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
@@ -140,6 +141,7 @@ struct SpotApp: App {
         Window("Spot", id: "workspace") {
             workspaceContent(workspace)
                 .onAppear {
+                    appUpdates.start()
                     quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
                     quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
                     if !showWindowAtLaunch && !didOpenWorkspace {
@@ -155,6 +157,15 @@ struct SpotApp: App {
                 Button("About Spot") {
                     aboutWorkspaceFrame = activeWorkspace.window?.frame
                     openWindow(id: "about")
+                }
+                Button("Check for Updates…") {
+                    let target = activeWorkspace
+                    appUpdates.check(quiet: false) { [weak target] in target?.showAppUpdateResult($0) }
+                }
+                .disabled(!appUpdates.canCheck)
+                if appUpdates.canInstall {
+                    menuAction("Install Update", "client.update.accept", shortcut: "cmd+shift+u")
+                    menuAction("Relaunch when Idle", "client.update.accept_when_idle", shortcut: "alt+cmd+shift+u")
                 }
             }
             CommandGroup(replacing: .appSettings) {
@@ -252,7 +263,7 @@ struct SpotApp: App {
                              stopServer: workspace.canStopLocalServer ? workspace.stopLocalServer : nil,
                              startServer: workspace.serverStopped ? workspace.startStoppedServer : nil,
                              setClientLabel: workspace.currentSession != nil ? workspace.setClientLabel : nil,
-                             copyVersionInfo: { workspace.perform("client.version.copy") })
+                             copyVersionInfo: { workspace.perform("client.version.copy") }, appUpdates: appUpdates)
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
@@ -305,6 +316,7 @@ struct SpotApp: App {
                 notifications.reopenWorkspace = { openWindow(id: "workspace") }
                 target.fontSize = fontSize
                 target.openSettings = showSettings
+                target.appUpdates = appUpdates
                 target.toggleQuickTerminal = toggleQuickTerminal
                 target.openNewWindow = { [weak target] in
                     guard let target else { return }
@@ -325,6 +337,7 @@ struct SpotApp: App {
         quickTerminal.toggle(primary: workspace) { target in
             target.fontSize = fontSize
             target.openSettings = showSettings
+            target.appUpdates = appUpdates
             target.toggleQuickTerminal = toggleQuickTerminal
             target.deliverTerminalNotification = notifications.deliver
             target.deliverActivityEffects = notifications.deliverEffects
