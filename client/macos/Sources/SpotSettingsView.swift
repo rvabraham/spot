@@ -442,6 +442,28 @@ struct SpotSettingsView: View {
         .padding(.top, 8)
     }
 
+    private var serverDetailsButton: some View {
+        Button("Server details") { showServerDetails.toggle() }
+            .disabled(serverStatus == nil)
+            .popover(isPresented: $showServerDetails) {
+                if let serverStatus {
+                    VStack(alignment: .leading) {
+                        LabeledContent("PID", value: "\(serverStatus.pid)")
+                        LabeledContent("API revision", value: "\(serverStatus.apiRevision)")
+                    }.padding(16).frame(width: 230)
+                }
+            }
+    }
+
+    private var bundledServerButton: some View {
+        Button("Use Bundled Server") { confirmBundledServer = true }
+            .disabled(serverStatus == nil && serverStartupFailure == nil)
+    }
+
+    private var showBundledServerManagement: Bool {
+        useBundledServer != nil && serverStartupFailure == nil
+    }
+
     @ViewBuilder private var detail: some View {
         switch destination {
         case .server:
@@ -458,16 +480,11 @@ struct SpotSettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Server details") { showServerDetails.toggle() }
-                        .disabled(serverStatus == nil)
-                        .popover(isPresented: $showServerDetails) {
-                            if let serverStatus {
-                                VStack(alignment: .leading) {
-                                    LabeledContent("PID", value: "\(serverStatus.pid)")
-                                    LabeledContent("API revision", value: "\(serverStatus.apiRevision)")
-                                }.padding(16).frame(width: 230)
-                            }
-                        }
+                    if serverStartupFailure != nil, useBundledServer != nil {
+                        bundledServerButton
+                    } else {
+                        serverDetailsButton
+                    }
                 }
                 .frame(minHeight: 56)
             }
@@ -483,49 +500,54 @@ struct SpotSettingsView: View {
             }
             section("Server Version") {
                 card {
-                    row("Installed") {
-                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Bundled with Spot")
-                            .foregroundStyle(.secondary)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Bundled with Spot.").foregroundStyle(.secondary)
-                        Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
-                    }
-                    .font(.caption)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 8)
-                    if updateServerChannel != nil {
-                        rule
-                        row("Server Channel") {
-                            Menu("Choose Channel…") {
-                                ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
-                                    Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
-                                }
-                            }
-                            .confirmationDialog("Restart Spot Server?", isPresented: Binding(
-                                get: { confirmServerChannel != nil },
-                                set: { if !$0 { confirmServerChannel = nil } }
-                            ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
-                                Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
-                            } message: { _ in
-                                Text("Restarting the server will stop running processes.")
-                            }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Installed").font(.system(size: 13))
+                            Text("Bundled with Spot.").foregroundStyle(.secondary)
+                            Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
                         }
-                        if let serverUpdateFailure {
-                            Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
-                        }
+                        .font(.system(size: 11))
+                        Spacer(minLength: 12)
+                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
                     }
-                    if useBundledServer != nil {
-                        rule
-                        row("Bundled with Spot") {
-                            Button("Use Bundled Server") { confirmBundledServer = true }
-                                .disabled(serverStatus == nil && serverStartupFailure == nil)
-                        }
-                    }
+                    .frame(minHeight: 63)
                 }
             }
             section("Tailscale") {
                 card { row("Tailscale") { Text("Not configured").foregroundStyle(.secondary) } }
+            }
+            if updateServerChannel != nil || showBundledServerManagement {
+                section("Server Management") {
+                    card {
+                        if updateServerChannel != nil {
+                            row("Server Channel") {
+                                Menu("Choose Channel…") {
+                                    ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
+                                        Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
+                                    }
+                                }
+                                .confirmationDialog("Restart Spot Server?", isPresented: Binding(
+                                    get: { confirmServerChannel != nil },
+                                    set: { if !$0 { confirmServerChannel = nil } }
+                                ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
+                                    Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
+                                } message: { _ in
+                                    Text("Restarting the server will stop running processes.")
+                                }
+                            }
+                            if let serverUpdateFailure {
+                                Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if showBundledServerManagement {
+                            if updateServerChannel != nil { rule }
+                            row("Bundled with Spot") {
+                                bundledServerButton
+                            }
+                        }
+                    }
+                }
             }
         case .general:
             card {
@@ -547,14 +569,15 @@ struct SpotSettingsView: View {
             card {
                 if remoteHosts.hosts.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "globe").font(.title2).foregroundStyle(.secondary)
-                        Text("No Remote Hosts").font(.headline)
+                        Image(systemName: "globe").font(.system(size: 26)).foregroundStyle(.secondary)
+                        Text("No Remote Hosts").font(.system(size: 15, weight: .bold))
                         Text("Add an SSH address\nto use its sessions in Spot.")
                             .font(.system(size: 13)).multilineTextAlignment(.center).foregroundStyle(.secondary)
                         Button("Add Remote Host…") { hostEditor = .init() }
+                            .buttonBorderShape(.capsule)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 22)
+                    .frame(minHeight: 173)
                 } else {
                     ForEach(remoteHosts.hosts) { host in
                         row(host.title) {
@@ -753,7 +776,7 @@ struct SpotSettingsView: View {
                             }
                         }
                         Text("Global shortcut recording is not available in Spot yet.")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
                     }
                 }
@@ -762,12 +785,17 @@ struct SpotSettingsView: View {
                 section(group.name) {
                     card {
                         ForEach(Array(group.rows.enumerated()), id: \.offset) { index, entry in
-                            if index > 0 { rule }
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(color(dark: (41, 45, 50), light: (225, 226, 228)))
+                                    .frame(height: 1)
+                            }
                             row(entry.title) {
                                 Text(ActionCatalog.display(entry.chord))
                                     .font(.system(size: 13, weight: .medium))
                                     .frame(width: 160, height: 24)
-                                    .background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                                    .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
+                                                in: RoundedRectangle(cornerRadius: 5))
                             }
                         }
                     }
@@ -863,8 +891,14 @@ struct SpotSettingsView: View {
             TextField(title, text: text).textFieldStyle(.plain)
         }
         .padding(.horizontal, 10).frame(height: 28)
-        .background(.primary.opacity(outlined ? 0.025 : 0.07), in: Capsule())
-        .overlay { if outlined { Capsule().strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) } }
+        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
+                    in: Capsule())
+        .overlay {
+            if outlined {
+                Capsule().strokeBorder(color(dark: (48, 51, 54), light: (218, 219, 220)))
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func navigate(to page: SettingsDestination) {
