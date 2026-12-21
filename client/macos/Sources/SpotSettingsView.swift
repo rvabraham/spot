@@ -185,8 +185,11 @@ struct SpotSettingsView: View {
     @ObservedObject var remoteHosts: RemoteHosts
     var serverStatus: LocalServerStatus? = nil
     var retryRemoteHost: ((SSHRemoteHost) -> Void)? = nil
+    var useBundledServer: (() -> Void)? = nil
+    var serverUpdateMessage: String? = nil
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
+    @State private var confirmBundledServer = false
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
     @State private var search = ""
@@ -266,6 +269,12 @@ struct SpotSettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 460)
         .background(background)
+        .alert("Use Bundled Server?", isPresented: $confirmBundledServer) {
+            Button("Cancel", role: .cancel) {}
+            Button("Use Bundled Server", role: .destructive) { useBundledServer?() }
+        } message: {
+            Text("Restarting the server will stop running processes.")
+        }
         .sheet(item: $hostEditor) { draft in
             RemoteHostEditor(draft: draft, save: remoteHosts.save)
         }
@@ -414,7 +423,14 @@ struct SpotSettingsView: View {
                         Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Bundled with Spot")
                             .foregroundStyle(.secondary)
                     }
-                    Text("Bundled with Spot.").font(.caption).foregroundStyle(.secondary)
+                    if useBundledServer != nil {
+                        rule
+                        row("Bundled with Spot") {
+                            Button("Use Bundled Server") { confirmBundledServer = true }
+                                .disabled(serverStatus == nil)
+                        }
+                    }
+                    Text(serverUpdateMessage ?? "Bundled with Spot.").font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 8)
                 }

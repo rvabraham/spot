@@ -162,6 +162,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var reconnectFailures = 0
     @Published private(set) var reconnectError: String?
     @Published private(set) var localServerStatus: LocalServerStatus?
+    @Published private(set) var serverUpdateMessage: String?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
@@ -177,10 +178,10 @@ final class Workspace: ObservableObject {
     var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
     var showsFullReconnect: Bool { reconnectingHost != nil && reconnectFailures >= 6 }
 
-    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil) {
+    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil, serverRoot: URL? = nil) {
         self.remoteHosts = remoteHosts
         self.sshKnownHosts = sshKnownHosts
-        runtime = Runtime(bundle: bundle)
+        runtime = Runtime(bundle: bundle, serverRoot: serverRoot)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in
             guard let self else { return }
@@ -321,6 +322,21 @@ final class Workspace: ObservableObject {
             let status = runtime.readLocalServerStatus()
             DispatchQueue.main.async { self?.localServerStatus = status }
         }
+    }
+
+    func useBundledServer() {
+        guard !modifying, currentRemoteHost == nil else { return }
+        modifying = true
+        serverUpdateMessage = nil
+        update(taking: { [weak self] runtime in
+            try runtime.useBundledServer { [weak self] event in
+                DispatchQueue.main.async { self?.receiveActivity(event) }
+            }
+        }, finish: { [weak self] result in
+            self?.show(result.0)
+            self?.serverUpdateMessage = result.1.map { "Restored the previous server: \($0.localizedDescription)" }
+            self?.refreshLocalServerStatus()
+        })
     }
 
     func showSessionPicker() {
@@ -568,6 +584,7 @@ final class Workspace: ObservableObject {
         typealias OpenedWindow = (id: String, pane: OpenedPane)
         typealias OpenedSession = (id: String, tabs: [WorkspaceTab], active: String?, activity: [TerminalActivity])
         let bundle: Bundle
+        let serverRoot: URL?
         var server: LocalSpotServer?
         var control: ControlConnection?
         var session = ""
@@ -575,7 +592,62 @@ final class Workspace: ObservableObject {
         private var localSession = ""
         private var remote: SSHRemoteTransport?
 
-        init(bundle: Bundle) { self.bundle = bundle }
+        init(bundle: Bundle, serverRoot: URL?) {
+            self.bundle = bundle
+            self.serverRoot = serverRoot
+        }
+
+        private var versions: ServerVersions? {
+            serverRoot.map { ServerVersions(directory: $0.appendingPathComponent("Versions"),
+                                            bundledHelper: ServerVersions.bundledHelper(in: bundle)) }
+        }
+
+        private func startLocal(executable: URL, root: URL, onEvent: @escaping (ControlConnection.Object) -> Void) throws {
+            let next = try LocalSpotServer(executable: executable, runtimeDirectory: root)
+            do {
+                let connection = try next.connect(onEvent: onEvent)
+                do {
+                    let status = try connection.request("server.status")
+                    guard status["api_revision"] as? Int == ControlConnection.apiRevision,
+                          status["pid"] as? Int == next.pid else {
+                        throw SpotError.message("Unexpected status from the selected Spot server")
+                    }
+                    control = connection
+                    localControl = connection
+                    server = next
+                } catch {
+                    connection.close()
+                    throw error
+                }
+            } catch {
+                next.stop()
+                throw error
+            }
+        }
+
+        func useBundledServer(onEvent: @escaping (ControlConnection.Object) -> Void) throws -> (OpenedSession, Error?) {
+            guard let serverRoot, let versions, control === localControl else {
+                throw SpotError.message("The local bundled server is not available")
+            }
+            let staged = try versions.stageBundled()
+            let previousSession = session
+            return try versions.switchTo(staged, stop: {
+                localControl?.close()
+                server?.stop()
+                control = nil
+                localControl = nil
+                server = nil
+                session = ""
+            }, start: {
+                try startLocal(executable: versions.executable, root: serverRoot.appendingPathComponent("run"), onEvent: onEvent)
+                do {
+                    return try previousSession.isEmpty ? createSession() : attach(previousSession)
+                } catch {
+                    close()
+                    throw error
+                }
+            })
+        }
 
         func readLocalServerStatus() -> LocalServerStatus? {
             guard let result = try? localControl?.request("server.status"),
@@ -585,10 +657,16 @@ final class Workspace: ObservableObject {
 
         func newSession(onEvent: @escaping (ControlConnection.Object) -> Void = { _ in }) throws -> OpenedSession {
             if control == nil {
-                let server = try LocalSpotServer(bundle: bundle)
-                control = try server.connect(onEvent: onEvent)
-                localControl = control
-                self.server = server
+                if let serverRoot, let versions {
+                    try versions.prepare()
+                    try startLocal(executable: versions.executable, root: serverRoot.appendingPathComponent("run"), onEvent: onEvent)
+                    if let saved = try listSessions().first { return try attach(saved.id) }
+                } else {
+                    let server = try LocalSpotServer(bundle: bundle)
+                    control = try server.connect(onEvent: onEvent)
+                    localControl = control
+                    self.server = server
+                }
             }
             return try createSession()
         }
@@ -727,6 +805,7 @@ final class Workspace: ObservableObject {
             control = nil
             localControl = nil
             remote = nil
+            if serverRoot != nil { server?.stop() }
             server = nil
         }
 

@@ -2,7 +2,8 @@ import SwiftUI
 
 @main
 struct SpotApp: App {
-    @StateObject private var workspace = Workspace()
+    @StateObject private var workspace = Workspace(serverRoot: FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/spot/Server"))
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
     @State private var settingsDestination = SettingsDestination.general
@@ -36,7 +37,9 @@ struct SpotApp: App {
         Window("Settings", id: "settings") {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize,
                              remoteHosts: workspace.remoteHosts, serverStatus: workspace.localServerStatus,
-                             retryRemoteHost: { workspace.connectHost($0) })
+                             retryRemoteHost: { workspace.connectHost($0) },
+                             useBundledServer: workspace.useBundledServer,
+                             serverUpdateMessage: workspace.serverUpdateMessage)
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowStyle(.hiddenTitleBar)
