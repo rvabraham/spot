@@ -1623,7 +1623,7 @@ struct SpotSettingsView: View {
                             }
                         }
                         Text("These shortcuts work from any app, even when Spot isn’t in front.")
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .font(.system(size: 10)).foregroundStyle(settingsFootnoteColor)
                             .padding(.horizontal, 10)
                     }
                 }
