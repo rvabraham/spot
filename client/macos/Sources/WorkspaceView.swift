@@ -258,6 +258,27 @@ struct WorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(tab.id == workspace.selection ? .isSelected : [])
+        .contextMenu {
+            Button("Rename Tab…", systemImage: "pencil") {
+                workspace.rename = .init(target: .tab(tab.id), label: tab.label)
+            }
+            Divider()
+            Button("Move Tab Left", systemImage: "arrow.left") {
+                workspace.select(tab.id)
+                workspace.moveTab(-1)
+            }
+            .disabled(workspace.tabs.first?.id == tab.id)
+            Button("Move Tab Right", systemImage: "arrow.right") {
+                workspace.select(tab.id)
+                workspace.moveTab(1)
+            }
+            .disabled(workspace.tabs.last?.id == tab.id)
+            Divider()
+            Button("Close Tab", systemImage: "xmark") {
+                workspace.select(tab.id)
+                workspace.closeTab()
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -333,6 +354,30 @@ struct WorkspaceView: View {
                 .frame(height: 24)
                 .contentShape(Rectangle())
                 .onTapGesture { workspace.focus(pane.id) }
+                .contextMenu {
+                    Button("Rename Pane…", systemImage: "pencil") {
+                        workspace.rename = .init(target: .pane(pane.id), label: pane.label)
+                    }
+                    Divider()
+                    Button("Split Right", systemImage: "rectangle.split.2x1") {
+                        workspace.focus(pane.id)
+                        workspace.split(.right)
+                    }
+                    Button("Split Down", systemImage: "rectangle.split.1x2") {
+                        workspace.focus(pane.id)
+                        workspace.split(.down)
+                    }
+                    Divider()
+                    Button(workspace.zoom ? "Unzoom Pane" : "Zoom Pane", systemImage: "arrow.up.left.and.arrow.down.right") {
+                        workspace.focus(pane.id)
+                        workspace.zoom.toggle()
+                    }
+                    Divider()
+                    Button("Close Pane", systemImage: "xmark") {
+                        workspace.focus(pane.id)
+                        workspace.closePane()
+                    }
+                }
             }
             NativeTerminalView(pane: pane, workspace: workspace, focused: focused, glassTint: glassTint)
                 .overlay(alignment: .bottomLeading) {
