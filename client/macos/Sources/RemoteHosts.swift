@@ -49,6 +49,14 @@ final class RemoteHosts: ObservableObject {
         failures[host.id] = reason.map { Failure(host: host, reason: $0) }
     }
 
+    func remove(_ host: SSHRemoteHost) throws {
+        let updated = hosts.filter { $0.id != host.id }
+        defaults.set(try JSONEncoder().encode(updated), forKey: Self.storageKey)
+        hosts = updated
+        failures[host.id] = nil
+        if selectedFailure?.id == host.id { selectedFailure = nil }
+    }
+
     func save(_ draft: Draft) throws {
         let raw = draft.address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var parts = URLComponents(string: raw),

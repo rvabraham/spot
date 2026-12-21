@@ -216,23 +216,12 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()
-        var destination = SettingsDestination.general
+        var destination = SettingsDestination.appearance
         workspace.openSettings = { destination = $0 }
-        for (action, expected) in [
-            ("client.setting.interface.appearance.scheme", SettingsDestination.appearance),
-            ("client.setting.interface.pane_padding.horizontal", .appearance),
-            ("client.setting.interface.pane_padding.vertical", .appearance),
-            ("client.setting.interface.splits_focus.focus_follows_mouse", .appearance),
-            ("client.setting.notifications.activity.tab_activity", .notifications),
-            ("client.setting.notifications.activity.idle_in_activity", .notifications),
-            ("client.setting.terminal.typography.size", .fontSize),
-            ("client.settings", .general)
-        ] {
-            workspace.palette = true
-            XCTAssertTrue(workspace.perform(action))
-            XCTAssertEqual(destination, expected)
-            XCTAssertFalse(workspace.palette)
-        }
+        workspace.palette = true
+        XCTAssertTrue(workspace.perform("client.settings"))
+        XCTAssertEqual(destination, .general)
+        XCTAssertFalse(workspace.palette)
         creditPaletteEffects("client.settings")
         for page in SettingsDestination.allCases {
             let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark),
@@ -361,6 +350,23 @@ final class SpotTests: XCTestCase {
                                                                select: { _ in }, create: {}))
         XCTAssertNotNil(renderer.cgImage)
         creditPaletteEffects("session.new", "session.switch")
+        let other = try XCTUnwrap(workspace.sessions.first { $0.id != first }?.id)
+        XCTAssertEqual(workspace.sidebarTabs.count, 1)
+        XCTAssertTrue(workspace.perform("session.collapse"))
+        XCTAssertTrue(workspace.sidebarTabs.isEmpty)
+        XCTAssertTrue(workspace.perform("session.expand"))
+        XCTAssertEqual(workspace.sidebarTabs.count, 1)
+        XCTAssertTrue(workspace.perform("session.collapse_others"))
+        XCTAssertEqual(workspace.collapsedSessions, [other])
+        XCTAssertEqual(workspace.sidebarTabs.count, 1)
+        creditPaletteEffects("session.collapse", "session.expand", "session.collapse_others")
+        XCTAssertTrue(workspace.perform("session.next"))
+        waitFor { workspace.currentSession == other }
+        XCTAssertTrue(workspace.sidebarTabs.isEmpty)
+        XCTAssertTrue(workspace.perform("session.previous"))
+        waitFor { workspace.currentSession == first }
+        XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), panes)
+        creditPaletteEffects("session.next", "session.previous")
     }
 
     @MainActor
@@ -494,11 +500,13 @@ final class SpotTests: XCTestCase {
         let key = try XCTUnwrap(response["hostKey"])
         let endpoint = try SSHEndpoint(host.address)
         try Data("[\(endpoint.host)]:\(endpoint.port) \(key)\n".utf8).write(to: knownHosts)
-        workspace.connectHost(host)
+        XCTAssertFalse(workspace.perform("client.host.connect", value: "missing host"))
+        XCTAssertTrue(workspace.perform("client.host.connect", value: host.title))
         waitFor {
             if case .password(_, wrong: false) = workspace.remoteSignIn { return true }
             return false
         }
+        creditPaletteEffects("client.host.connect")
         workspace.connectHost(host, password: "wrong")
         waitFor {
             if case .password(_, wrong: true) = workspace.remoteSignIn { return true }
@@ -547,9 +555,14 @@ final class SpotTests: XCTestCase {
             restoredPane.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
             return text.contains("SPOT_SSH_REMOTE_OUTPUT") && text.contains("SPOT_SSH_RESUMED_OUTPUT")
         }
-        workspace.returnToLocalSession()
+        XCTAssertFalse(workspace.perform("client.host.remove", value: host.title))
+        XCTAssertTrue(workspace.perform("client.host.disconnect", value: host.id.uuidString))
         waitFor { workspace.currentSession == localSession && workspace.currentRemoteHost == nil }
         XCTAssertNil(workspace.reconnectingHost)
+        XCTAssertTrue(workspace.perform("client.host.remove", value: host.title))
+        XCTAssertTrue(hosts.hosts.isEmpty)
+        XCTAssertTrue(RemoteHosts(defaults: defaults).hosts.isEmpty)
+        creditPaletteEffects("client.host.disconnect", "client.host.remove")
     }
 
     @MainActor
@@ -619,7 +632,32 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tabs.map(\.id), [second, first])
         XCTAssertTrue(workspace.perform("client.tab.move.forward"))
         XCTAssertEqual(workspace.tabs.map(\.id), [first, second])
+        XCTAssertFalse(workspace.perform("client.tab.goto", value: "3"))
+        XCTAssertTrue(workspace.perform("client.tab.goto", value: "1"))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(workspace.perform("client.tab.goto", value: "-1"))
+        XCTAssertEqual(workspace.selection, second)
+        creditPaletteEffects("client.tab.goto")
+        XCTAssertTrue(workspace.perform("client.tab.move", value: "backward"))
+        XCTAssertEqual(workspace.tabs.map(\.id), [second, first])
+        XCTAssertTrue(workspace.perform("client.tab.move", value: "forward"))
+        XCTAssertEqual(workspace.tabs.map(\.id), [first, second])
+        creditPaletteEffects("client.tab.move")
+        let focusRequest = workspace.tabFilterFocus
+        XCTAssertFalse(workspace.sidebar)
+        XCTAssertTrue(workspace.perform("client.sidebar.filter.focus"))
+        XCTAssertTrue(workspace.sidebar)
+        XCTAssertNotEqual(workspace.tabFilterFocus, focusRequest)
+        workspace.tabFilter = "does not match"
+        XCTAssertTrue(workspace.sidebarTabs.isEmpty)
+        workspace.tabFilter = ""
+        XCTAssertEqual(workspace.sidebarTabs.map(\.id), [first, second])
+        creditPaletteEffects("client.sidebar.filter.focus")
         let original = try XCTUnwrap(workspace.activePane?.id)
+        XCTAssertTrue(workspace.perform("pane.view_activity"))
+        XCTAssertTrue(workspace.activityVisible)
+        XCTAssertEqual(workspace.activityPane, original)
+        creditPaletteEffects("pane.view_activity")
         for (direction, opposite) in [("right", "left"), ("left", "right"), ("up", "down"), ("down", "up")] {
             XCTAssertTrue(workspace.perform("pane.split.\(direction)"))
             waitFor { workspace.tab?.tree.panes.count == 2 }
@@ -641,6 +679,11 @@ final class SpotTests: XCTestCase {
             waitFor { workspace.tab?.tree.panes.map(\.id) == [original] }
             creditPaletteEffects("pane.split.\(direction)", "pane.focus.\(direction)", "pane.focus.\(opposite)")
         }
+        XCTAssertTrue(workspace.perform("pane.split.right"))
+        waitFor { workspace.tab?.tree.panes.count == 2 }
+        XCTAssertTrue(workspace.perform("client.close"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [original] }
+        creditPaletteEffects("client.close")
         XCTAssertTrue(workspace.perform("client.tab.close"))
         waitFor { workspace.tabs.map(\.id) == [first] }
         creditPaletteEffects("client.tab.new", "client.tab.previous", "client.tab.next", "client.tab.move.backward",
@@ -649,8 +692,166 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testPalettePanePlacementChangesPrivateServerLayout() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let original = try XCTUnwrap(workspace.activePane?.id)
+        XCTAssertEqual(workspace.activePane?.resized(["columns": 80, "rows": 48, "cell_width_px": 8, "cell_height_px": 16]), true)
+        XCTAssertTrue(workspace.perform("pane.split.auto"))
+        waitFor { workspace.tab?.tree.panes.count == 2 }
+        let vertical = try XCTUnwrap(workspace.tab?.tree.positions()[original])
+        XCTAssertEqual(vertical.height, 0.5)
+        XCTAssertEqual(vertical.width, 1)
+        XCTAssertTrue(workspace.perform("pane.close"))
+        waitFor { workspace.tab?.tree.panes.count == 1 }
+        creditPaletteEffects("pane.split.auto")
+
+        XCTAssertTrue(workspace.perform("pane.split", value: "left"))
+        waitFor { workspace.tab?.tree.panes.count == 2 }
+        let mover = try XCTUnwrap(workspace.activePane?.id)
+        XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), [mover, original])
+        XCTAssertTrue(workspace.perform("pane.focus", value: "left"))
+        XCTAssertEqual(workspace.activePane?.id, original)
+        XCTAssertTrue(workspace.perform("pane.focus", value: "left"))
+        XCTAssertEqual(workspace.activePane?.id, mover)
+        XCTAssertTrue(workspace.perform("pane.move", value: "right"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [original, mover] }
+        XCTAssertTrue(workspace.perform("pane.move.left"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [mover, original] }
+        XCTAssertTrue(workspace.perform("pane.move.right"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [original, mover] }
+        XCTAssertTrue(workspace.perform("pane.close"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [original] }
+        creditPaletteEffects("pane.split", "pane.focus", "pane.move", "pane.move.left", "pane.move.right")
+
+        XCTAssertTrue(workspace.perform("pane.split.up"))
+        waitFor { workspace.tab?.tree.panes.count == 2 }
+        let above = try XCTUnwrap(workspace.activePane?.id)
+        XCTAssertTrue(workspace.perform("pane.move.down"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [original, above] }
+        XCTAssertTrue(workspace.perform("pane.move.up"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [above, original] }
+        XCTAssertTrue(workspace.perform("session.new"))
+        waitFor { workspace.currentSession != session }
+        workspace.switchSession(session)
+        waitFor { workspace.currentSession == session }
+        XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), [above, original])
+        XCTAssertEqual(workspace.tab?.tree.positions()[above]?.height, 0.5)
+        creditPaletteEffects("pane.move.down", "pane.move.up")
+    }
+
+    @MainActor
+    func testPaletteSettingActionsChangePersistedPreferences() throws {
+        let suite = "SpotTests.Palette.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        func perform(_ action: String) {
+            workspace.palette = true
+            XCTAssertTrue(workspace.perform(action, preferences: defaults))
+            XCTAssertFalse(workspace.palette)
+            creditPaletteEffects(action)
+        }
+        for (action, key, initial) in [
+            ("client.setting.notifications.activity.tab_activity", WorkspacePreference.showsTabActivity, true),
+            ("client.setting.notifications.activity.idle_in_activity", WorkspacePreference.showsIdleActivity, true),
+            ("client.setting.interface.pane_padding.program_background", WorkspacePreference.tintsPanesWithProgramBackground, true),
+            ("client.setting.interface.splits_focus.focus_follows_mouse", WorkspacePreference.focusFollowsMouse, false),
+            ("client.setting.terminal.advanced_fonts.ligatures", WorkspacePreference.terminalLigatures, true),
+            ("client.setting.terminal.advanced_fonts.smoothing", WorkspacePreference.terminalSmoothing, false),
+            ("client.setting.terminal.cursor.force", TerminalCursorShape.forcePreferenceKey, false),
+            ("client.setting.developer.mode.enabled", "rex.developer-mode-enabled", false)
+        ] {
+            XCTAssertNil(defaults.object(forKey: key))
+            perform(action)
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, !initial, action)
+            perform(action)
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, initial, action)
+        }
+        for (action, key, values) in [
+            ("client.setting.interface.appearance.scheme", "Workspace.appearance", ["light", "dark", "system"]),
+            ("client.setting.interface.appearance.style", WorkspacePreference.interfaceStyle, ["blendTheme", ""]),
+            ("client.setting.interface.appearance.tint", WorkspacePreference.interfaceStyle, ["modern", "blendTheme"]),
+            ("client.setting.terminal.cursor.style", TerminalCursorShape.preferenceKey, ["bar", "underline", "block"])
+        ] {
+            for value in values {
+                perform(action)
+                XCTAssertEqual(defaults.string(forKey: key), value, action)
+            }
+        }
+        for (bold, italic) in [(true, false), (false, true), (false, false), (true, true)] {
+            perform("client.setting.terminal.advanced_fonts.bold_italic")
+            XCTAssertEqual(defaults.object(forKey: WorkspacePreference.terminalBold) as? Bool, bold)
+            XCTAssertEqual(defaults.object(forKey: WorkspacePreference.terminalItalic) as? Bool, italic)
+        }
+        perform("client.setting.terminal.cursor.shaders")
+        XCTAssertTrue(defaults.bool(forKey: WorkspacePreference.cursorShadersEnabled))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.cursorShader), "comet")
+        perform("client.setting.terminal.cursor.shaders")
+        XCTAssertFalse(defaults.bool(forKey: WorkspacePreference.cursorShadersEnabled))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.cursorShader), "comet")
+    }
+
+    @MainActor
+    func testPaletteSettingValuesSetAndClampPersistedPreferences() throws {
+        let suite = "SpotTests.Palette.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        for (action, key, value, expected) in [
+            ("client.setting.interface.pane_padding.horizontal", WorkspacePreference.paddingX, "12", 12.0),
+            ("client.setting.interface.pane_padding.vertical", WorkspacePreference.paddingY, "99", 40.0),
+            ("client.setting.terminal.typography.size", "Workspace.terminalFontPointSize", "1", 7.0)
+        ] {
+            workspace.palette = true
+            XCTAssertFalse(workspace.perform(action, value: "nan", preferences: defaults))
+            XCTAssertNil(defaults.object(forKey: key))
+            XCTAssertTrue(workspace.palette)
+            XCTAssertTrue(workspace.perform(action, value: value, preferences: defaults))
+            XCTAssertEqual(defaults.double(forKey: key), expected)
+            XCTAssertFalse(workspace.palette)
+            creditPaletteEffects(action)
+        }
+        XCTAssertTrue(workspace.perform("client.appearance.switch_mode", value: "dark", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: "Workspace.appearance"), "dark")
+        XCTAssertTrue(workspace.perform("client.appearance.switch_mode", value: "toggle", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: "Workspace.appearance"), "light")
+        creditPaletteEffects("client.appearance.switch_mode")
+        for (action, key, value, expected) in [
+            ("client.setting.terminal.advanced_fonts.character_spacing", WorkspacePreference.characterSpacing, "3", "3"),
+            ("client.setting.themes.light.palette", WorkspacePreference.lightTheme, "Alpine Milk", "alpine-milk"),
+            ("client.setting.themes.dark.palette", WorkspacePreference.darkTheme, "BASALT-SHORE", "basalt-shore")
+        ] {
+            XCTAssertFalse(workspace.perform(action, preferences: defaults))
+            XCTAssertNil(defaults.object(forKey: key))
+            XCTAssertTrue(workspace.perform(action, value: value, preferences: defaults))
+            XCTAssertEqual(defaults.string(forKey: key), expected)
+            creditPaletteEffects(action)
+        }
+    }
+
+    @MainActor
     func testPaletteFontAndActivityActionsChangeWorkspaceState() {
         let workspace = Workspace()
+        XCTAssertFalse(workspace.palette)
+        XCTAssertTrue(workspace.perform("client.palette.toggle"))
+        XCTAssertTrue(workspace.palette)
+        XCTAssertTrue(workspace.perform("client.palette.toggle"))
+        XCTAssertFalse(workspace.palette)
+        XCTAssertFalse(workspace.sidebar)
+        XCTAssertTrue(workspace.perform("client.sidebar.toggle"))
+        XCTAssertTrue(workspace.sidebar)
+        creditPaletteEffects("client.palette.toggle", "client.sidebar.toggle")
         workspace.fontSize = 16
         XCTAssertTrue(workspace.perform("client.font.increase"))
         XCTAssertEqual(workspace.fontSize, 17)
@@ -688,6 +889,13 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.perform("pane.copy_id", pasteboard: pasteboard))
         XCTAssertEqual(pasteboard.string(forType: .string), block)
         creditPaletteEffects("client.version.copy", "pane.copy_id")
+        XCTAssertTrue(workspace.perform("client.debug.copy", pasteboard: pasteboard))
+        let report = try XCTUnwrap(pasteboard.string(forType: .string))
+        XCTAssertTrue(report.hasPrefix("Spot "))
+        XCTAssertTrue(report.contains("\nmacOS "))
+        XCTAssertTrue(report.contains("\nServer: "))
+        XCTAssertTrue(report.hasSuffix("\nHost: Local\nTabs: 1"))
+        creditPaletteEffects("client.debug.copy")
     }
 
     @MainActor
@@ -768,6 +976,49 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.perform("client.scroll.bottom"))
         XCTAssertEqual(text(), bottom)
         creditPaletteEffects("client.scroll.page_up", "client.scroll.page_down", "client.scroll.top", "client.scroll.bottom")
+        XCTAssertFalse(workspace.perform("client.scroll.lines", value: "-2.5"))
+        XCTAssertTrue(workspace.perform("client.scroll.lines", value: "-2"))
+        XCTAssertFalse(text().contains("SCROLL_ROW_120"))
+        XCTAssertTrue(workspace.perform("client.scroll.lines", value: "2"))
+        XCTAssertEqual(text(), bottom)
+        XCTAssertTrue(workspace.perform("client.scroll.pages", value: "-0.5"))
+        XCTAssertFalse(text().contains("SCROLL_ROW_120"))
+        XCTAssertTrue(workspace.perform("client.scroll.pages", value: "0.5"))
+        XCTAssertEqual(text(), bottom)
+        creditPaletteEffects("client.scroll.lines", "client.scroll.pages")
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertFalse(workspace.perform("pane.copy", pasteboard: pasteboard))
+        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertTrue(workspace.perform("pane.select_all"))
+        XCTAssertTrue(surface.hasSelection)
+        var highlightedEnd = false
+        surface.forEachCell { _, _, cell, _, background, _, _ in
+            if cell == "0", background == NSColor.selectedTextBackgroundColor { highlightedEnd = true }
+        }
+        XCTAssertTrue(highlightedEnd)
+        XCTAssertTrue(workspace.perform("pane.copy", pasteboard: pasteboard))
+        let selection = try XCTUnwrap(pasteboard.string(forType: .string))
+        XCTAssertTrue(selection.contains("SCROLL_ROW_001"))
+        XCTAssertTrue(selection.contains("SCROLL_ROW_120"))
+        creditPaletteEffects("pane.select_all", "pane.copy")
+        XCTAssertFalse(workspace.perform("client.find.next"))
+        XCTAssertTrue(workspace.perform("client.find.open"))
+        XCTAssertTrue(workspace.showFind)
+        workspace.find("SCROLL_ROW_0")
+        XCTAssertEqual(surface.findResult.total, 99)
+        let firstMatch = try XCTUnwrap(surface.selectedText())
+        let firstIndex = surface.findResult.position
+        XCTAssertTrue(workspace.perform("client.find.next"))
+        XCTAssertNotEqual(surface.findResult.position, firstIndex)
+        XCTAssertEqual(firstMatch, "SCROLL_ROW_0")
+        XCTAssertTrue(workspace.perform("client.find.previous"))
+        XCTAssertEqual(surface.findResult.position, firstIndex)
+        XCTAssertEqual(surface.selectedText(), firstMatch)
+        workspace.dismissFind()
+        XCTAssertFalse(workspace.showFind)
+        XCTAssertFalse(surface.hasSelection)
+        creditPaletteEffects("client.find.open", "client.find.next", "client.find.previous")
     }
 
     @MainActor

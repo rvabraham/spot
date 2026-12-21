@@ -6,6 +6,7 @@ struct WorkspaceView: View {
     @State private var keyboardMonitor: Any?
     @State private var hoveringToolbar = false
     @State private var showReconnectDiagnostics = false
+    @FocusState private var sidebarFilterFocused: Bool
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
@@ -91,6 +92,11 @@ struct WorkspaceView: View {
                     .onExitCommand { workspace.activityVisible = false }
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if workspace.showFind {
+                TerminalFindBar(workspace: workspace).padding(8)
+            }
+        }
         .popover(isPresented: $workspace.sessionPicker) {
             SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
                               select: workspace.switchSession, create: workspace.newSession)
@@ -156,6 +162,7 @@ struct WorkspaceView: View {
             if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
             keyboardMonitor = nil
         }
+        .onChange(of: workspace.tabFilterFocus) { _, _ in sidebarFilterFocused = true }
     }
 
     private var activityRecords: [TerminalActivity] {
@@ -190,22 +197,41 @@ struct WorkspaceView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 5) {
+            TextField("Filter Tabs", text: $workspace.tabFilter)
+                .textFieldStyle(.roundedBorder)
+                .focused($sidebarFilterFocused)
+                .padding(.horizontal, 9).padding(.top, 6)
             Button("Local", action: workspace.returnToLocalSession)
                 .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 9).padding(.top, 6)
-            if workspace.currentRemoteHost == nil {
-                ForEach(workspace.tabs) { tab in tabButton(tab, width: 168) }
-            }
+            if workspace.currentRemoteHost == nil { sidebarSessions }
             RemoteHostRows(hosts: workspace.remoteHosts, active: workspace.currentRemoteHost,
                            connecting: workspace.connectingHost, connect: { workspace.connectHost($0) },
                            edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
-            if workspace.currentRemoteHost != nil {
-                ForEach(workspace.tabs) { tab in tabButton(tab, width: 168) }
-            }
+            if workspace.currentRemoteHost != nil { sidebarSessions }
             Spacer()
         }
         .frame(width: 178)
         .accessibilityLabel("Sidebar")
+    }
+
+    private var sidebarSessions: some View {
+        ForEach(workspace.sessions) { session in
+            let active = session.id == workspace.currentSession
+            let collapsed = workspace.collapsedSessions.contains(session.id)
+            Button {
+                if active { workspace.setSessionCollapsed(!collapsed) }
+                else { workspace.switchSession(session.id) }
+            } label: {
+                Label(session.label.isEmpty ? "Session" : session.label,
+                      systemImage: active && !collapsed ? "chevron.down" : "chevron.right")
+            }
+            .buttonStyle(.plain).font(.caption)
+            .padding(.horizontal, 9)
+            if active {
+                ForEach(workspace.sidebarTabs) { tab in tabButton(tab, width: 168) }
+            }
+        }
     }
 
     private struct RemoteHostRows: View {
@@ -463,10 +489,39 @@ final class WorkspaceChromeView: NSVisualEffectView {
     }
 }
 
+private struct TerminalFindBar: View {
+    @ObservedObject var workspace: Workspace
+    @State private var query = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack {
+            TextField("Find", text: $query)
+                .focused($focused)
+                .onChange(of: query) { _, value in workspace.find(value) }
+                .onSubmit { workspace.perform("client.find.next") }
+            Text(workspace.findCount).font(.caption)
+            Button { workspace.perform("client.find.previous") } label: { Image(systemName: "chevron.up") }
+                .accessibilityLabel("Find Previous")
+            Button { workspace.perform("client.find.next") } label: { Image(systemName: "chevron.down") }
+                .accessibilityLabel("Find Next")
+            Button { workspace.dismissFind() } label: { Image(systemName: "xmark") }
+                .accessibilityLabel("Close Find")
+        }
+        .padding(8)
+        .frame(width: 350)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .onAppear { focused = true }
+        .onExitCommand { workspace.dismissFind() }
+    }
+}
+
 private struct ActionPalette: View {
     @ObservedObject var workspace: Workspace
     @State private var query = ""
     @State private var index = 0
+    @State private var inputAction: ClientAction?
+    @State private var inputValue = ""
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
@@ -487,6 +542,36 @@ private struct ActionPalette: View {
     }
 
     var body: some View {
+        Group {
+            if let inputAction, let input = PaletteInput.actions[inputAction.id] {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(inputAction.title).font(.headline)
+                    Text(input.prompt).font(.caption).foregroundStyle(.secondary)
+                    TextField("Value", text: $inputValue)
+                        .focused($searchFocused)
+                        .onSubmit { submit(inputAction) }
+                    HStack {
+                        Button("Back") { self.inputAction = nil; searchFocused = true }
+                        Spacer()
+                        Button("Apply") { submit(inputAction) }
+                            .disabled(input.operation(inputValue, workspace) == nil)
+                    }
+                }
+                .padding(12)
+            } else {
+                commandList
+            }
+        }
+        .frame(width: 330)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background((scheme == .dark ? Color.black : .white).opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
+        .shadow(radius: 18, y: 8)
+        .onAppear { searchFocused = true }
+        .accessibilityLabel("Command Palette")
+    }
+
+    private var commandList: some View {
         VStack(spacing: 0) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -507,7 +592,7 @@ private struct ActionPalette: View {
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
-                                Button { workspace.perform(row.id) } label: {
+                                Button { activate(row) } label: {
                                     HStack(spacing: 8) {
                                         Text(row.title)
                                         Spacer()
@@ -538,12 +623,6 @@ private struct ActionPalette: View {
             .padding(.horizontal, 12).frame(height: 29)
             .background(.primary.opacity(0.025))
         }
-        .frame(width: 330)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .background((scheme == .dark ? Color.black : .white).opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
-        .shadow(radius: 18, y: 8)
-        .onAppear { searchFocused = true }
         .onChange(of: query) { _, _ in index = 0 }
         .onMoveCommand {
             switch $0 {
@@ -552,10 +631,23 @@ private struct ActionPalette: View {
             default: break
             }
         }
-        .accessibilityLabel("Command Palette")
     }
 
     private func performSelection() {
-        if rows.indices.contains(index) { workspace.perform(rows[index].id) }
+        if rows.indices.contains(index) { activate(rows[index]) }
+    }
+
+    private func activate(_ action: ClientAction) {
+        if PaletteInput.actions[action.id] != nil {
+            inputValue = ""
+            inputAction = action
+            searchFocused = true
+        } else {
+            workspace.perform(action.id)
+        }
+    }
+
+    private func submit(_ action: ClientAction) {
+        workspace.perform(action.id, value: inputValue)
     }
 }

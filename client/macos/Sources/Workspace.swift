@@ -45,9 +45,15 @@ final class TerminalPane: ObservableObject, Identifiable {
         grid = newGrid
         return true
     }
+
+    var preferredSplit: SplitDirection {
+        let width = (grid?["columns"] ?? 80) * (grid?["cell_width_px"] ?? 8)
+        let height = (grid?["rows"] ?? 24) * (grid?["cell_height_px"] ?? 16)
+        return width >= height ? .right : .down
+    }
 }
 
-enum SplitDirection {
+enum SplitDirection: String {
     case left, right, up, down
 
     var horizontal: Bool { self == .left || self == .right }
@@ -143,6 +149,12 @@ final class Workspace: ObservableObject {
     @Published private(set) var selection: String?
     @Published var failure: String?
     @Published var sidebar = false
+    @Published var tabFilter = ""
+    @Published private(set) var tabFilterFocus: UInt = 0
+    @Published private(set) var collapsedSessions = Set<String>()
+    @Published private(set) var showFind = false
+    @Published private(set) var findCount = ""
+    private weak var findPane: TerminalPane?
     @Published var palette = false
     @Published var fontSize: CGFloat = 12
     @Published var zoom = false
@@ -176,6 +188,59 @@ final class Workspace: ObservableObject {
 
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
     var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
+
+    var sidebarTabs: [WorkspaceTab] {
+        if let currentSession, collapsedSessions.contains(currentSession) { return [] }
+        return tabFilter.isEmpty ? tabs : tabs.filter { $0.title.localizedCaseInsensitiveContains(tabFilter) }
+    }
+
+    func focusTabFilter() {
+        sidebar = true
+        tabFilterFocus &+= 1
+    }
+
+    func setSessionCollapsed(_ collapsed: Bool) {
+        guard let currentSession else { return }
+        if collapsed { collapsedSessions.insert(currentSession) }
+        else { collapsedSessions.remove(currentSession) }
+    }
+
+    func collapseOtherSessions() {
+        guard let currentSession else { return }
+        collapsedSessions.formUnion(sessions.lazy.map(\.id).filter { $0 != currentSession })
+        collapsedSessions.remove(currentSession)
+    }
+
+    func openFind() {
+        guard let activePane, activePane.surface != nil else { return }
+        if findPane !== activePane { dismissFind() }
+        findPane = activePane
+        showFind = true
+    }
+
+    func find(_ text: String) {
+        guard let surface = findPane?.surface else { return }
+        surface.find(text)
+        updateFindCount(surface)
+    }
+
+    func stepFind(forward: Bool) -> Bool {
+        guard let surface = findPane?.surface, surface.stepFind(forward: forward) else { return false }
+        updateFindCount(surface)
+        return true
+    }
+
+    func dismissFind() {
+        findPane?.surface?.dismissFind()
+        findPane = nil
+        showFind = false
+        findCount = ""
+    }
+
+    private func updateFindCount(_ surface: TerminalSurface) {
+        let result = surface.findResult
+        findCount = result.total == 0 ? "No Matches" : "\(result.position) of \(result.total)"
+    }
     var showsFullReconnect: Bool { reconnectingHost != nil && reconnectFailures >= 6 }
 
     init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil, serverRoot: URL? = nil) {
@@ -386,6 +451,7 @@ final class Workspace: ObservableObject {
     }
 
     private func show(_ opened: Runtime.OpenedSession) {
+        dismissFind()
         tabs = opened.tabs
         selection = opened.active ?? tabs.first?.id
         zoom = false
@@ -449,6 +515,7 @@ final class Workspace: ObservableObject {
                 return
             }
             let pane = TerminalPane(opened.id, stream: opened.stream)
+            if self.selection == tab.id { self.dismissFind() }
             self.tabs[index].tree = self.tabs[index].tree.inserting(pane, at: anchor, direction: direction)
             self.tabs[index].focus = pane.id
         })
@@ -456,6 +523,7 @@ final class Workspace: ObservableObject {
 
     func select(_ id: String) {
         guard selection != id, tabs.contains(where: { $0.id == id }) else { return }
+        dismissFind()
         selection = id
         zoom = false
         send("session.focus_window", ["window_id": id])
@@ -463,6 +531,7 @@ final class Workspace: ObservableObject {
 
     func focus(_ id: String) {
         guard let index = tabs.firstIndex(where: { $0.id == selection }), tabs[index].focus != id else { return }
+        dismissFind()
         tabs[index].focus = id
         send("session.focus_block", ["block_id": id])
     }
@@ -478,19 +547,43 @@ final class Workspace: ObservableObject {
         focus(panes[(index + delta + panes.count) % panes.count].id)
     }
 
-    func focus(_ direction: SplitDirection) {
-        guard let tab else { return }
+    func focus(_ direction: SplitDirection, wrap: Bool = false) {
+        if let nearest = neighbor(in: direction, wrap: wrap) { focus(nearest) }
+    }
+
+    func neighbor(in direction: SplitDirection, wrap: Bool = false) -> String? {
+        guard let tab else { return nil }
         let positions = tab.tree.positions()
-        guard let base = positions[tab.focus] else { return }
-        let nearest = tab.tree.panes.compactMap { pane -> (id: String, distance: CGFloat)? in
-            guard let rect = positions[pane.id] else { return nil }
+        guard let base = positions[tab.focus] else { return nil }
+        let offsets = tab.tree.panes.compactMap { pane -> (id: String, primary: CGFloat, secondary: CGFloat)? in
+            guard pane.id != tab.focus, let rect = positions[pane.id] else { return nil }
             let dx = rect.midX - base.midX, dy = rect.midY - base.midY
             let primary = direction.horizontal ? dx : dy
             let secondary = direction.horizontal ? dy : dx
-            guard direction.before ? primary < 0 : primary > 0 else { return nil }
-            return (pane.id, abs(primary) + 2 * abs(secondary))
-        }.min { $0.distance < $1.distance }
-        if let nearest { focus(nearest.id) }
+            return (pane.id, direction.before ? -primary : primary, abs(secondary))
+        }
+        if let target = offsets.filter({ $0.primary > 0 }).min(by: {
+            $0.primary + 2 * $0.secondary < $1.primary + 2 * $1.secondary
+        }) { return target.id }
+        return wrap ? offsets.filter({ $0.primary < 0 }).min(by: {
+            $0.primary == $1.primary ? $0.secondary < $1.secondary : $0.primary < $1.primary
+        })?.id : nil
+    }
+
+    func movePane(_ direction: SplitDirection) {
+        guard let tab, let pane = activePane, let anchor = neighbor(in: direction), !modifying else { return }
+        modifying = true
+        update(taking: { runtime in
+            _ = try runtime.request("session.move_block", [
+                "block_id": pane.id, "anchor_block_id": anchor,
+                "direction": direction.horizontal ? "horizontal" : "vertical",
+                "side": direction.before ? "before" : "after"
+            ])
+        }, finish: { [weak self] _ in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }),
+                  let tree = self.tabs[index].tree.removing(pane.id) else { return }
+            self.tabs[index].tree = tree.inserting(pane, at: anchor, direction: direction)
+        })
     }
 
     func moveTab(_ delta: Int) {
@@ -505,6 +598,7 @@ final class Workspace: ObservableObject {
 
     func closePane() {
         guard let tab, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        dismissFind()
         guard let tree = tab.tree.removing(tab.focus) else {
             closeTab()
             return
@@ -516,6 +610,7 @@ final class Workspace: ObservableObject {
 
     func closeTab() {
         guard let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
+        dismissFind()
         guard tabs.count > 1 else { NSApp.keyWindow?.performClose(nil); return }
         send("session.close_window", ["window_id": tabs[index].id])
         tabs.remove(at: index)
@@ -560,6 +655,7 @@ final class Workspace: ObservableObject {
     private static let shell = ["block": ["flavor": "com.superlogical.terminal.shell"]]
 
     private func add(_ opened: Runtime.OpenedWindow) {
+        dismissFind()
         let pane = TerminalPane(opened.pane.id, stream: opened.pane.stream)
         tabs.append(.init(id: opened.id, tree: .terminal(pane), focus: pane.id))
         selection = opened.id

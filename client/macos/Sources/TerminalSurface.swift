@@ -18,6 +18,7 @@ final class TerminalSurface {
     private var iterator: GhosttyRenderStateRowIterator?
     private var cells: GhosttyRenderStateRowCells?
     private var images: GhosttyRenderStateImageIterator?
+    private var search: GhosttySearch?
     private var stream = Data()
     private var snapshotOffset = 10
     private let controlPrefix: Data
@@ -40,6 +41,7 @@ final class TerminalSurface {
     }
 
     deinit {
+        if let search { ghostty_search_free(search) }
         if let images { ghostty_render_state_image_iterator_free(images) }
         if let cells { ghostty_render_state_row_cells_free(cells) }
         if let iterator { ghostty_render_state_row_iterator_free(iterator) }
@@ -143,9 +145,102 @@ final class TerminalSurface {
         guard let terminal else { return }
         var scroll = GhosttyTerminalScrollViewport()
         scroll.tag = tag
-        scroll.value.delta = delta
+        if tag == GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT { scroll.value.delta_prompt = delta }
+        else { scroll.value.delta = delta }
         ghostty_terminal_scroll_viewport(terminal, scroll)
         onChange()
+    }
+
+    func scrollPages(_ count: Double) {
+        guard let terminal else { return }
+        var rows: UInt16 = 0
+        guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows) == GHOSTTY_SUCCESS else { return }
+        let delta = (count * Double(rows)).rounded()
+        scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
+               delta: Int(exactly: delta) ?? (delta < 0 ? -Int.max : Int.max))
+    }
+
+    var hasSelection: Bool {
+        guard let terminal else { return false }
+        var selection = GhosttySelection()
+        return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS
+    }
+
+    var findResult: (position: Int, total: Int) {
+        guard let search else { return (0, 0) }
+        var total = 0, index = 0
+        _ = ghostty_search_get(search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &total)
+        let selected = ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == GHOSTTY_SUCCESS
+        return (selected ? index + 1 : 0, total)
+    }
+
+    func find(_ text: String) {
+        guard let terminal else { return }
+        if search == nil { _ = ghostty_search_new(nil, &search, terminal) }
+        guard let search else { return }
+        let bytes = Array(text.utf8)
+        let result = bytes.withUnsafeBufferPointer { bytes in
+            var needle = GhosttyString(ptr: bytes.baseAddress, len: bytes.count)
+            return ghostty_search_set(search, GHOSTTY_SEARCH_OPT_NEEDLE, &needle)
+        }
+        guard result == GHOSTTY_SUCCESS else { return }
+        _ = ghostty_search_run(search)
+        if findResult.total != 0 { _ = stepFind(forward: true) }
+        else { highlightFindMatch() }
+    }
+
+    @discardableResult
+    func stepFind(forward: Bool) -> Bool {
+        guard let search else { return false }
+        _ = ghostty_search_run(search)
+        guard (forward ? ghostty_search_select_next(search) : ghostty_search_select_prev(search)) == GHOSTTY_SUCCESS
+        else { return false }
+        highlightFindMatch()
+        return true
+    }
+
+    func dismissFind() {
+        guard let search else { return }
+        ghostty_search_free(search)
+        self.search = nil
+        highlightFindMatch()
+    }
+
+    private func highlightFindMatch() {
+        guard let terminal else { return }
+        var match = GhosttySelection()
+        if let search, ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &match) == GHOSTTY_SUCCESS {
+            _ = ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &match)
+        } else {
+            _ = ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
+        }
+        onChange()
+    }
+
+    func selectAll() -> Bool {
+        guard let terminal else { return false }
+        var selection = GhosttySelection()
+        guard ghostty_terminal_select_all(terminal, &selection) == GHOSTTY_SUCCESS,
+              ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection) == GHOSTTY_SUCCESS else { return false }
+        onChange()
+        return true
+    }
+
+    func selectedText() -> String? {
+        guard let terminal else { return nil }
+        var selection = GhosttySelection()
+        guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS else { return nil }
+        var formatter: GhosttyFormatter?
+        guard ghostty_formatter_terminal_new(nil, &formatter, terminal) == GHOSTTY_SUCCESS,
+              let formatter else { return nil }
+        defer { ghostty_formatter_free(formatter) }
+        guard ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection) == GHOSTTY_SUCCESS else { return nil }
+        var length = 0
+        guard ghostty_formatter_format_buf(formatter, nil, 0, &length) == GHOSTTY_OUT_OF_SPACE,
+              length > 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: length)
+        guard ghostty_formatter_format_buf(formatter, &bytes, bytes.count, &length) == GHOSTTY_SUCCESS else { return nil }
+        return String(decoding: bytes.prefix(length), as: UTF8.self)
     }
 
     func forEachCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int) -> Void) {
@@ -154,10 +249,17 @@ final class TerminalSurface {
         var iteratorRef: GhosttyRenderStateRowIterator? = iterator
         guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &iteratorRef) == GHOSTTY_SUCCESS else { return }
         var buffer = [UInt8](repeating: 0, count: 128)
+        let hasSelection = hasSelection
+        let selectionBackground = hasSelection ? NSColor.selectedTextBackgroundColor : nil
+        let selectionForeground = hasSelection ? NSColor.selectedTextColor : nil
         var y = 0
         while ghostty_render_state_row_iterator_next(iterator) {
             var cellsRef: GhosttyRenderStateRowCells? = cells
             guard ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cellsRef) == GHOSTTY_SUCCESS else { break }
+            var selection = GhosttyRenderStateRowSelection()
+            selection.size = MemoryLayout<GhosttyRenderStateRowSelection>.size
+            let selectedRow = hasSelection &&
+                ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS
             var x = 0
             while ghostty_render_state_row_cells_next(cells) {
                 func readGrapheme() -> (String, Int) {
@@ -175,8 +277,11 @@ final class TerminalSurface {
                     (text, _) = readGrapheme()
                 }
                 var fg = GhosttyColorRgb(), bg = GhosttyColorRgb()
-                let background = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil
-                let foreground = !text.isEmpty && ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil
+                let selected = selectedRow && x >= selection.start_x && x <= selection.end_x
+                let background = selected ? selectionBackground :
+                    (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil)
+                let foreground = selected ? selectionForeground :
+                    (!text.isEmpty && ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil)
                 var style = GhosttyStyle()
                 ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
                 if !text.isEmpty || background != nil || style.flags & 16 != 0 {
