@@ -107,6 +107,10 @@ final class AppUpdatesTests: XCTestCase {
         let running = try await NSWorkspace.shared.openApplication(at: old, configuration: launch)
         defer { running.forceTerminate() }
         let updates = AppUpdates(bundle: try XCTUnwrap(Bundle(url: old)), baseURL: base, defaults: defaults, isIdle: { false })
+        updates.setCheckFrequency(.weekly)
+        XCTAssertEqual(updates.checkFrequency, .weekly)
+        updates.setCheckFrequency(.manual)
+        XCTAssertEqual(updates.checkFrequency, .manual)
         let workspace = Workspace(bundle: try XCTUnwrap(Bundle(url: app)))
         workspace.appUpdates = updates
         func waitForState(_ predicate: (AppUpdates.State) -> Bool) async throws {
@@ -139,6 +143,7 @@ final class AppUpdatesTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(report.utf8)) as? [String: Any])
         XCTAssertEqual(json["channel"] as? String, "preview")
         XCTAssertEqual(json["automation"] as? String, "download")
+        XCTAssertEqual(json["automatic_checks"] as? Bool, false)
         XCTAssertEqual(json["update_downloaded"] as? Bool, true)
         XCTAssertEqual(json["install_requested"] as? Bool, true)
         XCTAssertEqual(json["phase"] as? String, "ready")

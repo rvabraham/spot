@@ -18,6 +18,22 @@ final class AppUpdates: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterDel
         case notify, download, install
     }
 
+    enum CheckFrequency: String, CaseIterable {
+        case hourly = "Every Hour"
+        case daily = "Every Day (default)"
+        case weekly = "Every Week"
+        case manual = "Manually"
+
+        var interval: TimeInterval? {
+            switch self {
+            case .hourly: 3_600
+            case .daily: 86_400
+            case .weekly: 604_800
+            case .manual: nil
+            }
+        }
+    }
+
     enum State: Equatable {
         case idle, checking, current, available(String), downloading(String), ready(String), installing(String), failed(String)
 
@@ -87,6 +103,17 @@ final class AppUpdates: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterDel
     }
 
     var feed: URL { baseURL.appendingPathComponent("channel-" + channel.rawValue).appendingPathComponent("appcast.xml") }
+
+    var checkFrequency: CheckFrequency {
+        guard updater.automaticallyChecksForUpdates else { return .manual }
+        return CheckFrequency.allCases.first { $0.interval == updater.updateCheckInterval } ?? .daily
+    }
+
+    func setCheckFrequency(_ frequency: CheckFrequency) {
+        objectWillChange.send()
+        if let interval = frequency.interval { updater.updateCheckInterval = interval }
+        updater.automaticallyChecksForUpdates = frequency.interval != nil
+    }
 
     func start() {
         guard configured, !started else { return }
