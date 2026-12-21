@@ -2471,9 +2471,11 @@ struct SpotSettingsView: View {
                 .padding(.horizontal, 12)
                 .frame(height: 54)
                 .background(scheme == .dark && interfaceStyle.isGlass
-                            ? color(dark: (34, 36, 40), light: (249, 249, 249))
+                            ? color(dark: (25, 27, 31), light: (249, 249, 249))
                             : background, in: RoundedRectangle(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.07)) }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(interfaceStyle.isGlass ? 0.105 : 0.07))
+                }
                 .padding(.horizontal, -4)
                 .padding(.top, 6)
                 .accessibilityElement(children: .contain)
@@ -2530,7 +2532,11 @@ struct SpotSettingsView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 29)
-        .background(Color.primary.opacity(selected ? 0.09 : 0), in: Capsule())
+        .background {
+            if selected {
+                Capsule().fill(scheme == .dark && interfaceStyle.isGlass ? .black.opacity(0.3) : .primary.opacity(0.09))
+            }
+        }
     }
 
     private var integrationsSettings: some View {
