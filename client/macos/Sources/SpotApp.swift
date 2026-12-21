@@ -167,6 +167,7 @@ struct SpotApp: App {
     @State private var didOpenWorkspace = false
     @State private var firstRunOnboarding = SpotOnboarding.isRequested(in: ProcessInfo.processInfo.arguments)
     @State private var settingsDestination = SettingsDestination.general
+    @State private var showPairing = false
     @State private var aboutWorkspaceFrame: CGRect?
     @State private var additionalWindows: [UUID: Workspace] = [:]
     @State private var pendingSessionLink: String?
@@ -179,6 +180,13 @@ struct SpotApp: App {
         settingsDestination = destination
         workspace.refreshLocalServerStatus()
         openWindow(id: "settings")
+    }
+
+    private func openPairing() {
+        workspace.start()
+        workspace.refreshLocalServerStatus()
+        openWindow(id: "settings")
+        showPairing = true
     }
 
     private func menuShortcut(_ action: String, _ defaultChord: String) -> KeyboardShortcut? {
@@ -194,7 +202,7 @@ struct SpotApp: App {
     var body: some Scene {
         Window(firstRunOnboarding ? SpotOnboarding.windowTitle : "Spot", id: "workspace") {
             if firstRunOnboarding {
-                SpotOnboarding(appearance: $appearance, showSettings: showSettings) { firstRunOnboarding = false }
+                SpotOnboarding(appearance: $appearance, showSettings: showSettings, openPairing: openPairing) { firstRunOnboarding = false }
                     .preferredColorScheme(appearance.colorScheme)
             } else {
                 workspaceContent(workspace)
@@ -337,7 +345,7 @@ struct SpotApp: App {
         .commandsRemoved()
 
         Window(SpotOnboarding.windowTitle, id: "onboarding") {
-            SpotOnboardingWindow(appearance: $appearance, showSettings: showSettings)
+            SpotOnboardingWindow(appearance: $appearance, showSettings: showSettings, openPairing: openPairing)
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowStyle(.hiddenTitleBar)
@@ -359,7 +367,8 @@ struct SpotApp: App {
                                  notifications.deliver("tailscale", .init(title: event.title, body: body) {
                                      showSettings(.server)
                                  })
-                             })
+                             },
+                             showPairing: $showPairing, requestPairing: workspace.requestPairing)
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
@@ -416,6 +425,7 @@ struct SpotApp: App {
                 target.openSettings = showSettings
                 target.appUpdates = appUpdates
                 target.openOnboarding = { openWindow(id: "onboarding") }
+                target.openPairing = openPairing
                 target.toggleQuickTerminal = toggleQuickTerminal
                 target.openNewWindow = { [weak target] in
                     guard let target else { return }
@@ -439,6 +449,7 @@ struct SpotApp: App {
             target.openSettings = showSettings
             target.appUpdates = appUpdates
             target.openOnboarding = { openWindow(id: "onboarding") }
+            target.openPairing = openPairing
             target.toggleQuickTerminal = toggleQuickTerminal
             target.deliverTerminalNotification = notifications.deliver
             target.removeTerminalNotifications = notifications.remove
@@ -458,11 +469,12 @@ struct SpotApp: App {
 private struct SpotOnboardingWindow: View {
     @Binding var appearance: SpotAppearance
     let showSettings: (SettingsDestination) -> Void
+    let openPairing: () -> Void
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        SpotOnboarding(appearance: $appearance, showSettings: showSettings) {
+        SpotOnboarding(appearance: $appearance, showSettings: showSettings, openPairing: openPairing) {
             openWindow(id: "workspace")
             dismissWindow(id: "onboarding")
         }

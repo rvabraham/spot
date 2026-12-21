@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,11 +23,14 @@ type homeJSONRecord struct {
 }
 
 type homeJSONOutput struct {
-	Home      homeJSONRecord  `json:"home"`
-	Principal json.RawMessage `json:"principal,omitempty"`
-	Account   json.RawMessage `json:"account,omitempty"`
-	Config    json.RawMessage `json:"config,omitempty"`
+	Home         homeJSONRecord  `json:"home"`
+	Principal    json.RawMessage `json:"principal,omitempty"`
+	Account      json.RawMessage `json:"account,omitempty"`
+	Config       json.RawMessage `json:"config,omitempty"`
+	legacyHostID string
 }
+
+var errHomeUnreachable = errors.New("home is not reachable")
 
 func (t *endpoint) newHomeCommand() *cobra.Command {
 	var asJSON bool
@@ -53,13 +57,55 @@ func (t *endpoint) newHomeSetCommand() *cobra.Command {
 	return cmd
 }
 
-// ? Account-local fixture storage; there is no native home override or synchronization.
 func homeRecordPath() (string, error) {
 	root, err := serverStateRoot("")
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(root, "home.json"), nil
+}
+
+func (t *endpoint) hostsTarget() (endpoint, homeJSONRecord, error) {
+	if t.server != "" && !t.inferredServer {
+		return *t, homeJSONRecord{}, nil
+	}
+	home, err := t.homeConnectConfig()
+	if err != nil {
+		return endpoint{}, homeJSONRecord{}, t.homeError(err)
+	}
+	if home.Endpoint == "" {
+		return t.pairEndpoint(), home, nil
+	}
+	target := *t
+	target.server = home.Endpoint
+	return target, home, nil
+}
+
+func (t *endpoint) callHostsStore(cmd *cobra.Command, home homeJSONRecord, method string, payload json.RawMessage) (json.RawMessage, error) {
+	if home.Endpoint == "" {
+		return t.callAPIMethod(cmd, "", method, payload)
+	}
+	return requestWithTimeout(cmd.Context(), t.timeout, method, func(ctx context.Context) (json.RawMessage, error) {
+		client, err := t.openControl(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errHomeUnreachable, err)
+		}
+		defer client.Close()
+		if home.HostID != "" {
+			raw, err := client.Call(ctx, "server.status", nil)
+			if err != nil {
+				return nil, err
+			}
+			var status statusReport
+			if err := json.Unmarshal(raw, &status); err != nil {
+				return nil, err
+			}
+			if !status.matchesHost(home.HostID) {
+				return nil, errors.New("home host ID changed; run spot home set to confirm the new home")
+			}
+		}
+		return client.Call(ctx, method, payload)
+	})
 }
 
 func (t *endpoint) homeShow(cmd *cobra.Command, asJSON bool) error {
@@ -73,8 +119,10 @@ func (t *endpoint) homeShow(cmd *cobra.Command, asJSON bool) error {
 		if err != nil {
 			return err
 		}
-		if err = warnHostChanged(cmd.ErrOrStderr(), record.HostID, status.Home.HostID); err != nil {
-			return err
+		if record.HostID != status.legacyHostID {
+			if err = warnHostChanged(cmd.ErrOrStderr(), record.HostID, status.Home.HostID); err != nil {
+				return err
+			}
 		}
 		out.Principal, out.Account, out.Config = status.Principal, status.Account, status.Config
 	}
@@ -135,13 +183,15 @@ func (t *endpoint) inspectHome(cmd *cobra.Command, address string) (homeJSONOutp
 		return result, err
 	}
 	var status struct {
-		HostID string          `json:"host_id"`
-		Config json.RawMessage `json:"config"`
+		HostID       string          `json:"host_id"`
+		LegacyHostID string          `json:"legacy_host_id"`
+		Config       json.RawMessage `json:"config"`
 	}
 	if err = json.Unmarshal(raw, &status); err != nil {
 		return result, fmt.Errorf("reading the server.status reply: %w", err)
 	}
 	result.Home = homeJSONRecord{Endpoint: address, HostID: status.HostID}
+	result.legacyHostID = status.LegacyHostID
 	result.Config = status.Config
 	return result, nil
 }

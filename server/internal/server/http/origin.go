@@ -1,23 +1,56 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 type verifiedOriginKey struct{}
 type dataLoggerKey struct{}
 
 func (h Control) checkOrigin(w http.ResponseWriter, r *http.Request) bool {
-	if err := verifyOrigin(r, h.OriginPatterns); err != nil {
+	if err := h.verifyConfiguredOrigin(r); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return false
 	}
 	return true
+}
+
+func (h Control) verifyConfiguredOrigin(r *http.Request) error {
+	patterns := h.OriginPatterns
+	if h.FilterOrigins != nil && len(patterns) > 0 {
+		patterns = h.FilterOrigins(patterns)
+	}
+	return verifyOrigin(r, patterns)
+}
+
+func (h Control) watchOrigin(r *http.Request) (context.Context, context.CancelFunc) {
+	if h.FilterOrigins == nil || verifyOrigin(r, nil) == nil {
+		return r.Context(), func() {}
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if h.verifyConfiguredOrigin(r) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, cancel
 }
 
 // ? The clean policy allows non-browser requests, same-origin browsers, and explicitly configured origin patterns.

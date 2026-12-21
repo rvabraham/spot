@@ -23,6 +23,13 @@ func (s helpStyle) wrap(code, value string) string {
 
 func (s helpStyle) render(cmd *cobra.Command) {
 	out := cmd.OutOrStdout()
+	if help := networkHelp[cmd.CommandPath()]; help != "" {
+		if s {
+			help = colorNetworkHelp(help)
+		}
+		fmt.Fprintln(out, help)
+		return
+	}
 	if description := strings.TrimSpace(cmd.Long); description != "" {
 		fmt.Fprintln(out, description)
 	} else if cmd.Short != "" {

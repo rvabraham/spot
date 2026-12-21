@@ -15,11 +15,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rvabraham/spot/server/internal/devicepair"
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/session"
+	"github.com/spf13/cobra"
 )
 
 func TestAppRun(t *testing.T) {
@@ -65,7 +69,7 @@ func TestTailscaleCommands(t *testing.T) {
 				if err := json.Unmarshal(raw, &input); err != nil {
 					return nil, err
 				}
-				if input.Hostname != request.Hostname || input.AuthKey != request.AuthKey || input.AllowTailnetMembers != request.AllowTailnetMembers {
+				if input.Hostname != request.Hostname || input.AuthKey != request.AuthKey || input.AllowTailnetMembers != request.AllowTailnetMembers || input.Outbound != request.Outbound {
 					return nil, errors.New("unexpected enable options")
 				}
 				return json.RawMessage(`{"tailscale":{"state":"starting"}}`), nil
@@ -83,17 +87,113 @@ func TestTailscaleCommands(t *testing.T) {
 		return out.String(), err
 	}
 	request = tailscaleEnableOptions{Hostname: "test-rex", AuthKey: "fixture-value", AllowTailnetMembers: true}
-	if out, err := run("fixture-value\n", "on", "--hostname", "test-rex", "--auth-key-file", "-", "--allow-tailnet-members", "--json"); err != nil || !strings.Contains(out, `"starting"`) || strings.Contains(out, request.AuthKey) {
+	request.Outbound = true
+	if out, err := run("fixture-value\n", "on", "--hostname", "test-rex", "--auth-key-file", "-", "--allow-tailnet-members", "--outbound", "--json"); err != nil || !strings.Contains(out, `"starting"`) || strings.Contains(out, request.AuthKey) {
 		t.Fatalf("enable: output did not contain expected status or exposed its input; error: %v", err)
+	}
+	if out, err := run("", "off", "--json"); err != nil || out != "{\n  \"state\": \"disabled\"\n}\n" {
+		t.Fatalf("disable JSON: got %q, error: %v", out, err)
+	}
+	if _, err := run("", "on", "--control-url", "file:///tmp/server"); ExitStatus(err) != 2 {
+		t.Fatalf("invalid control URL: %v", err)
 	}
 	if out, err := run("", "off"); err != nil || out != "tailscale: disabled\n" {
 		t.Fatalf("disable: got %q, error: %v", out, err)
 	}
-	if out, err := run("", "pair", "--json"); err != nil || strings.TrimSpace(out) != `{"url":"https://demo.tail.test"}` {
+	if out, err := run("", "pair", "--json"); err != nil || out != "{\n  \"url\": \"https://demo.tail.test\"\n}\n" {
 		t.Fatalf("pair: got %q, error: %v", out, err)
 	}
 	if out, err := run("", "pair"); err != nil || !strings.Contains(out, "▀") || !strings.Contains(out, "https://demo.tail.test") {
 		t.Fatalf("pair: expected address and QR code; error: %v", err)
+	}
+	if out, err := run("", "pair", "--color", "always"); err != nil ||
+		!strings.Contains(out, "\x1b[38;5;231m█\x1b[38;5;16;48;5;231m") {
+		t.Fatalf("pair: expected the color QR quiet-zone styling; error: %v", err)
+	}
+}
+
+func TestPairLinkWithoutAddressUsage(t *testing.T) {
+	var stderr bytes.Buffer
+	app := App{IO: IO{Stderr: &stderr}}
+	err := app.Run(t.Context(), "spot", []string{"--color", "never", "pair", "rex://pair"})
+	if ExitStatus(err) != 2 || !strings.Contains(stderr.String(), "Error: not a valid Spot pairing link: it has no server address. Copy the whole link again from the server\n\nUsage:") {
+		t.Fatalf("missing address: %q (%v)", stderr.String(), err)
+	}
+}
+
+func TestMalformedPairingLinkUsage(t *testing.T) {
+	for link, reason := range map[string]string{
+		"rex://bad":            "it doesn't start with rex://pair",
+		"rex://pair?a=garbage": "its server address is damaged",
+	} {
+		var stderr bytes.Buffer
+		app := App{IO: IO{Stderr: &stderr}}
+		err := app.Run(t.Context(), "spot", []string{"--color", "never", "pair", link})
+		want := "Error: not a valid Spot pairing link: " + reason + ". Copy the whole link again from the server\n\nUsage:\n  spot pair [LINK] [flags]\n\nRun \"spot pair --help\" for more information.\n"
+		if ExitStatus(err) != 2 || stderr.String() != want {
+			t.Fatalf("%s: %q (%v)", link, stderr.String(), err)
+		}
+	}
+}
+
+func TestPairOverSSH(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("SPOT_SERVER", "")
+	ssh := `#!/bin/sh
+printf '<%s>\n' "$@"
+IFS= read -r invite || :
+printf 'input:%s\n' "$invite"
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(ssh), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+		hint bool
+	}{
+		{[]string{"--json"}, "'pair' '--json'>\ninput:\n", false},
+		{[]string{"confirm", "123", "456", "--json"}, "'pair' 'confirm' '--json' '--' '123' '456'>\ninput:\n", false},
+		{[]string{"rex://pair?example", "--name", "a'b"}, "'pair' '--link-stdin' '--name=a'\"'\"'b'>\ninput:rex://pair?example\n", false},
+		{[]string{"--no-wait"}, "'pair' '--no-wait'>\ninput:\n", true},
+		{[]string{"list"}, "'pair' 'list'>\ninput:\n", true},
+	} {
+		var stdout bytes.Buffer
+		app := App{IO: IO{Stdin: strings.NewReader(""), Stdout: &stdout}}
+		err := app.Run(t.Context(), "spot", append([]string{"-S", "ssh://user@host:2222", "pair"}, tc.args...))
+		if got := stdout.String(); err != nil || !strings.HasPrefix(got, "<-T>\n<-o>\n<Port=2222>\n<-->\n<user@host>\n") || !strings.HasSuffix(got, tc.want) {
+			t.Fatalf("args %v: %v; output %q", tc.args, err, got)
+		}
+		if got := strings.Contains(stdout.String(), "SPOT_PAIR_SSH_SERVER='ssh://user@host:2222' 'spot'"); got != tc.hint {
+			t.Fatalf("args %v: SSH endpoint hint present: %v", tc.args, got)
+		}
+	}
+}
+
+func TestPairConnectionTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	endpoint := "unix://" + path
+	var stderr bytes.Buffer
+	app := App{IO: IO{Stderr: &stderr}}
+	err = app.Run(t.Context(), "spot", []string{"-S", endpoint, "--timeout=100ms", "--color=never", "pair", "list"})
+	want := "Error: connecting to Spot server " + endpoint + " timed out after 100ms; increase --timeout: context deadline exceeded\n"
+	if ExitStatus(err) != 4 || stderr.String() != want {
+		t.Fatalf("timeout: %q (exit %d)", stderr.String(), ExitStatus(err))
+	}
+}
+
+func TestPairRelaysUnreachable(t *testing.T) {
+	var out bytes.Buffer
+	err := pairingJoinError(&out, &devicepair.UnansweredPairingError{Label: "lab-expired-check", Err: errors.New("could not connect through the pairing relays")})
+	want := "the server did not answer. The pairing link may have expired or been used already, or the server may be off or unable to reach the network. Ask for a new pairing link on the server and try again"
+	if ExitStatus(err) != 4 || err.Error() != want || out.String() != "Asking lab-expired-check to pair with this device.\n" {
+		t.Fatalf("unreachable relays: stdout %q, %v (exit %d)", &out, err, ExitStatus(err))
 	}
 }
 
@@ -128,6 +228,223 @@ func TestHomeSetShowUnset(t *testing.T) {
 	run("unset")
 	if got := run("--json"); !strings.Contains(got, `"this_machine":true`) {
 		t.Fatal(got)
+	}
+}
+
+func TestHostsUseConfiguredHome(t *testing.T) {
+	store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	store.SetLocalStatus(localendpoint.Endpoint{Network: "unix", Address: "/fixture"}, "fixture-home")
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	first, second := t.TempDir(), t.TempDir()
+	run := func(dir string, args ...string) (string, error) {
+		t.Helper()
+		t.Setenv("XDG_STATE_HOME", dir)
+		var out bytes.Buffer
+		app := App{IO: IO{Stdout: &out}}
+		err := app.Run(t.Context(), "spot", args)
+		return out.String(), err
+	}
+	must := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := run(dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, dir := range []string{first, second} {
+		must(dir, "home", "set", srv.URL)
+	}
+	must(first, "hosts", "add", "Lab", "https://lab.example")
+	if got := must(second, "hosts", "--json"); !strings.Contains(got, "https://lab.example") {
+		t.Fatal(got)
+	}
+	must(second, "hosts", "edit", "Lab", "--label", "Studio")
+	if got := must(first, "hosts", "--json"); !strings.Contains(got, "Studio") {
+		t.Fatal(got)
+	}
+	must(first, "hosts", "remove", "Studio")
+	var listed hostsListOutput
+	if got := must(second, "hosts", "--json"); json.Unmarshal([]byte(got), &listed) != nil || listed.Hosts == nil || len(listed.Hosts) != 0 {
+		t.Fatal(got)
+	}
+	store.SetLocalStatus(localendpoint.Endpoint{Network: "unix", Address: "/fixture"}, "persisted-home", "fixture-home")
+	must(first, "hosts", "add", "Migrated", "https://migrated.example")
+	must(second, "hosts", "remove", "Migrated")
+	store.SetLocalStatus(localendpoint.Endpoint{Network: "unix", Address: "/fixture"}, "replaced-home")
+	if _, err := run(first, "hosts", "add", "Wrong", "http://other.example"); err == nil || !strings.Contains(err.Error(), "home host ID changed") {
+		t.Fatalf("expected home identity error, got %v", err)
+	}
+	listed = hostsListOutput{}
+	if got := must(first, "-S", srv.URL, "hosts", "--json"); json.Unmarshal([]byte(got), &listed) != nil || listed.Hosts == nil || len(listed.Hosts) != 0 {
+		t.Fatalf("unexpected mutation: %s", got)
+	}
+}
+
+func TestPairedHostsReplayWhenHomeReturns(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	store.SetLocalStatus(localendpoint.Endpoint{Network: "unix", Address: "/fixture"}, "fixture-home")
+	var offline atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	app := App{IO: IO{Stdout: &out}}
+	if err := app.Run(t.Context(), "spot", []string{"home", "set", srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	cmd.SetErr(&out)
+	target := endpoint{timeout: time.Second}
+	root := filepath.Join(state, "spot")
+	host := hostRecord{}
+	id := "0102030405060708090a0b0c0d0e0f10"
+	host.set("id", id)
+	host.set("label", "Workshop")
+	host.set("endpoints", []string{"pair://" + id, "https://workshop.example"})
+	host.set("added_from", "desk")
+	offline.Store(true)
+	out.Reset()
+	if err := target.syncPairedHost(cmd, root, host, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "home is not reachable, so this machine holds the change. It will be sent to home the next time spot hosts can reach it.\n" {
+		t.Fatalf("offline notice: %q", got)
+	}
+	offline.Store(false)
+	out.Reset()
+	if err := app.Run(t.Context(), "spot", []string{"hosts", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var listed hostsListOutput
+	var endpoints bytes.Buffer
+	if err := json.Compact(&endpoints, host["endpoints"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil || len(listed.Hosts) != 1 ||
+		listed.Hosts[0].Host.field("label") != "Workshop" || listed.Hosts[0].Host.field("added_from") != "desk" {
+		t.Fatalf("unexpected replayed host: %s (%v)", out.String(), err)
+	}
+	var gotEndpoints bytes.Buffer
+	if err := json.Compact(&gotEndpoints, listed.Hosts[0].Host["endpoints"]); err != nil || gotEndpoints.String() != endpoints.String() {
+		t.Fatalf("unexpected replayed endpoints: %s (%v)", gotEndpoints.String(), err)
+	}
+	home, err := target.homeConnectConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := os.ReadDir(pairedHostChangesDir(root, home)); err != nil || len(pending) != 0 {
+		t.Fatalf("successful change was not cleared: %v, %v", pending, err)
+	}
+}
+
+func TestHeldHomeHostsFileFormat(t *testing.T) {
+	const want = "{\n  \"version\": 1,\n  \"entries\": [\n" +
+		"    {\"id\":\"host:1\",\"label\":\"offline\",\"endpoints\":[\"unix:///offline.sock\"],\"added_from\":\"client\"},\n" +
+		"    {\"added_from\":\"client\",\"endpoints\":[\"unix:///edit.sock\"],\"id\":\"host:2\",\"label\":\"edited\",\"updated_at\":\"2026-12-21T05:09:06Z\"}\n" +
+		"  ],\n  \"removals\": [\n    {\"id\":\"host:3\"}\n  ]\n}\n"
+	var waiting homeHostsFile
+	if err := json.Unmarshal([]byte(want), &waiting); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := writeHomeHostsFile(dir, homeHostsWaitingFile, waiting); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, homeHostsWaitingFile))
+	if err != nil || string(got) != want {
+		t.Fatalf("waiting file: %q (%v)", got, err)
+	}
+}
+
+func TestOrdinaryHostsReplayWhenHomeReturns(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	store.SetLocalStatus(localendpoint.Endpoint{Network: "unix", Address: "/fixture"}, "fixture-home")
+	var offline atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	var stdout, stderr bytes.Buffer
+	app := App{IO: IO{Stdout: &stdout, Stderr: &stderr}}
+	run := func(args ...string) string {
+		t.Helper()
+		stdout.Reset()
+		if err := app.Run(t.Context(), "spot", args); err != nil {
+			t.Fatal(err)
+		}
+		return stdout.String()
+	}
+	run("home", "set", srv.URL, "--label", "home")
+	run("hosts", "add", "edit", "https://edit.example")
+	run("hosts", "add", "remove", "https://remove.example")
+	run("hosts", "--json")
+	offline.Store(true)
+	if got := run("hosts", "add", "added", "https://added.example"); got != "home is not reachable. Holding \"added\" on this machine. It will be sent to home the next time spot hosts can reach it.\n" {
+		t.Fatalf("offline notice: %q", got)
+	}
+	run("hosts", "edit", "edit", "--label", "changed")
+	run("hosts", "remove", "remove")
+	list := func(args ...string) {
+		t.Helper()
+		var listed hostsListOutput
+		raw := run(args...)
+		if err := json.Unmarshal([]byte(raw), &listed); err != nil || len(listed.Hosts) != 2 {
+			t.Fatalf("hosts: %s (%v)", raw, err)
+		}
+		labels := map[string]bool{listed.Hosts[0].Host.field("label"): true, listed.Hosts[1].Host.field("label"): true}
+		if !labels["added"] || !labels["changed"] {
+			t.Fatalf("hosts: %s", raw)
+		}
+	}
+	list("hosts", "--json")
+	dir := filepath.Join(state, "spot", "homes", "fixture-home", "hosts")
+	for _, path := range []string{filepath.Join(dir, homeHostsWaitingFile), filepath.Join(dir, "..", ".lock")} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("private queue file %s: %v (%v)", path, info, err)
+		}
+	}
+	waiting, err := readHomeHostsFile(dir, homeHostsWaitingFile)
+	if err != nil || len(waiting.Entries) != 2 || len(waiting.Removals) != 1 {
+		t.Fatalf("waiting: %+v (%v)", waiting, err)
+	}
+	offline.Store(false)
+	stderr.Reset()
+	list("hosts", "--json")
+	if got := stderr.String(); got != "Sent 3 held changes to home.\n" {
+		t.Fatalf("replay notice: %q", got)
+	}
+	list("-S", srv.URL, "hosts", "--json")
+	if _, err := os.Stat(filepath.Join(dir, homeHostsWaitingFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("waiting file was not cleared: %v", err)
 	}
 }
 
@@ -1136,6 +1453,18 @@ func TestWaitChildExitStatus(t *testing.T) {
 			if !errors.As(waitExitError(code), &result) || result.ExitStatus() != c.want {
 				t.Fatal(c)
 			}
+		}
+	}
+}
+
+func TestHostControlEndpoint(t *testing.T) {
+	for address, want := range map[string]string{
+		"pair://abc":      "pair://abc",
+		"127.0.0.1:7297":  "http://127.0.0.1:7297",
+		"/path/spot.sock": "unix:///path/spot.sock",
+	} {
+		if got := hostControlEndpoint(address); got != want {
+			t.Errorf("%q: got %q, want %q", address, got, want)
 		}
 	}
 }

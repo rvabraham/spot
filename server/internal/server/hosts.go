@@ -115,6 +115,10 @@ func hostEndpointValid(endpoint string) bool {
 		return false
 	}
 	if strings.Contains(endpoint, "://") {
+		if id, ok := strings.CutPrefix(endpoint, "pair://"); ok {
+			_, err := hex.DecodeString(id)
+			return len(id) == 32 && err == nil && strings.ToLower(id) == id
+		}
 		u, err := url.Parse(endpoint)
 		return err == nil && u.Hostname() != "" && u.User == nil && slices.Contains([]string{"http", "https", "ws", "wss", "ssh"}, u.Scheme)
 	}

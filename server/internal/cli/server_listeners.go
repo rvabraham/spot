@@ -8,12 +8,16 @@ import (
 	"path/filepath"
 
 	"github.com/rvabraham/spot/server/internal/localendpoint"
+	"github.com/rvabraham/spot/server/internal/server"
 	"github.com/spf13/cobra"
 )
 
 type serverListeners struct {
 	extra, origins []string
 	anonymous      bool
+	tailscale      bool
+	tailnet        server.ServerTailscaleEnableInput
+	tailscaleKey   string
 }
 
 func addServerListenerFlags(cmd *cobra.Command, l *serverListeners) {
@@ -31,6 +35,24 @@ func (l serverListeners) appendArgs(args []string) []string {
 	}
 	if l.anonymous {
 		args = append(args, "--allow-anonymous")
+	}
+	if l.tailscale {
+		args = append(args, "--tailscale")
+	}
+	if l.tailnet.Hostname != "" {
+		args = append(args, "--tailscale-hostname", l.tailnet.Hostname)
+	}
+	if l.tailnet.AllowTailnetMembers {
+		args = append(args, "--tailscale-allow-tailnet-members")
+	}
+	if l.tailnet.ControlURL != "" {
+		args = append(args, "--tailscale-control-url", l.tailnet.ControlURL)
+	}
+	if l.tailscaleKey != "" {
+		args = append(args, "--tailscale-auth-key-file", l.tailscaleKey)
+	}
+	for _, tag := range l.tailnet.AdvertiseTags {
+		args = append(args, "--tailscale-advertise-tag", tag)
 	}
 	return args
 }

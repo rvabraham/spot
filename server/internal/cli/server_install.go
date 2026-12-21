@@ -102,6 +102,13 @@ func (t *endpoint) serverUninstall(cmd *cobra.Command, operands []string, opts s
 	return t.serverUninstallSSH(cmd, operands[0], opts)
 }
 
+func localInstallUnsupported() error {
+	if runtime.GOOS == "darwin" {
+		return errors.New(`Run "spot server start" for a server that runs until the machine restarts. spot server install, which starts one at boot, is not supported on macOS yet`)
+	}
+	return &install.UnsupportedError{OS: runtime.GOOS}
+}
+
 func writeServerInstallJSON(out io.Writer, result any) error {
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")

@@ -11,16 +11,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rvabraham/spot/server/internal/devicepair"
+	"github.com/rvabraham/spot/server/internal/devicepolicy"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/spf13/cobra"
 )
 
 type endpoint struct {
 	server           string
+	inferredServer   bool
 	client           string
 	timeout          time.Duration
 	autostartEnabled bool
 	autostartWarning string
+	color            ColorMode
+	env              colorEnvironment
 }
 
 func (t *endpoint) url(path string) (*url.URL, error) {
@@ -45,6 +50,17 @@ func (t *endpoint) callAPIMethod(cmd *cobra.Command, session, method string, pay
 }
 
 func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
+	target := *t
+	target.server = t.serverEndpoint()
+	t = &target
+	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
+		client, err := t.openHostControl(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer client.Close()
+		return client.CallAttached(ctx, session, method, payload)
+	}
 	if isLocalEndpoint(t.server) {
 		local, err := resolveLocalEndpoint(t.server)
 		if err != nil {
@@ -56,7 +72,12 @@ func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payloa
 	if err != nil {
 		return nil, err
 	}
-	return control.CallAttached(ctx, endpoint.String(), session, method, payload, t.controlOptions())
+	client, err := t.openRemoteControl(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.CallAttached(ctx, session, method, payload)
 }
 
 // ? The fixture does not set native identity headers.
@@ -71,6 +92,12 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 }
 
 func (t *endpoint) openControl(ctx context.Context, revisions ...int) (*control.ControlClient, error) {
+	target := *t
+	target.server = t.serverEndpoint()
+	t = &target
+	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
+		return t.openHostControl(ctx)
+	}
 	if isLocalEndpoint(t.server) {
 		local, err := resolveLocalEndpoint(t.server)
 		if err != nil {
@@ -82,7 +109,71 @@ func (t *endpoint) openControl(ctx context.Context, revisions ...int) (*control.
 	if err != nil {
 		return nil, err
 	}
-	return control.OpenControl(ctx, address.String(), t.controlOptions(), revisions...)
+	return t.openRemoteControl(ctx, address, revisions...)
+}
+
+func (t *endpoint) isHostLabel() bool {
+	return t.server != "" && !strings.ContainsAny(t.server, ":/\\")
+}
+
+func (t *endpoint) openHostControl(ctx context.Context) (*control.ControlClient, error) {
+	if t.isHostLabel() {
+		root, err := serverStateRoot("")
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := devicepair.HostEndpoints(root, t.server)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if len(addresses) > 0 {
+			var last error
+			for _, address := range addresses {
+				target := *t
+				target.server = hostControlEndpoint(address)
+				if target.isHostLabel() {
+					continue
+				}
+				var client *control.ControlClient
+				if strings.HasPrefix(address, "pair://") {
+					client, last = t.openPairedControl(ctx)
+				} else {
+					client, last = target.openControl(ctx)
+				}
+				if last == nil {
+					return client, nil
+				}
+			}
+			if last != nil {
+				return nil, last
+			}
+		}
+	}
+	return t.openPairedControl(ctx)
+}
+
+func (t *endpoint) openPairedControl(ctx context.Context) (*control.ControlClient, error) {
+	if err := devicepolicy.Current().AllowPairing(); err != nil {
+		return nil, err
+	}
+	root, err := serverStateRoot("")
+	if err != nil {
+		return nil, err
+	}
+	var peer devicepair.Peer
+	if strings.HasPrefix(t.server, "pair://") {
+		peer, err = devicepair.LookupEndpoint(root, t.server)
+	} else {
+		peer, err = devicepair.Lookup(root, t.server)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("explicit HTTP or WebSocket server URL required")
+	}
+	if err != nil {
+		return nil, err
+	}
+	transport, closeTransport := peer.HTTPClient()
+	return control.OpenTransportControl(ctx, "ws://rex/api/control", transport, closeTransport)
 }
 
 func (t *endpoint) newAPICommand() *cobra.Command {

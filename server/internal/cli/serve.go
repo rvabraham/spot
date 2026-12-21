@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -21,11 +20,14 @@ import (
 	"github.com/rvabraham/spot/server/blocks/onboarding"
 	"github.com/rvabraham/spot/server/blocks/terminal"
 	"github.com/rvabraham/spot/server/internal/cgroup"
+	"github.com/rvabraham/spot/server/internal/devicepair"
+	"github.com/rvabraham/spot/server/internal/devicepolicy"
 	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/script"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/server/persist"
 	"github.com/rvabraham/spot/server/internal/session"
+	"github.com/rvabraham/spot/server/internal/tailnet"
 	"github.com/spf13/cobra"
 )
 
@@ -52,6 +54,7 @@ func newServerRunCommand() *cobra.Command {
 		if err := opts.backends.validate(cmd, false); err != nil {
 			return err
 		}
+		opts.backends.configureListeners(&opts.listeners)
 		if err := opts.backends.checkAvailable(cmd); err != nil {
 			return err
 		}
@@ -62,7 +65,23 @@ func newServerRunCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, opts.level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty, opts.apiRevision)
+		if runtime.GOOS == "darwin" && opts.stateDir == "" && stateDir != "" {
+			if err := os.MkdirAll(stateDir, 0700); err != nil {
+				return err
+			}
+		}
+		if opts.listeners.tailscale && opts.listeners.tailscaleKey != "" {
+			key, err := readTailscaleAuthKey(cmd.InOrStdin(), opts.listeners.tailscaleKey)
+			if err != nil {
+				return err
+			}
+			opts.listeners.tailnet.AuthKey = key
+		}
+		level := opts.level
+		if verbose, _ := cmd.Flags().GetCount("verbose"); verbose > 0 && !cmd.Flags().Changed("log-level") {
+			level = "debug"
+		}
+		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty, opts.apiRevision)
 	}}
 	addServerRunFlags(cmd, &opts.listen, &opts.stateDir, &opts.restore, &opts.format, &opts.level)
 	socketModeFlag(cmd, &opts.mode)
@@ -120,6 +139,10 @@ func (opts serverRunOptions) lifecycleConfig() (socket, stateDir string, err err
 	socket = endpoint.Address
 	if !opts.restore {
 		return socket, "", nil
+	}
+	if runtime.GOOS == "darwin" && opts.stateDir == "" {
+		stateDir, err := serverStateRoot("")
+		return socket, stateDir, err
 	}
 	if !filepath.IsAbs(opts.stateDir) {
 		return "", "", errors.New("server run: --restore requires an explicit absolute --state-dir")
@@ -365,6 +388,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		}
 	}
 	handler.OriginPatterns = listen.origins
+	handler.FilterOrigins = func(patterns []string) []string { return devicepolicy.Current().FilterOrigins(patterns) }
 	handler.ObserveOpen = func(ctx context.Context) {
 		logger.InfoContext(ctx, "control opened", "endpoint", socket, "transport", "control", "protocol", "rex.control.v1")
 	}
@@ -372,22 +396,48 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		logger.Info("API request completed", "netapi_method", method, "duration", elapsed, "endpoint", socket, "transport", "control", "protocol", "rex.control.v1")
 	}
 	handler.Authorize = func(r *http.Request) bool {
+		if control.HasTailnetPrincipal(r.Context()) {
+			return true
+		}
+		if _, ok := devicepair.Principal(r.Context()); ok {
+			return true
+		}
 		addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 		if addr != nil && (addr.Network() == "unix" || addr.Network() == "pipe") {
 			return true
 		}
 		peer, _, err := net.SplitHostPort(r.RemoteAddr)
-		return listen.anonymous && err == nil && net.ParseIP(peer).IsLoopback()
+		return listen.anonymous && err == nil && net.ParseIP(peer).IsLoopback() && devicepolicy.Current().AllowAnonymous() == nil
 	}
+	netState, err := serverStateRoot(stateDir)
+	if err != nil {
+		return err
+	}
+	pairedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, _ := devicepair.Principal(r.Context())
+		handler.ServeHTTP(w, r.WithContext(control.SetPairedPrincipal(r.Context(), name)))
+	})
+	pairing, err := devicepair.New(ctx, netState, endpoint.String(), pairedHandler, func() error { return devicepolicy.Current().AllowPairing() })
+	if err != nil {
+		return err
+	}
+	store.SetPairingController(pairing)
+	tailnetController := tailnet.New(netState, listen.tailnet, handler, logger, func() error { return devicepolicy.Current().AllowTailscale() })
+	store.SetTailscaleController(tailnetController)
+	defer tailnetController.TailscaleDisable(context.Background())
 	if config != "" {
 		store.SetConfigPath(filepath.Abs(config))
 	}
-	// ? Derive a private, stable fixture host ID without using installed Spot state.
-	hostname, _ := os.Hostname()
-	home, _ := os.UserHomeDir()
-	id := sha256.Sum256([]byte(hostname + "\x00" + home))
-	id[6], id[8] = (id[6]&15)|0x80, (id[8]&63)|0x80
-	store.SetLocalStatus(endpoint, fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16]))
+	hostID := legacyServerHostID()
+	if runtime.GOOS == "darwin" {
+		persisted, err := persistServerIdentity(netState)
+		if err != nil {
+			return err
+		}
+		store.SetLocalStatus(endpoint, persisted, hostID)
+	} else {
+		store.SetLocalStatus(endpoint, hostID)
+	}
 	if _, err := handler.Methods["server.config_reload"](ctx, nil); err != nil {
 		return err
 	}
@@ -459,6 +509,10 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			handlers.Add(1)
 			mu.Unlock()
 			defer handlers.Done()
+			if r.URL.Path == "/api/tailnet/dial" {
+				store.TailnetDial(w, r)
+				return
+			}
 			handler.ServeHTTP(w, control.WithBrokerPrincipal(r))
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -474,6 +528,20 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	if err := localendpoint.NotifyReady(); err != nil {
 		return err
 	}
+	if listen.tailscale {
+		if _, err := tailnetController.TailscaleEnable(ctx, listen.tailnet); err != nil {
+			logger.Warn("Tailscale could not be enabled", "error", err)
+		}
+	}
+	pairingDone := make(chan struct{})
+	go func() {
+		defer close(pairingDone)
+		pairing.Run()
+	}()
+	defer func() {
+		stop()
+		<-pairingDone
+	}()
 	select {
 	case err := <-served:
 		return err
@@ -482,6 +550,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		stopping = true
 		mu.Unlock()
 		_ = server.Close()
+		_, _ = tailnetController.TailscaleDisable(context.Background())
 		handlers.Wait()
 		if state != nil {
 			saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

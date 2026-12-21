@@ -30,7 +30,7 @@ const PreviewRevision = 57
 const maxControlBytes = 1 << 20
 
 func isLocalControl(ctx context.Context) bool {
-	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok && (p.Kind == "anonymous" || p.Kind == "tailscale") {
+	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok && (p.Kind == "anonymous" || p.Kind == "tailscale" || p.Kind == "paired") {
 		return false
 	}
 	addr, _ := ctx.Value(http.LocalAddrContextKey).(net.Addr)
@@ -89,6 +89,7 @@ type Method func(context.Context, json.RawMessage) (any, error)
 type Control struct {
 	Authorize         func(*http.Request) bool
 	OriginPatterns    []string
+	FilterOrigins     func([]string) []string
 	ObserveRequest    func(method string, elapsed time.Duration)
 	ObserveOpen       func(context.Context)
 	RevisionChanges   map[string]RevisionChange
@@ -131,6 +132,9 @@ func (h Control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !h.checkOrigin(w, r) {
 			return
 		}
+		ctx, done := h.watchOrigin(r)
+		defer done()
+		r = r.WithContext(ctx)
 		if r.URL.Path == "/api/control" {
 			h.handleControl(w, r)
 		} else {
@@ -375,10 +379,10 @@ func CallAttached(ctx context.Context, url, session, method string, payload json
 		return nil, err
 	}
 	defer client.Close()
-	return client.callAttached(ctx, session, method, payload)
+	return client.CallAttached(ctx, session, method, payload)
 }
 
-func (client *ControlClient) callAttached(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
+func (client *ControlClient) CallAttached(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
 	if session != "" && method != "session.attach" {
 		args, err := json.Marshal(map[string]string{"session_id": session})
 		if err != nil {
@@ -396,6 +400,7 @@ type ControlClient struct {
 	events     []ControlMessage
 	writeLimit int
 	features   []string
+	cleanup    func()
 }
 
 func (c *ControlClient) HasFeature(feature string) bool { return slices.Contains(c.features, feature) }
@@ -411,6 +416,19 @@ func (e *RequestTooLargeError) Error() string {
 func OpenControl(ctx context.Context, url string, headers http.Header, revisions ...int) (*ControlClient, error) {
 	options := &websocket.DialOptions{Subprotocols: []string{ControlProtocol}, HTTPHeader: headers, CompressionMode: websocket.CompressionNoContextTakeover}
 	return openControl(ctx, url, options, revisions...)
+}
+
+func OpenTransportControl(ctx context.Context, endpoint string, transport *http.Client, cleanup func(), revisions ...int) (*ControlClient, error) {
+	client, err := openControl(ctx, endpoint, &websocket.DialOptions{
+		HTTPClient: transport, Subprotocols: []string{ControlProtocol},
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	}, revisions...)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	client.cleanup = cleanup
+	return client, nil
 }
 
 func openControl(ctx context.Context, url string, options *websocket.DialOptions, revisions ...int) (*ControlClient, error) {
@@ -490,7 +508,7 @@ func CallLocalAttached(ctx context.Context, endpoint localendpoint.Endpoint, ses
 		return nil, err
 	}
 	defer client.Close()
-	return client.callAttached(ctx, session, method, payload)
+	return client.CallAttached(ctx, session, method, payload)
 }
 
 func localHTTPClient(endpoint localendpoint.Endpoint) *http.Client {
@@ -516,7 +534,12 @@ func OpenLocalControl(ctx context.Context, local localendpoint.Endpoint, revisio
 	}, revisions...)
 }
 
-func (c *ControlClient) Close() error { return c.conn.CloseNow() }
+func (c *ControlClient) Close() error {
+	if c.cleanup != nil {
+		defer c.cleanup()
+	}
+	return c.conn.CloseNow()
+}
 
 // Call sends a request and waits for the response. Calls must not overlap.
 func (c *ControlClient) Call(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, error) {

@@ -41,6 +41,8 @@ type SessionControl struct {
 	config        configState
 	registry      *Registry
 	plugins       pluginRuntime
+	tailscale     server.TailscaleController
+	pairing       server.PairingController
 }
 
 func NewSessionControl(authorize func(*http.Request) bool, options ...session.Option) (*SessionControl, Control, error) {
@@ -65,6 +67,8 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 	methods := store.methods()
 	store.addPlacementMethods(methods)
 	store.addFixtureMethods(methods)
+	store.addTailscaleMethods(methods)
+	store.addPairingMethods(methods)
 	methods["target.resolve"] = decodeMethod(store.resolveTargets)
 	methods["target.complete"] = decodeMethod(store.completeTargets)
 	methods["block.event"] = inSession(store, blockInput)

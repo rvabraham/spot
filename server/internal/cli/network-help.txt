@@ -1,0 +1,341 @@
+@@@ spot server tailscale
+Manage the server's Tailscale node
+
+Usage:
+  spot server tailscale [command] [flags]
+
+Commands:
+  on      Serve the API over the tailnet
+  off     Stop serving the API over the tailnet
+  logout  Sign out of Tailscale and stop tailnet serving
+  login   Request a Tailscale sign-in link
+  rename  Rename the enabled Tailscale node
+  pair    Show a QR code to pair another device
+
+Options:
+  -h, --help  help for tailscale
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot server tailscale on
+Serve the API over the tailnet.
+
+Running 'on' more than once succeeds. The setting lasts until the server stops, and a restarted
+server goes back to its start flags. To keep Tailscale on, start the server with --tailscale. On
+Windows, "spot server install -- --tailscale" does that each time the server starts. The first time a
+node is turned on, you sign in to Tailscale. The sign-in URL appears in the server log and in 'spot
+server status'.
+
+To enroll a new node without a browser, use a one-time auth key. Pass --auth-key-file with a path,
+or '-' to read the key from stdin. The key itself cannot be given on the command line, because it
+would be visible in the process list. Only a node's first enrollment needs the key, because the
+server keeps the enrolled identity. The key is ignored while the node is already on. ACL tags given
+with --advertise-tag are also applied only when this call enrolls the node for the first time.
+
+--control-url registers a node this call starts with another control server, such as Headscale. Each
+control server keeps its own saved login, so a node moved to a new one signs in again. To move a
+node that is already on, turn it off first. The server's --tailscale-control-url is used when this
+flag is left out.
+
+Usage:
+  spot server tailscale on [flags]
+
+Options:
+      --hostname NAME          tailnet device NAME when this call starts the node (defaults to the
+                               server's configured name)
+      --allow-tailnet-members  allow any caller admitted by the tailnet instead of only this node's
+                               owner
+      --auth-key-file FILE     enroll a new node with the one-time tailscale auth key read from FILE
+                               ('-' for stdin)
+      --advertise-tag TAG      advertise ACL TAG (tag:name) when this call enrolls a new node
+                               (repeatable)
+      --control-url URL        register a node this call starts with the control server at URL, such
+                               as Headscale
+      --outbound               also let commands and apps on this machine reach tailnet hosts
+                               through the node
+      --json                   output the resulting state as JSON
+  -h, --help                   help for on
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot server tailscale off
+Stop serving the API over the tailnet.
+
+Running 'off' more than once succeeds. Tailnet connections close while sessions keep running. You
+stay signed in, so the next 'on' reconnects without signing in again. Use 'logout' to forget this
+device.
+
+Usage:
+  spot server tailscale off [flags]
+
+Options:
+      --json  output the resulting state as JSON
+  -h, --help  help for off
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot server tailscale login
+Request a sign-in link for the enabled Tailscale node. Tailscale can take a few seconds to produce
+the link. If none is shown, run the command again or check 'spot server status'.
+
+Usage:
+  spot server tailscale login [flags]
+
+Options:
+  -h, --help  help for login
+      --json  output the resulting state as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot server tailscale logout
+Sign out of the enabled Tailscale node and stop tailnet serving. The next 'on' must sign in again.
+If already off, this leaves the saved login unchanged.
+
+Usage:
+  spot server tailscale logout [flags]
+
+Options:
+  -h, --help  help for logout
+      --json  output the resulting state as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot server tailscale rename
+Rename the enabled Tailscale node without restarting or signing in again. NAME must be one DNS label
+of 1 to 63 ASCII letters, digits, or hyphens, with no leading or trailing hyphen. The new DNS name
+may appear after this command returns.
+
+Usage:
+  spot server tailscale rename NAME [flags]
+
+Options:
+  -h, --help  help for rename
+      --json  output the resulting state as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot server tailscale pair
+Show the server's tailnet address as a QR code to scan with Spot on another device.
+
+The code holds only the address, not a credential. The other device must be on the same tailnet.
+Tailscale must be on and its HTTPS address ready.
+
+Usage:
+  spot server tailscale pair [flags]
+
+Options:
+  -h, --help  help for pair
+      --json  output the address as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot pair
+Pair a device so it can reach a server magically.
+
+On the device with the server, spot pair shows a QR code and a pairing link.
+Scan the code with Spot on the other device, or run the command shown there.
+When the device asks to pair, Spot will show the device name and a six digit
+code. Verify the code matches on both sides and accept.
+
+A server can only pair with one new device at a time, and the pairing window
+is open for 5 minutes (or until this command exits). Any device can use the
+pairing link but only one can be accepted at a time. There is no limit to the
+number of paired devices you can have.
+
+With --no-wait or --json, or when standard input is not a terminal, spot pair 
+prints the link and exits, and the link keeps working. Answer the device with 
+'spot pair confirm' or 'spot pair reject'.
+
+On the device with the client wanting to pair to the server, spot pair LINK
+asks the server to pair, where LINK is the link received from spot pair 
+called on the server. Once paired, Spot adds it to the host list, so you
+can use -S to reach it by name. You can change the host list label with
+--name or spot hosts edit later.
+
+You can run spot pair with ssh with -S to pair a remote machine.
+
+Usage:
+  spot pair [LINK] [flags]
+
+Commands:
+  list     List the paired devices
+  remove   Unpair a device
+  confirm  Allow the device that is waiting to pair
+  reject   Turn away the device that is waiting to pair
+  close    Stop the pairing link from working
+
+Options:
+      --name NAME  call the server NAME (defaults to the host name)
+      --no-wait    print the link and exit without waiting for a device
+      --json       output the link and the pairing status as JSON, without waiting
+  -h, --help       help for pair
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot pair list
+List the devices paired with this server and pairing status.
+
+NAME is the name provided by the device when it paired. A device chooses its
+own name and the name can't be changed. ID is the beginning of the device's ID,
+which can be used with 'spot pair remove' if you want.
+
+CONNECTED says whether the device has a connection open now.
+
+While a device waits for an answer, the list shows it with its code.
+
+Usage:
+  spot pair list [flags]
+
+Options:
+  -h, --help  help for list
+      --json  output the pairing status as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot pair remove
+Unpair a device, so that it can no longer reach this server.
+
+DEVICE is the device's ID, the beginning of its ID, or its name as shown in
+'spot pair list'. If more than one device matches, spot pair remove lists them
+and changes nothing.
+
+A removed device disconnects immediately. All open connections are closed.
+
+Usage:
+  spot pair remove DEVICE [flags]
+
+Options:
+  -h, --help  help for remove
+      --json  output the pairing status as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot pair confirm
+Accept a device waiting to pair.
+
+Specify the device's ID or six-digit code, with or without the spaces.
+The device will be accepted without any further confirmation so verify that
+the device being paired matches.
+
+Usage:
+  spot pair confirm ID|CODE [flags]
+
+Options:
+  -h, --help  help for confirm
+      --json  output the pairing status as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot pair reject
+Deny a device waiting to pair.
+
+Specify the device's ID or six-digit code, with or without the spaces.
+
+The pairing link remains active for another device to pair.
+
+Usage:
+  spot pair reject ID|CODE [flags]
+
+Options:
+  -h, --help  help for reject
+      --json  output the pairing status as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
+@@@ spot pair close
+Stop the pairing link from working.
+
+A pairing link normally remains open for 5 minutes. This command lets you
+end it early. This is only useful for pairing windows opened via '--no-wait'
+or the API, since by default the CLI automatically closes the window when
+it exits.
+
+Devices waiting for an answer are rejected. Paired devices remain paired.
+
+Usage:
+  spot pair close [flags]
+
+Options:
+  -h, --help  help for close
+      --json  output the pairing status as JSON
+
+Global options:
+  -S, --server SERVER     connect to SERVER, a host's label or a server address (a value with a port
+                          is always an address)
+  -C, --client CLIENT     act on client CLIENT, given as a label or ID
+      --autostart         start a missing local server (default true)
+      --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
