@@ -330,6 +330,9 @@ final class SpotTests: XCTestCase {
             return false
         }
         waitFor(hostKeyRejected)
+        XCTAssertTrue(workspace.perform("client.notice.dismiss"))
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertFalse(workspace.perform("client.notice.dismiss"))
         workspace.connectHost(host)
         waitFor(hostKeyRejected)
         XCTAssertEqual(try Data(contentsOf: knownHosts), Data())
@@ -411,6 +414,76 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.currentSession == session }
         XCTAssertEqual(workspace.tabs.map(\.id), [tab])
         XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), [pane])
+    }
+
+    @MainActor
+    func testPaletteTabOrderPaneFocusAndZoom() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let first = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.tab.new"))
+        waitFor { workspace.tabs.count == 2 }
+        let second = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.tab.previous"))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(workspace.perform("client.tab.next"))
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertTrue(workspace.perform("client.tab.move.backward"))
+        XCTAssertEqual(workspace.tabs.map(\.id), [second, first])
+        XCTAssertTrue(workspace.perform("client.tab.move.forward"))
+        XCTAssertEqual(workspace.tabs.map(\.id), [first, second])
+        let original = try XCTUnwrap(workspace.activePane?.id)
+        for (direction, opposite) in [("right", "left"), ("left", "right"), ("up", "down"), ("down", "up")] {
+            XCTAssertTrue(workspace.perform("pane.split.\(direction)"))
+            waitFor { workspace.tab?.tree.panes.count == 2 }
+            let new = try XCTUnwrap(workspace.activePane?.id)
+            XCTAssertNotEqual(original, new)
+            XCTAssertTrue(workspace.perform("pane.focus.\(opposite)"))
+            XCTAssertEqual(workspace.activePane?.id, original)
+            XCTAssertTrue(workspace.perform("pane.focus.\(direction)"))
+            XCTAssertEqual(workspace.activePane?.id, new)
+            XCTAssertTrue(workspace.perform("pane.focus_next"))
+            XCTAssertEqual(workspace.activePane?.id, original)
+            XCTAssertTrue(workspace.perform("pane.focus_previous"))
+            XCTAssertEqual(workspace.activePane?.id, new)
+            XCTAssertTrue(workspace.perform("pane.zoom"))
+            XCTAssertTrue(workspace.zoom)
+            XCTAssertTrue(workspace.perform("pane.zoom"))
+            XCTAssertFalse(workspace.zoom)
+            XCTAssertTrue(workspace.perform("pane.close"))
+            waitFor { workspace.tab?.tree.panes.map(\.id) == [original] }
+        }
+        XCTAssertTrue(workspace.perform("client.tab.close"))
+        waitFor { workspace.tabs.map(\.id) == [first] }
+    }
+
+    @MainActor
+    func testPaletteFontAndActivityActionsChangeWorkspaceState() {
+        let workspace = Workspace()
+        workspace.fontSize = 16
+        XCTAssertTrue(workspace.perform("client.font.increase"))
+        XCTAssertEqual(workspace.fontSize, 17)
+        XCTAssertTrue(workspace.perform("client.font.decrease"))
+        XCTAssertEqual(workspace.fontSize, 16)
+        XCTAssertTrue(workspace.perform("client.font.reset"))
+        XCTAssertEqual(workspace.fontSize, 12)
+        XCTAssertTrue(workspace.perform("client.sidebar.activity.by_session"))
+        XCTAssertTrue(workspace.activityVisible)
+        XCTAssertEqual(workspace.activityGrouping, .session)
+        XCTAssertTrue(workspace.perform("client.sidebar.activity.by_priority"))
+        XCTAssertTrue(workspace.activityVisible)
+        XCTAssertEqual(workspace.activityGrouping, .priority)
+        XCTAssertTrue(workspace.perform("client.sidebar.activity.toggle"))
+        XCTAssertFalse(workspace.activityVisible)
     }
 
     @MainActor

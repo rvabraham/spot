@@ -52,6 +52,9 @@ enum ActionCatalog {
 extension Workspace {
     func supports(_ action: String, chord: String? = nil) -> Bool {
         switch action {
+        case "client.notice.dismiss":
+            if case .failed = remoteSignIn { return true }
+            return false
         case "client.sidebar.activity.toggle", "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority":
             return true
         case "pane.view_activity":
@@ -95,6 +98,8 @@ extension Workspace {
     func perform(_ action: String, chord: String? = nil, pasteboard: NSPasteboard = .general) -> Bool {
         guard supports(action, chord: chord) else { return false }
         switch action {
+        case "client.notice.dismiss":
+            remoteSignIn = nil
         case "client.sidebar.activity.toggle":
             activityPane = nil
             activityVisible.toggle()

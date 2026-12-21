@@ -75,7 +75,7 @@ struct WorkspaceView: View {
                 .frame(width: 318, alignment: .leading)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.top, 64)
-                .onExitCommand { workspace.remoteSignIn = nil }
+                .onExitCommand { workspace.perform("client.notice.dismiss") }
             }
         }
         .popover(isPresented: $workspace.sessionPicker) {
