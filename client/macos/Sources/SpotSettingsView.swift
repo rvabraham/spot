@@ -2261,6 +2261,7 @@ struct SpotSettingsView: View {
             recordingShortcut = Self.quickTerminalBinding
         }
         .buttonStyle(.plain)
+        .foregroundStyle(shortcut == nil ? .secondary : .primary)
         .frame(width: 160, height: 24)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
         .accessibilityLabel(shortcut == nil ? "Record a shortcut for Toggle Quick Terminal" : "Change the shortcut for Toggle Quick Terminal")
