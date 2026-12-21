@@ -1189,18 +1189,22 @@ struct SpotSettingsView: View {
                     HStack {
                         Text("Notification position").font(.system(size: 13))
                         Spacer()
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 0), count: 3), spacing: 0) {
-                            ForEach(NoticePosition.allCases, id: \.self) { position in
-                                Button { noticePosition = position } label: {
-                                    Rectangle()
-                                        .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.23))
-                                        .frame(width: 17, height: 7)
-                                        .frame(width: 34, height: 27)
-                                        .contentShape(Rectangle())
+                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                            ForEach(0..<2) { row in
+                                GridRow {
+                                    ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
+                                        Button { noticePosition = position } label: {
+                                            Rectangle()
+                                                .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.23))
+                                                .frame(width: 17, height: 7)
+                                                .frame(width: 34, height: 27)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(position.rawValue)
+                                        .accessibilityAddTraits(noticePosition == position ? .isSelected : [])
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(position.rawValue)
-                                .accessibilityAddTraits(noticePosition == position ? .isSelected : [])
                             }
                         }
                         .padding(5)
@@ -1208,6 +1212,7 @@ struct SpotSettingsView: View {
                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Notification position")
+                        .padding(.bottom, 8)
                     }
                     .frame(minHeight: 89)
                 }
