@@ -927,9 +927,18 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.perform("client.theme.change"))
         XCTAssertEqual(destination, .themes)
         creditPaletteEffects("client.theme.change")
+        let suite = "SpotSettingsHosts.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        var draft = RemoteHosts.Draft()
+        draft.address = "ssh://localhost:2222"
+        draft.name = "Loopback"
+        try hosts.save(draft)
+        hosts.recordFailure("Connection refused", for: try XCTUnwrap(hosts.hosts.first))
         for page in SettingsDestination.allCases {
             let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark),
-                                           fontSize: .constant(12), remoteHosts: workspace.remoteHosts,
+                                           fontSize: .constant(12), remoteHosts: hosts,
                                            appUpdates: page == .general ? AppUpdates() : nil)
                 .environment(\.colorScheme, .dark)
                 .frame(width: 740, height: 520)

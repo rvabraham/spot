@@ -957,8 +957,8 @@ struct SpotSettingsView: View {
                 }
             }
         case .remoteHosts:
-            card {
-                if remoteHosts.hosts.isEmpty {
+            if remoteHosts.hosts.isEmpty {
+                card {
                     VStack(spacing: 8) {
                         Image(systemName: "globe").font(.system(size: 26)).foregroundStyle(.secondary)
                         Text("No Remote Hosts").font(.system(size: 15, weight: .bold))
@@ -969,23 +969,19 @@ struct SpotSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 173)
-                } else {
-                    ForEach(remoteHosts.hosts) { host in
-                        row(host.title) {
-                            Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
-                            if let failure = remoteHosts.failures[host.id] {
-                                Button("Couldn’t connect") { remoteHosts.selectedFailure = failure }
-                                    .buttonStyle(.plain).foregroundStyle(.orange)
-                                if let retryRemoteHost {
-                                    Button("Retry") { retryRemoteHost(host) }.buttonStyle(.plain)
-                                }
+                }
+            } else {
+                VStack(alignment: .trailing, spacing: 10) {
+                    card {
+                        ForEach(remoteHosts.hosts) { host in
+                            if host.id != remoteHosts.hosts.first?.id {
+                                rule
                             }
-                            Button { hostEditor = .init(host) } label: { Image(systemName: "info.circle") }
-                                .buttonStyle(.plain).accessibilityLabel("Edit \(host.title)")
+                            settingsRemoteHostRow(host)
                         }
-                        rule
                     }
-                    row("") { Button("Add Remote Host…") { hostEditor = .init() } }
+                    Button("Add Remote Host…") { hostEditor = .init() }
+                        .buttonBorderShape(.capsule)
                 }
             }
             section("Install Spot on Other Devices") {
@@ -2139,6 +2135,53 @@ struct SpotSettingsView: View {
         } catch {
             integrationError = error.localizedDescription
         }
+    }
+
+    private func settingsRemoteHostRow(_ host: SSHRemoteHost) -> some View {
+        let failure = remoteHosts.failures[host.id]
+        return HStack(spacing: 12) {
+            Image(systemName: "globe")
+                .font(.system(size: 17))
+                .foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(alignment: .topTrailing) {
+                    if failure != nil {
+                        Circle().fill(.orange).frame(width: 6, height: 6).padding(4)
+                    }
+                }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(host.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
+                    if let failure {
+                        Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Button("Couldn’t connect") { remoteHosts.selectedFailure = failure }
+                            .buttonStyle(.plain).foregroundStyle(.orange)
+                            .accessibilityLabel("Couldn’t connect, connection details for \(host.title)")
+                    }
+                }
+                .font(.system(size: 11))
+            }
+            Spacer(minLength: 0)
+            if failure != nil, let retryRemoteHost {
+                Button("Retry") { retryRemoteHost(host) }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(.orange.opacity(0.16), in: Capsule())
+                    .buttonStyle(.plain)
+            }
+            Button { hostEditor = .init(host) } label: {
+                Image(systemName: "info.circle").font(.system(size: 18)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Edit \(host.title)")
+        }
+        .padding(.leading, 28)
+        .frame(height: 51)
     }
 
     private func section<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
