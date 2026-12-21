@@ -1,6 +1,7 @@
 import pathlib
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -109,6 +110,18 @@ class PixelComparisonTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("1/1 (100.0000%); SSIM:", result.stdout)
         self.assertGreater(float(result.stdout.split("SSIM:")[1]), 0.9999)
+
+    def test_live_capture_csv_with_missing_after(self):
+        root = self.golden.parent
+        scene = root / "light-classic/workspace"
+        scene.mkdir(parents=True)
+        for phase in ("rex", "before"):
+            write_png(scene / f"{phase}.png", self.white, self.white)
+            (scene / f"{phase}.bounds.json").write_text('{"x":10,"y":20,"width":2,"height":1}')
+        script = pathlib.Path(__file__).with_name("capture-live.py")
+        report = root / "metrics.csv"
+        subprocess.run([sys.executable, script, root, "compare", self.executable, report], check=True)
+        self.assertEqual(report.read_text().splitlines()[-1], "light-classic,workspace,0.0000,1.000000,,")
 
 
 if __name__ == "__main__":
