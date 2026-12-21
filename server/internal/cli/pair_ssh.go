@@ -44,7 +44,11 @@ func (t *endpoint) pairOverSSH(cmd *cobra.Command, action string, operands []str
 	for i := range remote {
 		remote[i] = sshtunnel.QuoteArg(remote[i])
 	}
-	args = append(args, "--", host, strings.Join(remote, " "))
+	command := strings.Join(remote, " ")
+	if !asJSON && (action == "list" || action == "" && len(operands) == 0) {
+		command = "SPOT_PAIR_SSH_SERVER=" + sshtunnel.QuoteArg(t.server) + " " + command
+	}
+	args = append(args, "--", host, command)
 	if err := runSSH(cmd.Context(), input, cmd.OutOrStdout(), cmd.ErrOrStderr(), args); err != nil {
 		if cmd.Context().Err() != nil {
 			return cmd.Context().Err()

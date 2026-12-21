@@ -148,16 +148,22 @@ printf 'input:%s\n' "$invite"
 	for _, tc := range []struct {
 		args []string
 		want string
+		hint bool
 	}{
-		{[]string{"--json"}, "'pair' '--json'>\ninput:\n"},
-		{[]string{"confirm", "123", "456", "--json"}, "'pair' 'confirm' '--json' '--' '123' '456'>\ninput:\n"},
-		{[]string{"rex://pair?example", "--name", "a'b"}, "'pair' '--link-stdin' '--name=a'\"'\"'b'>\ninput:rex://pair?example\n"},
+		{[]string{"--json"}, "'pair' '--json'>\ninput:\n", false},
+		{[]string{"confirm", "123", "456", "--json"}, "'pair' 'confirm' '--json' '--' '123' '456'>\ninput:\n", false},
+		{[]string{"rex://pair?example", "--name", "a'b"}, "'pair' '--link-stdin' '--name=a'\"'\"'b'>\ninput:rex://pair?example\n", false},
+		{[]string{"--no-wait"}, "'pair' '--no-wait'>\ninput:\n", true},
+		{[]string{"list"}, "'pair' 'list'>\ninput:\n", true},
 	} {
 		var stdout bytes.Buffer
 		app := App{IO: IO{Stdin: strings.NewReader(""), Stdout: &stdout}}
 		err := app.Run(t.Context(), "spot", append([]string{"-S", "ssh://user@host:2222", "pair"}, tc.args...))
 		if got := stdout.String(); err != nil || !strings.HasPrefix(got, "<-T>\n<-o>\n<Port=2222>\n<-->\n<user@host>\n") || !strings.HasSuffix(got, tc.want) {
 			t.Fatalf("args %v: %v; output %q", tc.args, err, got)
+		}
+		if got := strings.Contains(stdout.String(), "SPOT_PAIR_SSH_SERVER='ssh://user@host:2222' 'spot'"); got != tc.hint {
+			t.Fatalf("args %v: SSH endpoint hint present: %v", tc.args, got)
 		}
 	}
 }

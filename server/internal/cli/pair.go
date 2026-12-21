@@ -96,6 +96,10 @@ func (t *endpoint) pairEndpoint() endpoint {
 
 func (t *endpoint) pairInvocation(cmd *cobra.Command) string {
 	if !cmd.Flags().Changed("server") && os.Getenv("SPOT_SERVER") == "" {
+		if server := os.Getenv("SPOT_PAIR_SSH_SERVER"); strings.HasPrefix(server, "ssh://") {
+			remote := endpoint{server: server}
+			return remote.networkInvocation()
+		}
 		return "spot"
 	}
 	return t.networkInvocation()
