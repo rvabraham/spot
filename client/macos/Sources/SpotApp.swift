@@ -33,7 +33,8 @@ struct SpotApp: App {
         }
 
         Window("Settings", id: "settings") {
-            SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize)
+            SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize,
+                             remoteHosts: workspace.remoteHosts)
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowStyle(.hiddenTitleBar)

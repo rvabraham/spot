@@ -28,6 +28,7 @@ final class RemoteHosts: ObservableObject {
     }
 
     private static let storageKey = "Spot.remoteSSHHosts"
+    private static let trustKey = "Spot.trustedSSHHostKeys"
     private let defaults: UserDefaults
     @Published private(set) var hosts: [SSHRemoteHost]
 
@@ -35,6 +36,25 @@ final class RemoteHosts: ObservableObject {
         self.defaults = defaults
         hosts = defaults.data(forKey: Self.storageKey)
             .flatMap { try? JSONDecoder().decode([SSHRemoteHost].self, from: $0) } ?? []
+    }
+
+    func trustedKey(for host: SSHRemoteHost) -> SSHHostKey? {
+        let endpoint = try? SSHEndpoint(host.address)
+        return trustedKeys()[host.id.uuidString].flatMap { $0.endpoint == endpoint?.knownHost ? $0 : nil }
+    }
+
+    func trust(_ key: SSHHostKey, for host: SSHRemoteHost) throws {
+        guard try SSHEndpoint(host.address).knownHost == key.endpoint else {
+            throw SSHRemoteError.hostKey("Host key verification failed.")
+        }
+        var keys = trustedKeys()
+        keys[host.id.uuidString] = key
+        defaults.set(try JSONEncoder().encode(keys), forKey: Self.trustKey)
+    }
+
+    private func trustedKeys() -> [String: SSHHostKey] {
+        defaults.data(forKey: Self.trustKey)
+            .flatMap { try? JSONDecoder().decode([String: SSHHostKey].self, from: $0) } ?? [:]
     }
 
     func save(_ draft: Draft) throws {
@@ -56,6 +76,75 @@ final class RemoteHosts: ObservableObject {
         else { updated.append(hostRecord) }
         defaults.set(try JSONEncoder().encode(updated), forKey: Self.storageKey)
         hosts = updated
+    }
+}
+
+enum RemoteSignIn: Identifiable {
+    case trust(SSHRemoteHost, SSHHostKey)
+    case password(SSHRemoteHost, wrong: Bool)
+    case failed(SSHRemoteHost, String)
+
+    var id: String {
+        switch self {
+        case let .trust(host, _): "trust-\(host.id)"
+        case let .password(host, _): "password-\(host.id)"
+        case let .failed(host, _): "failed-\(host.id)"
+        }
+    }
+}
+
+struct RemoteSignInView: View {
+    let prompt: RemoteSignIn
+    let trust: (SSHRemoteHost, SSHHostKey) -> Void
+    let connect: (SSHRemoteHost, String?) -> Void
+    let edit: (SSHRemoteHost) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch prompt {
+            case let .trust(host, key):
+                Text("Trust This Host?").font(.headline)
+                Text("Verify the SSH host key fingerprint for \(host.title) before signing in.")
+                Text(key.fingerprint).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Trust") { trust(host, key) }
+                }
+            case let .password(host, wrong):
+                Text("Enter Password").font(.headline)
+                Text("Sign in to \(host.title) as \(host.address.user ?? NSUserName()).")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text("Account").font(.subheadline.bold())
+                LabeledContent("User", value: host.address.user ?? NSUserName())
+                SecureField("Password", text: $password)
+                if wrong { Label("Wrong password.", systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Sign In") {
+                        let input = password
+                        password = ""
+                        connect(host, input)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(password.isEmpty)
+                }
+            case let .failed(host, message):
+                Text("Couldn't Connect").font(.headline)
+                Text(message).foregroundStyle(.red)
+                HStack {
+                    Button("Show in Settings") { edit(host) }
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Retry") { connect(host, nil) }.keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 390)
     }
 }
 

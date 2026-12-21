@@ -9,7 +9,7 @@ final class ControlConnection {
     private var pending: [String: (Result<Object, Error>) -> Void] = [:]
     private var disconnect: Error?
 
-    fileprivate init(path: String, onEvent: @escaping (Object) -> Void) throws {
+    init(path: String, onEvent: @escaping (Object) -> Void) throws {
         self.path = path
         socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1")
         try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": 31]))

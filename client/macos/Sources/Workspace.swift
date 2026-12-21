@@ -150,6 +150,9 @@ final class Workspace: ObservableObject {
     @Published private(set) var activity: [TerminalActivity] = []
     @Published var rename: WorkspaceRename?
     @Published var remoteHostEditor: RemoteHosts.Draft?
+    @Published var remoteSignIn: RemoteSignIn?
+    @Published private(set) var currentRemoteHost: UUID?
+    @Published private(set) var connectingHost: UUID?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
@@ -184,6 +187,56 @@ final class Workspace: ObservableObject {
         guard currentSession != nil, !modifying else { return }
         modifying = true
         update(taking: { try $0.newSession() }, finish: { [weak self] in self?.show($0) })
+    }
+
+    func connectHost(_ host: SSHRemoteHost, password: String? = nil) {
+        guard currentSession != nil, currentRemoteHost != host.id, !modifying else { return }
+        modifying = true
+        connectingHost = host.id
+        remoteSignIn = nil
+        let trusted = remoteHosts.trustedKey(for: host)
+        worker.async { [weak self, runtime] in
+            let result = Result { () -> RemoteOpen in
+                let endpoint = try SSHEndpoint(host.address)
+                guard let trusted else { return .trust(try endpoint.scanKey()) }
+                let transport = try SSHRemoteTransport(endpoint: endpoint, key: trusted, password: password)
+                return .opened(try runtime.openRemote(transport) { [weak self] event in
+                    DispatchQueue.main.async { self?.receiveActivity(event) }
+                })
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.modifying = false
+                self.connectingHost = nil
+                switch result {
+                case let .success(.trust(key)): self.remoteSignIn = .trust(host, key)
+                case let .success(.opened(opened)):
+                    self.currentRemoteHost = host.id
+                    self.show(opened)
+                case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
+                case .failure(SSHRemoteError.wrongPassword): self.remoteSignIn = .password(host, wrong: true)
+                case let .failure(error): self.remoteSignIn = .failed(host, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func trustHost(_ host: SSHRemoteHost, key: SSHHostKey) {
+        do {
+            try remoteHosts.trust(key, for: host)
+            connectHost(host)
+        } catch {
+            remoteSignIn = .failed(host, error.localizedDescription)
+        }
+    }
+
+    func returnToLocalSession() {
+        guard currentRemoteHost != nil, !modifying else { return }
+        modifying = true
+        update(taking: { try $0.openLocal() }, finish: { [weak self] opened in
+            self?.currentRemoteHost = nil
+            self?.show(opened)
+        })
     }
 
     func refreshSessions() {
@@ -381,6 +434,29 @@ final class Workspace: ObservableObject {
         zoom = false
     }
 
+    func closeOtherTabs() {
+        guard let selection, tabs.count > 1, !modifying else { return }
+        modifying = true
+        let others = tabs.map(\.id).filter { $0 != selection }
+        update(taking: { runtime in
+            for id in others { _ = try runtime.request("session.close_window", ["window_id": id]) }
+        }, finish: { [weak self] _ in self?.tabs.removeAll { others.contains($0.id) } })
+    }
+
+    func closeOtherPanes() {
+        guard let tab, let activePane, tab.tree.panes.count > 1, !modifying else { return }
+        modifying = true
+        let others = tab.tree.panes.map(\.id).filter { $0 != activePane.id }
+        update(taking: { runtime in
+            for id in others { _ = try runtime.request("block.close", ["block_id": id]) }
+        }, finish: { [weak self] _ in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+            self.tabs[index].tree = .terminal(activePane)
+            self.tabs[index].focus = activePane.id
+            self.zoom = false
+        })
+    }
+
     func terminal(_ method: String, pane: String, args: [String: Any]) {
         send("com.superlogical.terminal." + method, ["block_id": pane, "args": args])
     }
@@ -414,6 +490,11 @@ final class Workspace: ObservableObject {
         }
     }
 
+    private enum RemoteOpen {
+        case trust(SSHHostKey)
+        case opened(Runtime.OpenedSession)
+    }
+
     private final class Runtime {
         typealias OpenedPane = (id: String, stream: TerminalStream)
         typealias OpenedWindow = (id: String, pane: OpenedPane)
@@ -422,6 +503,9 @@ final class Workspace: ObservableObject {
         var server: LocalSpotServer?
         var control: ControlConnection?
         var session = ""
+        private var localControl: ControlConnection?
+        private var localSession = ""
+        private var remote: SSHRemoteTransport?
 
         init(bundle: Bundle) { self.bundle = bundle }
 
@@ -429,12 +513,56 @@ final class Workspace: ObservableObject {
             if control == nil {
                 let server = try LocalSpotServer(bundle: bundle)
                 control = try server.connect(onEvent: onEvent)
+                localControl = control
                 self.server = server
             }
+            return try createSession()
+        }
+
+        private func createSession() throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
             let result = try control.request("session.create", ["initial_windows": [["layout": Workspace.shell]]])
             guard let id = result["session_id"] as? String else { throw SpotError.message("Missing session ID") }
             return try attach(id)
+        }
+
+        func openRemote(_ transport: SSHRemoteTransport,
+                        onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
+            let next = try transport.connect(onEvent: onEvent)
+            let previous = control
+            let previousSession = session
+            if previous === localControl { localSession = previousSession }
+            control = next
+            session = ""
+            do {
+                let opened = try createSession()
+                if previous !== localControl { previous?.close() }
+                remote = transport
+                return opened
+            } catch {
+                next.close()
+                control = previous
+                session = previousSession
+                throw error
+            }
+        }
+
+        func openLocal() throws -> OpenedSession {
+            guard let localControl, !localSession.isEmpty else { throw SpotError.message("No local Spot session") }
+            let previous = control
+            let previousSession = session
+            control = localControl
+            session = ""
+            do {
+                let opened = try attach(localSession)
+                previous?.close()
+                remote = nil
+                return opened
+            } catch {
+                control = previous
+                session = previousSession
+                throw error
+            }
         }
 
         func listSessions() throws -> [WorkspaceSession] {
@@ -520,7 +648,10 @@ final class Workspace: ObservableObject {
 
         func close() {
             control?.close()
+            if localControl !== control { localControl?.close() }
             control = nil
+            localControl = nil
+            remote = nil
             server = nil
         }
 

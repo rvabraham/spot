@@ -60,8 +60,12 @@ extension Workspace {
             return currentSession != nil
         case "client.tab.rename":
             return tab != nil
-        case "pane.rename", "pane.copy_id":
+        case "pane.rename", "pane.copy_id", "pane.paste":
             return activePane != nil
+        case "client.tab.close_others":
+            return tabs.count > 1
+        case "pane.close_others":
+            return (tab?.tree.panes.count ?? 0) > 1
         case "session.next", "session.previous":
             return sessions.count > 1
         case "client.settings", "client.setting.interface.appearance.scheme", "client.setting.terminal.typography.size",
@@ -115,6 +119,9 @@ extension Workspace {
         case "pane.copy_id":
             guard let id = activePane?.id else { return false }
             return copyActionText(id, to: pasteboard)
+        case "pane.paste":
+            guard let id = activePane?.id, let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
+            terminal("write", pane: id, args: ["data": text])
         case "client.version.copy":
             let info = Bundle.main.infoDictionary ?? [:]
             let version = info["CFBundleShortVersionString"] as? String ?? "development"
@@ -136,7 +143,9 @@ extension Workspace {
         case "client.window.fullscreen.toggle": NSApp.keyWindow?.toggleFullScreen(nil)
         case "client.tab.new": newTab()
         case "client.tab.close": closeTab()
+        case "client.tab.close_others": closeOtherTabs()
         case "pane.close", "client.close": closePane()
+        case "pane.close_others": closeOtherPanes()
         case "client.tab.next": cycleTab(1)
         case "client.tab.previous": cycleTab(-1)
         case "client.tab.move.backward": moveTab(-1)

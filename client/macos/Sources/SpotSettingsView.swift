@@ -14,6 +14,7 @@ enum SpotAppearance: String, CaseIterable {
 
 enum SettingsDestination: String, CaseIterable {
     case general = "General"
+    case remoteHosts = "Remote Hosts"
     case appearance = "Interface"
     case fontSize = "Terminal"
     case shortcuts = "Shortcuts"
@@ -22,6 +23,7 @@ enum SettingsDestination: String, CaseIterable {
     var systemImage: String {
         switch self {
         case .general: "gearshape"
+        case .remoteHosts: "globe"
         case .appearance: "macwindow"
         case .fontSize: "terminal"
         case .shortcuts: "keyboard"
@@ -31,6 +33,7 @@ enum SettingsDestination: String, CaseIterable {
 
     var searchTerms: String {
         switch self {
+        case .remoteHosts: "SSH Add Edit Host"
         case .appearance: "Color scheme Padding X Padding Y Focus follows mouse"
         case .fontSize: "Typography Font size"
         case .notifications: "Program Activity Show activity in tabs Include idle processes"
@@ -74,6 +77,8 @@ struct SpotSettingsView: View {
     @Binding var destination: SettingsDestination
     @Binding var appearance: SpotAppearance
     @Binding var fontSize: Double
+    @ObservedObject var remoteHosts: RemoteHosts
+    @State private var hostEditor: RemoteHosts.Draft?
     @Environment(\.colorScheme) private var scheme
     @State private var search = ""
     @State private var shortcutSearch = ""
@@ -118,6 +123,9 @@ struct SpotSettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 460)
         .background(background)
+        .sheet(item: $hostEditor) { draft in
+            RemoteHostEditor(draft: draft, save: remoteHosts.save)
+        }
     }
 
     private var sidebar: some View {
@@ -131,7 +139,7 @@ struct SpotSettingsView: View {
                     ForEach(SettingsDestination.allCases.filter { page in
                         search.isEmpty || "\(page.rawValue) \(page.searchTerms)".localizedCaseInsensitiveContains(search)
                     }, id: \.self) { page in
-                        if search.isEmpty && page != .general && page != .shortcuts && page != .notifications {
+                        if search.isEmpty && page != .general && page != .remoteHosts && page != .shortcuts && page != .notifications {
                             Spacer().frame(height: 12)
                         }
                         Button {
@@ -201,17 +209,40 @@ struct SpotSettingsView: View {
             card {
                 row("Spot") { Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(.secondary) }
             }
+        case .remoteHosts:
+            card {
+                if remoteHosts.hosts.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "globe").font(.title2).foregroundStyle(.secondary)
+                        Text("No Remote Hosts").font(.headline)
+                        Text("Add an SSH address to use its sessions in every window.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Button("Add Remote Host…") { hostEditor = .init() }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 22)
+                } else {
+                    ForEach(remoteHosts.hosts) { host in
+                        row(host.title) {
+                            Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
+                            Button { hostEditor = .init(host) } label: { Image(systemName: "info.circle") }
+                                .buttonStyle(.plain).accessibilityLabel("Edit \(host.title)")
+                        }
+                        rule
+                    }
+                    row("") { Button("Add Remote Host…") { hostEditor = .init() } }
+                }
+            }
         case .appearance:
             section("Appearance") {
                 card {
-                    row("Color scheme") {
-                        Picker("Color scheme", selection: $appearance) {
-                            ForEach(SpotAppearance.allCases, id: \.self) { option in
-                                Text(option == .system ? "Auto" : option.rawValue.capitalized).tag(option)
-                            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Color scheme").font(.subheadline).foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
                         }
-                        .labelsHidden().pickerStyle(.segmented).frame(width: 216)
                     }
+                    .padding(.vertical, 10)
                     rule
                     row("Tint with theme") {
                         Toggle("Tint with theme", isOn: Binding(
@@ -287,16 +318,20 @@ struct SpotSettingsView: View {
             }
         case .shortcuts:
             searchField("Filter Shortcuts…", text: $shortcutSearch)
-            card {
-                ForEach(Array(ActionCatalog.shortcuts.enumerated()), id: \.offset) { index, shortcut in
-                    let title = ActionCatalog.actions.first(where: { $0.id == shortcut.action })?.title ?? shortcut.action
-                    if shortcutSearch.isEmpty || "\(title) \(shortcut.chord)".localizedCaseInsensitiveContains(shortcutSearch) {
-                        if index > 0 { rule }
-                        row(title) {
-                            Text(ActionCatalog.display(shortcut.chord))
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 160, height: 24)
-                                .background(.primary.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+            Text("Search for an action or a key, such as cmd+k, to see its shortcuts.")
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.top, -16)
+            ForEach(shortcutGroups, id: \.name) { group in
+                section(group.name) {
+                    card {
+                        ForEach(Array(group.rows.enumerated()), id: \.offset) { index, entry in
+                            if index > 0 { rule }
+                            row(entry.title) {
+                                Text(ActionCatalog.display(entry.chord))
+                                    .font(.system(size: 13, weight: .medium))
+                                    .frame(width: 160, height: 24)
+                                    .background(.primary.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                            }
                         }
                     }
                 }
@@ -310,6 +345,41 @@ struct SpotSettingsView: View {
                 }
             }
         }
+    }
+
+    private func colorSchemeOption(_ option: SpotAppearance) -> some View {
+        let title = option == .system ? "Auto" : option.rawValue.capitalized
+        let symbol = option == .system ? "circle.lefthalf.filled" : option == .light ? "sun.max" : "moon.stars"
+        return Button { appearance = option } label: {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 76, height: 55)
+                    .background(Color.blue.opacity(0.25).gradient, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        if appearance == option { RoundedRectangle(cornerRadius: 12).strokeBorder(.blue, lineWidth: 2) }
+                    }
+                Text(title).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(appearance == option ? .isSelected : [])
+    }
+
+    private var shortcutGroups: [(name: String, rows: [(title: String, chord: String)])] {
+        let actions = Dictionary(uniqueKeysWithValues: ActionCatalog.actions.map { ($0.id, $0) })
+        var names: [String] = []
+        var groups: [String: [(title: String, chord: String)]] = [:]
+        for shortcut in ActionCatalog.shortcuts {
+            guard let action = actions[shortcut.action],
+                  shortcutSearch.isEmpty ||
+                  "\(action.title) \(shortcut.chord)".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
+            if groups[action.group] == nil { names.append(action.group) }
+            groups[action.group, default: []].append((action.title, shortcut.chord))
+        }
+        return names.map { ($0, groups[$0] ?? []) }
     }
 
     private func searchField(_ title: String, text: Binding<String>) -> some View {
@@ -355,6 +425,7 @@ struct SpotSettingsView: View {
     private func iconColor(_ page: SettingsDestination) -> Color {
         switch page {
         case .general: .gray
+        case .remoteHosts: .purple
         case .appearance: .indigo
         case .fontSize: .green
         case .shortcuts: .gray

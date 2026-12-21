@@ -51,6 +51,13 @@ struct WorkspaceView: View {
         .sheet(item: $workspace.remoteHostEditor) { draft in
             RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
         }
+        .sheet(item: $workspace.remoteSignIn) { prompt in
+            RemoteSignInView(prompt: prompt, trust: workspace.trustHost, connect: workspace.connectHost) { host in
+                workspace.remoteSignIn = nil
+                if let openSettings = workspace.openSettings { openSettings(.remoteHosts) }
+                else { workspace.remoteHostEditor = .init(host) }
+            }
+        }
         .alert(workspace.rename?.target.title ?? "", isPresented: Binding(
             get: { workspace.rename != nil },
             set: { if !$0 { workspace.rename = nil } }
@@ -112,10 +119,18 @@ struct WorkspaceView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Local").font(.caption).foregroundStyle(.secondary)
+            Button("Local", action: workspace.returnToLocalSession)
+                .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 9).padding(.top, 6)
-            ForEach(workspace.tabs) { tab in tabButton(tab, width: 168) }
-            RemoteHostRows(hosts: workspace.remoteHosts, edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
+            if workspace.currentRemoteHost == nil {
+                ForEach(workspace.tabs) { tab in tabButton(tab, width: 168) }
+            }
+            RemoteHostRows(hosts: workspace.remoteHosts, active: workspace.currentRemoteHost,
+                           connecting: workspace.connectingHost, connect: { workspace.connectHost($0) },
+                           edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
+            if workspace.currentRemoteHost != nil {
+                ForEach(workspace.tabs) { tab in tabButton(tab, width: 168) }
+            }
             Spacer()
         }
         .frame(width: 178)
@@ -124,16 +139,23 @@ struct WorkspaceView: View {
 
     private struct RemoteHostRows: View {
         @ObservedObject var hosts: RemoteHosts
+        let active: UUID?
+        let connecting: UUID?
+        let connect: (SSHRemoteHost) -> Void
         let edit: (SSHRemoteHost?) -> Void
 
         var body: some View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(hosts.hosts) { host in
-                    Button { edit(host) } label: {
-                        Label(host.title, systemImage: "globe")
+                    Button { connect(host) } label: {
+                        HStack {
+                            Label(host.title, systemImage: "globe")
+                            if active == host.id { Image(systemName: "checkmark") }
+                            if connecting == host.id { Text("Connecting…").foregroundStyle(.secondary) }
+                        }
                     }
                     .help(host.address.absoluteString)
-                    .accessibilityLabel("Edit \(host.title)")
+                    .contextMenu { Button("Edit Host…") { edit(host) } }
                 }
                 Button { edit(nil) } label: {
                     Label("Add Remote Host…", systemImage: "plus")

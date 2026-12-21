@@ -122,7 +122,8 @@ final class SpotTests: XCTestCase {
             XCTAssertFalse(workspace.palette)
         }
         for page in SettingsDestination.allCases {
-            let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark), fontSize: .constant(14))
+            let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark),
+                                           fontSize: .constant(12), remoteHosts: workspace.remoteHosts)
                 .environment(\.colorScheme, .dark)
                 .frame(width: 740, height: 520)
             let hosting = NSHostingView(rootView: content)
@@ -222,6 +223,128 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(edited.title, "Loopback")
         XCTAssertEqual(edited.address.port, 2223)
         XCTAssertEqual(hosts.hosts.count, 1)
+    }
+
+    @MainActor
+    func testPrivateSSHTrustPasswordAndRemotePane() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let fixturePath = env["SPOT_SSH_FIXTURE"] ?? env["TEST_RUNNER_SPOT_SSH_FIXTURE"] else {
+            throw XCTSkip("Set TEST_RUNNER_SPOT_SSH_FIXTURE to a built tools/ssh-fixture")
+        }
+        let bundle = try appBundle()
+        let remote = try LocalSpotServer(bundle: bundle)
+        let probe = try remote.connect()
+        defer { probe.close() }
+        let fixture = Process()
+        let input = Pipe(), output = Pipe()
+        fixture.executableURL = URL(fileURLWithPath: fixturePath)
+        fixture.standardInput = input
+        fixture.standardOutput = output
+        fixture.standardError = FileHandle.standardError
+        try fixture.run()
+        defer {
+            if fixture.isRunning { fixture.terminate() }
+            fixture.waitUntilExit()
+        }
+        try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: [
+            "User": "fixture", "Password": "fixture-only", "UnixTarget": probe.path
+        ]))
+        try input.fileHandleForWriting.close()
+        var ready = Data()
+        while let next = try output.fileHandleForReading.read(upToCount: 1), next != Data([10]) {
+            ready.append(next)
+        }
+        let response = try XCTUnwrap(JSONSerialization.jsonObject(with: ready) as? [String: String])
+        let target = try XCTUnwrap(response["address"])
+        let suite = "SpotTests.ssh.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        var draft = RemoteHosts.Draft()
+        draft.address = "ssh://fixture@\(target)\(probe.path)"
+        try hosts.save(draft)
+        let host = try XCTUnwrap(hosts.hosts.first)
+        let workspace = Workspace(bundle: bundle, remoteHosts: hosts)
+        func waitFor(_ state: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !state(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(state(), workspace.failure ?? "Workspace did not reach the expected state")
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let localSession = try XCTUnwrap(workspace.currentSession)
+        workspace.connectHost(host)
+        waitFor { workspace.remoteSignIn != nil }
+        guard case let .trust(_, key) = workspace.remoteSignIn else { return XCTFail("Expected host trust prompt") }
+        XCTAssertEqual(key.fingerprint, response["fingerprint"])
+        XCTAssertNil(hosts.trustedKey(for: host))
+        workspace.trustHost(host, key: key)
+        waitFor {
+            if case .password(_, wrong: false) = workspace.remoteSignIn { return true }
+            return false
+        }
+        XCTAssertEqual(RemoteHosts(defaults: defaults).trustedKey(for: host), key)
+        workspace.connectHost(host, password: "wrong")
+        waitFor {
+            if case .password(_, wrong: true) = workspace.remoteSignIn { return true }
+            return false
+        }
+        XCTAssertEqual(workspace.currentSession, localSession)
+        workspace.connectHost(host, password: "fixture-only")
+        waitFor { workspace.currentRemoteHost == host.id }
+        XCTAssertNotEqual(workspace.currentSession, localSession)
+        let pane = try XCTUnwrap(workspace.activePane)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '%s%s\\n' SPOT_SSH_ REMOTE_OUTPUT\n"])
+        waitFor {
+            var text = ""
+            pane.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+            return text.contains("SPOT_SSH_REMOTE_OUTPUT")
+        }
+        workspace.returnToLocalSession()
+        waitFor { workspace.currentSession == localSession && workspace.currentRemoteHost == nil }
+    }
+
+    @MainActor
+    func testPaletteClosesOtherTabsAndPanesAndPastesIntoSurvivor() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        let tab = try XCTUnwrap(workspace.tab?.id)
+        XCTAssertTrue(workspace.perform("client.tab.close_others"))
+        waitFor { workspace.tabs.map(\.id) == [tab] }
+        workspace.split(.right)
+        waitFor { workspace.tab?.tree.panes.count == 2 }
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        XCTAssertTrue(workspace.perform("pane.close_others"))
+        waitFor { workspace.tab?.tree.panes.map(\.id) == [pane] }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("printf '%s%s\\n' SPOT_ PASTE_MARKER\n", forType: .string)
+        XCTAssertTrue(workspace.perform("pane.paste", pasteboard: pasteboard))
+        waitFor {
+            var text = ""
+            workspace.activePane?.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+            return text.contains("SPOT_PASTE_MARKER")
+        }
+        workspace.newSession()
+        waitFor { workspace.currentSession != session }
+        workspace.switchSession(session)
+        waitFor { workspace.currentSession == session }
+        XCTAssertEqual(workspace.tabs.map(\.id), [tab])
+        XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), [pane])
     }
 
     @MainActor
