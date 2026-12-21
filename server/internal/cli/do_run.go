@@ -16,8 +16,6 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
-// ? This fixture supports synchronous scripts, rex.args and rex.call on the
-// selected endpoint. Native event loops, host routing and action hooks are absent.
 func (t *endpoint) runLuaScript(cmd *cobra.Command, run actionRun, name, source string, raw json.RawMessage) error {
 	if t.client != "" {
 		return errors.New("fixture scripts do not support explicit client targets")
@@ -48,6 +46,9 @@ func (run actionRun) runLua(cmd *cobra.Command, t *endpoint, name, source string
 	}
 	spot := state.NewTable()
 	spot.RawSetString("args", scriptValueToLua(state, args))
+	runtime := newScriptRuntime(cmd, state, t, target, run)
+	defer runtime.close()
+	runtime.register(spot)
 	spot.RawSetString("log", state.NewFunction(func(l *lua.LState) int {
 		handler := scriptLogHandler{w: cmd.ErrOrStderr(), level: slog.LevelInfo}
 		logger := slog.New(&handler)
@@ -86,11 +87,10 @@ func (run actionRun) runLua(cmd *cobra.Command, t *endpoint, name, source string
 	}))
 	state.SetGlobal("spot", spot)
 	state.SetGlobal("rex", spot)
-	return t.runScriptAction(cmd, run, name, source, state)
+	return t.runScriptAction(cmd, run, name, source, state, runtime)
 }
 
-// ? The fixture invokes the loaded chunk synchronously without native action hooks.
-func (t *endpoint) runScriptAction(cmd *cobra.Command, run actionRun, name, source string, state *lua.LState) error {
+func (t *endpoint) runScriptAction(cmd *cobra.Command, run actionRun, name, source string, state *lua.LState, runtime *scriptRuntime) error {
 	fn, err := state.Load(strings.NewReader(source), name)
 	if err != nil {
 		return t.scriptError(err)
@@ -100,10 +100,23 @@ func (t *endpoint) runScriptAction(cmd *cobra.Command, run actionRun, name, sour
 		return t.scriptError(runEndError(cmd.Context(), err))
 	}
 	value := state.Get(-1)
+	if run.action != "" {
+		value, err = runtime.callAction(name, run.action)
+		if err != nil {
+			return err
+		}
+	}
+	if err := printScriptValue(cmd, value, run.asJSON); err != nil {
+		return err
+	}
+	return runtime.listen()
+}
+
+func printScriptValue(cmd *cobra.Command, value lua.LValue, asJSON bool) error {
 	if value == lua.LNil {
 		return nil
 	}
-	if str, ok := value.(lua.LString); ok && !run.asJSON {
+	if str, ok := value.(lua.LString); ok && !asJSON {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), string(str))
 		return err
 	}

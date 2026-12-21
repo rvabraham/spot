@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 const ControlProtocol = "rex.control.v1"
 const Revision = 31
+const PreviewRevision = 57
 const maxControlBytes = 1 << 20
 
 func isLocalControl(ctx context.Context) bool {
@@ -42,6 +44,7 @@ type ControlMessage struct {
 	ReconnectToken string          `json:"reconnect_token,omitempty"`
 	Client         *welcomeClient  `json:"client,omitempty"`
 	ServerRevision *int            `json:"api_server_revision,omitempty"`
+	Features       []string        `json:"features,omitempty"`
 	Limits         map[string]int  `json:"limits,omitempty"`
 	Seq            *uint64         `json:"seq,omitempty"`
 	Payload        json.RawMessage `json:"payload,omitempty"`
@@ -86,6 +89,8 @@ type Control struct {
 	ObserveRequest    func(method string, elapsed time.Duration)
 	ObserveOpen       func(context.Context)
 	RevisionChanges   map[string]RevisionChange
+	APIRevision       int
+	Features          []string
 	Methods           map[string]Method
 	Registry          *Registry
 	connectionContext func(context.Context) (context.Context, func())
@@ -168,15 +173,18 @@ func (h Control) handleControl(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Control) initializeControl(ctx context.Context, r *http.Request, data []byte) (context.Context, control.Welcome, error) {
+	revision := h.APIRevision
+	if revision == 0 {
+		revision = Revision
+	}
 	var hello ControlMessage
 	if err := json.Unmarshal(data, &hello); err != nil || hello.Type != "hello" || hello.APIRevision == nil || *hello.APIRevision < 0 ||
 		uint64(*hello.APIRevision) > uint64(^uint32(0)) ||
-		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > min(*hello.APIRevision, Revision))) {
+		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > min(*hello.APIRevision, revision))) {
 		return ctx, control.Welcome{}, control.InvalidHello()
 	}
-	revision := Revision
 	negotiated := min(*hello.APIRevision, revision)
-	message := ControlMessage{Type: "welcome", Protocol: ControlProtocol, APIRevision: &negotiated, ServerRevision: &revision, Limits: map[string]int{"max_message_bytes": maxControlBytes}}
+	message := ControlMessage{Type: "welcome", Protocol: ControlProtocol, ServerRevision: &revision, Features: h.Features, Limits: map[string]int{"max_message_bytes": maxControlBytes}}
 	welcome := control.Welcome{Open: h.ObserveOpen}
 	var core *server.Stream
 	if h.api != nil && h.principal != nil {
@@ -190,6 +198,9 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 		core = connection.Stream()
 		welcome.Confirm = connection.ConfirmWelcome
 	}
+	if negotiated != 0 {
+		message.APIRevision = &negotiated
+	}
 	if h.connectionContext != nil {
 		ctx, welcome.Close = h.connectionContext(ctx)
 		if welcome.Close == nil {
@@ -197,9 +208,12 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 		}
 	}
 	scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
-	if scope != nil && message.Client == nil {
-		// ? Fixture IDs are connection-scoped; this token does not support reconnect.
-		message.Client = &welcomeClient{ID: scope.id, Token: scope.token}
+	if scope != nil {
+		scope.apiRevision = negotiated
+		if message.Client == nil {
+			// ? Fixture IDs are connection-scoped; this token does not support reconnect.
+			message.Client = &welcomeClient{ID: scope.id, Token: scope.token}
+		}
 	}
 	var err error
 	welcome.Data, err = json.Marshal(message)
@@ -363,7 +377,10 @@ type ControlClient struct {
 	conn       *websocket.Conn
 	events     []ControlMessage
 	writeLimit int
+	features   []string
 }
+
+func (c *ControlClient) HasFeature(feature string) bool { return slices.Contains(c.features, feature) }
 
 type RequestTooLargeError struct {
 	Size, Limit int
@@ -373,12 +390,12 @@ func (e *RequestTooLargeError) Error() string {
 	return fmt.Sprintf("request is %d bytes; server accepts at most %d bytes", e.Size, e.Limit)
 }
 
-func OpenControl(ctx context.Context, url string, headers http.Header) (*ControlClient, error) {
+func OpenControl(ctx context.Context, url string, headers http.Header, revisions ...int) (*ControlClient, error) {
 	options := &websocket.DialOptions{Subprotocols: []string{ControlProtocol}, HTTPHeader: headers, CompressionMode: websocket.CompressionNoContextTakeover}
-	return openControl(ctx, url, options)
+	return openControl(ctx, url, options, revisions...)
 }
 
-func openControl(ctx context.Context, url string, options *websocket.DialOptions) (*ControlClient, error) {
+func openControl(ctx context.Context, url string, options *websocket.DialOptions, revisions ...int) (*ControlClient, error) {
 	conn, _, err := websocket.Dial(ctx, url, options)
 	if err != nil {
 		return nil, err
@@ -393,7 +410,10 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 	if conn.Subprotocol() != ControlProtocol {
 		return nil, errors.New("control subprotocol not negotiated")
 	}
-	revision := Revision
+	revision := PreviewRevision
+	if len(revisions) > 0 {
+		revision = revisions[0]
+	}
 	if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &revision}); err != nil {
 		return nil, err
 	}
@@ -405,7 +425,7 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 		return nil, errors.New("invalid welcome")
 	}
 	ok = true
-	return &ControlClient{conn: conn, writeLimit: welcome.Limits["max_message_bytes"]}, nil
+	return &ControlClient{conn: conn, writeLimit: welcome.Limits["max_message_bytes"], features: welcome.Features}, nil
 }
 
 func CallUnix(ctx context.Context, socket, method string, payload json.RawMessage) (json.RawMessage, error) {
@@ -431,13 +451,13 @@ func unixHTTPClient(socket string) *http.Client {
 	return &http.Client{Transport: transport}
 }
 
-func OpenUnixControl(ctx context.Context, socket string) (*ControlClient, error) {
+func OpenUnixControl(ctx context.Context, socket string, revisions ...int) (*ControlClient, error) {
 	endpoint := (&url.URL{Scheme: "ws", Host: "localhost", Path: "/api/control"}).String()
 	return openControl(ctx, endpoint, &websocket.DialOptions{
 		HTTPClient:      unixHTTPClient(socket),
 		Subprotocols:    []string{ControlProtocol},
 		CompressionMode: websocket.CompressionNoContextTakeover,
-	})
+	}, revisions...)
 }
 
 func (c *ControlClient) Close() error { return c.conn.CloseNow() }

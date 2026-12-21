@@ -23,7 +23,12 @@ func defaultWindowLabel(id apitypes.WindowID) apitypes.Label {
 	return apitypes.Label("Window " + shortLabelID(id.String()))
 }
 
-func defaultBlockLabel(id apitypes.BlockID) apitypes.Label {
+func (s *Session) defaultBlockLabel(id apitypes.BlockID, flavor string) apitypes.Label {
+	if s.flavorBlockLabels {
+		if _, name, ok := splitQualifiedFlavor(flavor); ok {
+			return apitypes.Label(name)
+		}
+	}
 	return apitypes.Label("Block " + shortLabelID(id.String()))
 }
 

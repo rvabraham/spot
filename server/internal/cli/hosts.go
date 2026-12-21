@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,25 @@ import (
 )
 
 type hostRecord map[string]json.RawMessage
+
+type hostsListHome struct {
+	Label       string `json:"label"`
+	Endpoint    string `json:"endpoint"`
+	ThisMachine bool   `json:"this_machine"`
+	Reached     bool   `json:"reached"`
+}
+
+type hostsListEntry struct {
+	Host hostRecord `json:"host"`
+	From string     `json:"from"`
+	Held bool       `json:"held"`
+}
+
+type hostsListOutput struct {
+	Home     hostsListHome    `json:"home"`
+	Hosts    []hostsListEntry `json:"hosts"`
+	Warnings []string         `json:"warnings"`
+}
 
 func (h hostRecord) field(name string) string {
 	var out string
@@ -53,7 +73,7 @@ func (t *endpoint) hostsList(cmd *cobra.Command, asJSON bool) error {
 		return err
 	}
 	if asJSON {
-		return renderHostsJSON(cmd.OutOrStdout(), items)
+		return renderHostsJSON(cmd.OutOrStdout(), t.server, items)
 	}
 	return renderHosts(cmd.OutOrStdout(), items)
 }
@@ -68,8 +88,18 @@ func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
 	return response.Hosts, err
 }
 
-func renderHostsJSON(out io.Writer, items []hostRecord) error {
-	return json.NewEncoder(out).Encode(items)
+func renderHostsJSON(out io.Writer, endpoint string, items []hostRecord) error {
+	view := hostsListOutput{
+		Home:     hostsListHome{Endpoint: endpoint, ThisMachine: strings.HasPrefix(endpoint, "unix://"), Reached: true},
+		Hosts:    make([]hostsListEntry, 0, len(items)),
+		Warnings: []string{},
+	}
+	for _, item := range items {
+		view.Hosts = append(view.Hosts, hostsListEntry{Host: item, From: "home"})
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(view)
 }
 
 func renderHosts(out io.Writer, items []hostRecord) error {
@@ -100,6 +130,9 @@ func (t *endpoint) hostsAdd(cmd *cobra.Command, label string, endpoints []string
 	host := hostRecord{}
 	host.set("label", label)
 	host.set("endpoints", endpoints)
+	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+		host.set("added_from", hostname)
+	}
 	if icon != "" {
 		host.set("icon", icon)
 	}

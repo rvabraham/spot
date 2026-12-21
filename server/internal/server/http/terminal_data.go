@@ -59,7 +59,7 @@ func (b *terminalBlock) resizeRecord() terminal.ResizeAPC {
 }
 
 func (scope *connectionScope) issueTerminalData(sess *session.Session, id apitypes.BlockID, ref string) (fileTicketResult, error) {
-	if !terminal.SnapshotsAvailable {
+	if !terminal.SnapshotsAvailable && scope.apiRevision < PreviewRevision {
 		return fileTicketResult{}, errors.New("not_supported: terminal snapshots require a Ghostty build")
 	}
 	if ref != "terminal" {

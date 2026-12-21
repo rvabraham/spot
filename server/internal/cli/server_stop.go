@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/server/persist"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newServerStopCommand() *cobra.Command {
@@ -47,16 +50,42 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 	defer cancel()
+	managed := systemdOwnsSocket(ctx, socket)
 	payload := json.RawMessage(`{}`)
 	if ifIdle {
 		payload = json.RawMessage(`{"if_idle":true}`)
 	}
-	_, err := control.CallUnix(ctx, socket, "server.stop", payload)
+	var err error
+	stopped := true
+	if managed {
+		pid, err := systemdMainPID(ctx)
+		if err != nil {
+			return err
+		}
+		stopped = pid != 0
+	}
+	if stopped {
+		_, err = control.CallUnix(ctx, socket, "server.stop", payload)
+		stopped = err == nil
+	}
 	if discard && (err == nil || missingServerSocket(err)) {
-		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, socket, stateDir, err == nil))
+		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, socket, stateDir, stopped, managed))
 	}
 	if err == nil {
-		return withExitStatus(1, waitServerStopped(ctx, socket))
+		if stopped {
+			if err := waitServerStopped(ctx, socket, managed); err != nil {
+				return withExitStatus(1, err)
+			}
+		}
+		if managed {
+			message := "No Spot server was running"
+			if stopped {
+				message = "Spot server stopped."
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), message)
+			return err
+		}
+		return nil
 	}
 	if err := serverStopError(err); err != nil {
 		cmd.PrintErrln("Error:", err)
@@ -65,12 +94,41 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	return nil
 }
 
-func waitServerStopped(ctx context.Context, socket string) error {
+func systemdOwnsSocket(ctx context.Context, socket string) bool {
+	root := os.Getenv("XDG_RUNTIME_DIR")
+	return runtime.GOOS == "linux" && filepath.IsAbs(root) &&
+		socket == filepath.Join(root, "spot", "server.sock") &&
+		exec.CommandContext(ctx, "systemctl", "--user", "is-active", "--quiet", "spot.socket").Run() == nil
+}
+
+func systemdMainPID(ctx context.Context) (int, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=MainPID", "--value", "spot.service").Output()
+	if err != nil {
+		return 0, fmt.Errorf("query spot.service: %w", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || pid < 0 {
+		return 0, fmt.Errorf("invalid spot.service PID %q", strings.TrimSpace(string(out)))
+	}
+	return pid, nil
+}
+
+func waitServerStopped(ctx context.Context, socket string, managed bool) error {
 	for {
-		if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
-			return nil
-		} else if err != nil {
-			return err
+		if managed {
+			pid, err := systemdMainPID(ctx)
+			if err != nil {
+				return err
+			}
+			if pid == 0 {
+				return nil
+			}
+		} else {
+			if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
+				return nil
+			} else if err != nil {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -86,7 +144,13 @@ func missingServerSocket(err error) bool {
 }
 
 func (t *endpoint) serverStateDir(dir string) (string, error) {
-	// ? The fixture has no default state root; it requires explicit opt-in.
+	if dir == "" && t.isLinuxPersonalServer() {
+		var err error
+		dir, err = serverStateRoot("")
+		if err != nil {
+			return "", err
+		}
+	}
 	if !filepath.IsAbs(dir) {
 		return "", errors.New("server stop: --discard requires an explicit absolute --state-dir")
 	}
@@ -96,11 +160,11 @@ func (t *endpoint) serverStateDir(dir string) (string, error) {
 	return dir, nil
 }
 
-func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, socket, stateDir string, stopped bool) error {
+func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, socket, stateDir string, stopped, managed bool) error {
 	// ? The fixture uses the persistence lock and removes its JSON record,
 	// not the native snapshot directory guarded by the launcher.
 	if stopped {
-		if err := waitServerStopped(ctx, socket); err != nil {
+		if err := waitServerStopped(ctx, socket, managed); err != nil {
 			return err
 		}
 	}
@@ -121,13 +185,15 @@ func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, 
 		}
 	}
 	defer state.Close()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	if err == nil {
-		_ = conn.Close()
-		return errors.New("a server started before the saved sessions could be deleted, so nothing was deleted. Run spot server stop --discard again")
-	}
-	if !missingServerSocket(err) && !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
-		return err
+	if !managed {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if err == nil {
+			_ = conn.Close()
+			return errors.New("a server started before the saved sessions could be deleted, so nothing was deleted. Run spot server stop --discard again")
+		}
+		if !missingServerSocket(err) && !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
+			return err
+		}
 	}
 	deleted, err := state.Discard()
 	if err != nil {

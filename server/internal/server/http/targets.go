@@ -13,7 +13,7 @@ type targetResult = server.TargetResult
 type targetCompletion = server.TargetCompletion
 
 func (s *SessionControl) targetRoutes() *server.Targets {
-	return server.NewTargets(func() []session.Record {
+	targets := server.NewTargets(func() []session.Record {
 		s.mu.RLock()
 		list := slices.Clone(s.sessions)
 		s.mu.RUnlock()
@@ -34,6 +34,10 @@ func (s *SessionControl) targetRoutes() *server.Targets {
 		}
 		return out
 	})
+	if s.apiRevision == PreviewRevision {
+		return targets.WithLayers()
+	}
+	return targets
 }
 
 func (s *SessionControl) resolveTargets(ctx context.Context, in server.TargetResolveInput) (any, error) {

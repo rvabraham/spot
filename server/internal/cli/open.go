@@ -23,13 +23,10 @@ func ProgramArgs(program string, args []string) []string {
 	return append([]string{"open", "--"}, args...)
 }
 
-func (t *endpoint) newOpenCommand() *cobra.Command {
-	var verbose bool
-	cmd := &cobra.Command{Use: "open URL|FILE...", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return t.open(cmd, args, verbose)
+func (t *endpoint) newOpenCommand(verbose *int) *cobra.Command {
+	return &cobra.Command{Use: "open URL|FILE...", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		return t.open(cmd, args, *verbose > 0)
 	}}
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show the client selected to open the URL")
-	return cmd
 }
 
 func (t *endpoint) open(cmd *cobra.Command, operands []string, verbose bool) error {

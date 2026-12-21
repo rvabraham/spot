@@ -132,6 +132,8 @@ def main():
     parser.add_argument("--trace-dir", type=Path, default=Path.home() / "rex-trace")
     parser.add_argument("--ghostty-library", type=Path)
     parser.add_argument("--preview", required=True, type=Path)
+    parser.add_argument("--channel", choices=("Stable", "Preview"), default="Stable",
+                        help="Compare Spot against this live Rex channel")
     args = parser.parse_args()
     trace = Path(tempfile.mkdtemp(prefix="wire-", dir=args.trace_dir))
     rows, details = [], []
@@ -139,9 +141,13 @@ def main():
     captured = json.loads((VENDOR / "spec/wire/data-channel.json").read_text())
     operations = json.loads((VENDOR / "spec/wire/operations.json").read_text())
     expected_attach = json.loads(operations["attach-api"]["stdout"])
-    hello = status[">"]["frames"][0]["json"]
+    stable_hello = status[">"]["frames"][0]["json"]
+    preview_hello = dict(stable_hello, api_revision=57)
     resume_baselines = {}
-    stable_status = {}
+    live_control = {}
+    revision = 57 if args.channel == "Preview" else 31
+    hello = preview_hello if args.channel == "Preview" else stable_hello
+    copy_cli = args.preview if args.channel == "Preview" else args.stable
     copy_lengths = {}
     copy_index = 1
     for label, binary in (("Stable", args.stable), ("Preview", args.preview.resolve())):
@@ -151,17 +157,24 @@ def main():
         with real.server(setup=False):
             with contextlib.ExitStack() as stack:
                 peer = Peer(real, stack)
-                peer.exchange(hello)
+                welcome = peer.exchange(preview_hello if label == "Preview" else stable_hello)
+                if label == args.channel == "Preview":
+                    live_control["hello"] = welcome
                 for method in ("server.status", "server.version", "server.whoami"):
                     actual = peer.request(method)
-                    if label == "Stable":
-                        stable_status[method] = actual
+                    if label == args.channel:
+                        live_control[method] = actual
             real.setup()
+            if label == args.channel == "Preview":
+                with contextlib.ExitStack() as stack:
+                    peer = Peer(real, stack)
+                    peer.exchange(hello)
+                    expected_attach = peer.request("session.attach", session_id=real.sid)["payload"]
             evidence = CLI_REPLAY["QUEUE"]["terminal_catchup_probe"](real)
             handshakes = [call["stdout"] for call in evidence["calls"] if call["args"][0] == "ws /api/data"]
             assert handshakes == ["opcode=2 length=32 type=81"] * 2 + ["opcode=2 length=2 type=82 reason=03"], handshakes
             resume_baselines[label] = handshakes
-            _, frames = WIRE["cp_exchange"](path, real.sock, args.stable)
+            _, frames = WIRE["cp_exchange"](path, real.sock, copy_cli)
             copy_lengths[label] = frames[copy_index]["length"]
     print("Private Stable and Preview: partial catch-up retry returned 82 03.")
 
@@ -173,22 +186,26 @@ def main():
     clean_path = trace / "c"
     clean_path.mkdir(mode=0o700)
     clean = Fixture(args.clean, clean_path, clean_path / "server.log")
-    with CLI_REPLAY["server"](clean, args.clean, "--fixture-filesystem"):
+    with CLI_REPLAY["server"](clean, args.clean, "--fixture-filesystem", "--config", clean.config,
+                              f"--api-revision={revision}"):
         with contextlib.ExitStack() as stack:
             peer = Peer(clean, stack)
             for sent, received in zip(status[">"]["frames"], status["<"]["frames"]):
                 name = sent["json"].get("method", "hello")
-                actual = peer.exchange(sent["json"])
-                if name not in stable_status:
+                actual = peer.exchange(hello if name == "hello" else sent["json"])
+                if name not in live_control:
                     record("control", name, received["json"], actual, "Archived CLI frame; identifiers/tokens normalized.")
                     continue
-                expected = dict(stable_status[name], id=received["json"]["id"])
+                if name == "hello":
+                    record("control", name, live_control[name], actual, "Live Preview welcome; identifiers/tokens normalized.")
+                    continue
+                expected = dict(live_control[name], id=received["json"]["id"])
                 if name == "server.whoami":
                     assert actual["payload"]["principal"]["pid"] == os.getpid()
                 record("control", name, metadata_shape(name, expected), metadata_shape(name, actual),
-                       "Matched against a fresh private Stable instance with the same Unix-only listener policy. "
+                       f"Matched against a fresh private {args.channel} instance with the same Unix-only listener policy. "
                        "PID, ID, socket, config digest and build-specific values are normalized only where applicable.")
-                details[-1].update(archived=scrub(received["json"]), private_stable=scrub(expected), clean=scrub(actual))
+                details[-1].update(archived=scrub(received["json"]), private_rex=scrub(expected), clean=scrub(actual))
         clean.setup()
         with contextlib.ExitStack() as stack:
             peer = Peer(clean, stack)
@@ -201,7 +218,7 @@ def main():
             record("attach", "response-fields",
                    [sorted(expected_attach), sorted(expected_attach["view"])],
                    [sorted(actual), sorted(actual.get("view", {}))],
-                   "Reconstructed request; compared top-level payload and view fields from operations.json.")
+                   "Compared top-level payload and view fields against the selected channel baseline.")
             ticket = peer.request("data.connect", **target, data_ref_id="terminal", subprotocol=TERMINAL)
             record("terminal", "data.connect", "ticket issued", ticket.get("error", "ticket issued"),
                    "Reconstructed ticket request from data-wire.py.")
@@ -306,14 +323,14 @@ def main():
                 print("Exact catch-up boundary resumed and replayed subsequent PTY output.")
 
         try:
-            _, frames = WIRE["cp_exchange"](clean_path, clean.sock, args.stable)
+            _, frames = WIRE["cp_exchange"](clean_path, clean.sock, copy_cli)
         except (AssertionError, ValueError) as error:
             frames = []
             record("copy", "file-content", "byte-identical", None,
                    f"Copied CLI could not complete same synthetic upload: {str(error).strip()}")
         else:
             record("copy", "file-content", "byte-identical", "byte-identical",
-                   "Fresh Stable CLI traffic; verified destination against the original synthetic file.")
+                   f"Fresh {args.channel} CLI traffic; verified destination against the original synthetic file.")
         for index, (expected, actual) in enumerate(zip_longest_frames(captured["file_transport_frames"], frames), 1):
             if index == 2 and expected and actual:
                 record("copy", str(index), dict(expected, length="<variable>"), dict(actual, length="<variable>"),

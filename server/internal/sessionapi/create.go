@@ -20,7 +20,7 @@ type NewSplitInput struct {
 }
 
 // ? This path handles block or focused-pane anchors and a single new leaf.
-func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput) (any, error) {
+func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput, owner string) (any, error) {
 	if err := args.Validate(); err != nil {
 		return nil, err
 	}
@@ -57,6 +57,12 @@ func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput) (a
 	if err != nil {
 		return nil, err
 	}
+	if owner != "" {
+		if _, err := sess.OwnBlocks(owner, []apitypes.BlockID{block.ID()}, "take"); err != nil {
+			_, closeErr := sess.CloseBlockTiled(block.ID())
+			return nil, errors.Join(err, closeErr)
+		}
+	}
 	split, rev, err := sess.SplitBlock(anchor, block.ID(), options...)
 	if err != nil {
 		_, closeErr := sess.CloseBlockTiled(block.ID())
@@ -73,12 +79,25 @@ func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput) (a
 type BlockSpec struct {
 	Flavor  string          `json:"flavor"`
 	Label   apitypes.Label  `json:"label"`
+	Host    string          `json:"host"`
 	Options json.RawMessage `json:"options"`
+}
+
+type remoteBlockKey struct{}
+
+func WithRemoteBlockCreator(ctx context.Context, create func(context.Context, *session.Session, BlockSpec) (*session.Block, error)) context.Context {
+	return context.WithValue(ctx, remoteBlockKey{}, create)
 }
 
 func (b BlockSpec) Create(ctx context.Context, sess *session.Session) (*session.Block, error) {
 	if err := ValidateNewBlock(session.BlockCreateReq{Flavor: b.Flavor, Label: b.Label, Options: b.Options}); err != nil {
 		return nil, err
+	}
+	if b.Host != "" {
+		if create, ok := ctx.Value(remoteBlockKey{}).(func(context.Context, *session.Session, BlockSpec) (*session.Block, error)); ok {
+			return create(ctx, sess, b)
+		}
+		return nil, errors.New("the host has not been reached")
 	}
 	options := []session.BlockOption{session.WithBlockLabel(b.Label)}
 	if b.Options != nil {

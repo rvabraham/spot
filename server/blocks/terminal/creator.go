@@ -31,6 +31,7 @@ type Creator struct {
 	RestoringServerState  bool
 	StateDir              string
 	ResumeLogger          *slog.Logger
+	ForegroundSamples     ProcessSampler
 	resumeSweep           sync.Once
 	term                  TermCache
 }

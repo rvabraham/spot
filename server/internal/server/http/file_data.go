@@ -36,6 +36,7 @@ type dataTicket struct {
 	ownerCtx   context.Context
 	longLived  bool
 	terminal   func(context.Context, *websocket.Conn)
+	protocol   string
 }
 
 type dataTickets struct {
@@ -57,6 +58,7 @@ func (s *SessionControl) connectionScope(ctx context.Context) (context.Context, 
 	scope.data = &s.data
 	scope.fixture = &s.fixture
 	scope.config = &s.config
+	scope.presentation = s.blockPresentation()
 	scope.subscribe = s.events.SubscribeLive
 	scope.startEvents()
 	scope.sessionExists = func(id apitypes.SessionID) bool { _, err := s.lookup(id); return err == nil }
@@ -124,8 +126,17 @@ func (d *dataTickets) takeForProtocol(key [16]byte, protocol string) (dataTicket
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ticket, ok := d.tickets[key]
-	if ok && protocol != "" && ((protocol == TerminalProtocol) != (ticket.terminal != nil)) {
-		return dataTicket{}, false
+	if ok && protocol != "" {
+		expected := ticket.protocol
+		if expected == "" {
+			expected = BytesProtocol
+			if ticket.terminal != nil {
+				expected = TerminalProtocol
+			}
+		}
+		if protocol != expected {
+			return dataTicket{}, false
+		}
 	}
 	if ok {
 		delete(d.tickets, key)
@@ -181,7 +192,7 @@ func (d *dataTickets) handleData(w http.ResponseWriter, r *http.Request) {
 	}
 	verified, _ := r.Context().Value(verifiedOriginKey{}).(bool)
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:       []string{BytesProtocol, TerminalProtocol},
+		Subprotocols:       []string{BytesProtocol, TerminalProtocol, MicrophoneProtocol, SpeakerProtocol},
 		InsecureSkipVerify: verified,
 		CompressionMode:    websocket.CompressionNoContextTakeover,
 	})
@@ -209,6 +220,10 @@ func (d *dataTickets) handleData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hello.resume {
+		if isAudioProtocol(conn.Subprotocol()) {
+			_ = rejectDataHandshake(r.Context(), conn, 1, errors.New("audio cannot be resumed"))
+			return
+		}
 		if conn.Subprotocol() == TerminalProtocol {
 			d.resumeTerminal(r.Context(), conn, hello)
 			return
@@ -293,7 +308,15 @@ func openBytesTicket(ctx context.Context, url, ticket string, headers http.Heade
 }
 
 func openBytes(ctx context.Context, url string, hello []byte, headers http.Header, client *http.Client) (*BytesClient, error) {
-	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{BytesProtocol}, HTTPHeader: headers, HTTPClient: client})
+	return openDataClient(ctx, url, hello, BytesProtocol, headers, client)
+}
+
+func openDataClient(ctx context.Context, url string, hello []byte, protocol string, headers http.Header, client *http.Client) (*BytesClient, error) {
+	options := &websocket.DialOptions{Subprotocols: []string{protocol}, HTTPHeader: headers, HTTPClient: client}
+	if isAudioProtocol(protocol) {
+		options.CompressionMode = websocket.CompressionNoContextTakeover
+	}
+	conn, _, err := websocket.Dial(ctx, url, options)
 	if err != nil {
 		return nil, err
 	}
@@ -304,8 +327,8 @@ func openBytes(ctx context.Context, url string, hello []byte, headers http.Heade
 		}
 	}()
 	conn.SetReadLimit(maxDataFrame)
-	if conn.Subprotocol() != BytesProtocol {
-		return nil, errors.New("bytes subprotocol not negotiated")
+	if conn.Subprotocol() != protocol {
+		return nil, errors.New("data subprotocol not negotiated")
 	}
 	if err := conn.Write(ctx, websocket.MessageBinary, hello); err != nil {
 		return nil, err
@@ -480,6 +503,14 @@ func (b *filesystemBlock) CallAPI(ctx context.Context, method string, args json.
 		return nil, errors.New("data-capable control connection required")
 	}
 	switch method {
+	case "drag":
+		return decodeMethod(func(_ context.Context, in struct {
+			At *blockDropPoint `json:"at"`
+		}) (any, error) {
+			return b.drag(ctx, in.At)
+		})(ctx, args)
+	case "drop":
+		return b.drop(ctx, args)
 	case "upload_begin":
 		return decodeMethod(func(_ context.Context, req filesystem.UploadBeginReq) (any, error) {
 			id, path, err := b.BeginUpload(b.cwd, req, fileTicketTTL)

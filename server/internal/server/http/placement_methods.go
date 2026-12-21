@@ -102,7 +102,7 @@ func (s *SessionControl) addLayerMethods(methods map[string]Method) {
 		id, rev, err := sessionapi.FloatBlock(sess, args.BlockID, args.Bounds)
 		return result{revisionResult{rev}, id}, err
 	})
-	methods["session.new_layer"] = inSession(s, func(ctx context.Context, sess *session.Session, args struct {
+	methods["session.new_layer"] = inSessionWithRemoteBlocks(s, func(ctx context.Context, sess *session.Session, args struct {
 		windowTarget
 		Bounds []float64              `json:"bounds"`
 		Layout *sessionapi.LayoutSpec `json:"layout"`

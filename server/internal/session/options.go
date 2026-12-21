@@ -11,6 +11,13 @@ func WithSnapshotDecoder(decode func(context.Context, []byte) error) Option {
 
 type Option func(*Session) error
 
+func WithFlavorBlockLabels() Option {
+	return func(s *Session) error {
+		s.flavorBlockLabels = true
+		return nil
+	}
+}
+
 func WithBlockCheckpoint(checkpoint func(*Block)) Option {
 	return func(s *Session) error {
 		s.blockCheckpoint = checkpoint

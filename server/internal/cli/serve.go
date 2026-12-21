@@ -41,26 +41,39 @@ type serverRunOptions struct {
 	listeners        serverListeners
 	exitEmpty        bool
 	logMax           logSize
+	apiRevision      int
+	backends         serverBackendFlags
 }
 
 func newServerRunCommand() *cobra.Command {
 	opts := serverRunOptions{mode: 0600}
 	cmd := &cobra.Command{Use: "run", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if err := opts.backends.validate(cmd, false); err != nil {
+			return err
+		}
+		if err := opts.backends.checkAvailable(cmd); err != nil {
+			return err
+		}
+		if opts.apiRevision != control.Revision && opts.apiRevision != control.PreviewRevision {
+			return fmt.Errorf("unsupported control API revision %d", opts.apiRevision)
+		}
 		socket, stateDir, err := opts.lifecycleConfig()
 		if err != nil {
 			return err
 		}
-		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, opts.level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty)
+		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, opts.level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty, opts.apiRevision)
 	}}
 	addServerRunFlags(cmd, &opts.listen, &opts.stateDir, &opts.restore, &opts.format, &opts.level)
 	socketModeFlag(cmd, &opts.mode)
 	addServerLimitFlags(cmd, &opts.limits)
 	addServerListenerFlags(cmd, &opts.listeners)
+	opts.backends.addFlags(cmd)
 	cmd.Flags().BoolVar(&opts.exitEmpty, "exit-empty", false, "stop after the last session and client leave")
 	cmd.Flags().Var(&opts.logMax, "log-max-size", "maximum size of a regular stderr log (0 disables)")
 	cmd.Flags().BoolVar(&opts.filesystem, "fixture-filesystem", false, "enable filesystem transfers with the server user's file permissions")
 	cmd.Flags().BoolVar(&opts.noFS, "no-fs", false, "disable filesystem transfers")
 	cmd.Flags().StringVar(&opts.config, "config", "", "read configuration from PATH")
+	cmd.Flags().IntVar(&opts.apiRevision, "api-revision", control.PreviewRevision, "advertise the Stable (31) or Preview (57) control API revision")
 	return cmd
 }
 
@@ -68,6 +81,25 @@ func newServerRunCommand() *cobra.Command {
 func (opts serverRunOptions) lifecycleConfig() (socket, stateDir string, err error) {
 	if err := validateServerPlatform(runtime.GOOS); err != nil {
 		return "", "", err
+	}
+	if opts.listen == "" && runtime.GOOS == "linux" {
+		socket, err = linuxPersonalSocket()
+		if err != nil {
+			return "", "", err
+		}
+		if err := os.MkdirAll(filepath.Dir(socket), 0700); err != nil {
+			return "", "", err
+		}
+		if opts.restore && opts.stateDir == "" {
+			opts.stateDir, err = serverStateRoot("")
+			if err != nil {
+				return "", "", err
+			}
+			if err := os.MkdirAll(opts.stateDir, 0700); err != nil {
+				return "", "", err
+			}
+		}
+		opts.listen = "unix://" + socket
 	}
 	socket, ok := strings.CutPrefix(opts.listen, "unix://")
 	if !ok || !filepath.IsAbs(socket) {
@@ -126,9 +158,9 @@ func serverStateRoot(dir string) (string, error) {
 }
 
 // ? The fixture factory does not load external block plugins or expose native listeners.
-func newServerFactory(stop context.CancelFunc, terminalCreator session.Option, options ...session.Option) func() (*control.SessionControl, control.Control, error) {
+func newServerFactory(stop context.CancelFunc, revision int, terminalCreator session.Option, options ...session.Option) func() (*control.SessionControl, control.Control, error) {
 	return func() (*control.SessionControl, control.Control, error) {
-		store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true }, append(options,
+		store, handler, err := control.NewSessionControlRevision(func(*http.Request) bool { return true }, revision, append(options,
 			terminalCreator, control.OnboardingCreator(), session.WithSnapshotDecoder(validateBlockSnapshot))...)
 		if err == nil {
 			store.EnableStop(stop)
@@ -232,13 +264,13 @@ func addServerLimitFlags(cmd *cobra.Command, l *serverLimits) {
 	cmd.Flags().UintVar(&l.panes, "max-panes", 64, "maximum panes per window (0 for no limit)")
 }
 
-func runServer(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool) error {
+func runServer(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool, revision int) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runServerContext(ctx, socket, stateDir, mode, logger, filesystem, config, limits, listen, exitEmpty)
+	return runServerContext(ctx, socket, stateDir, mode, logger, filesystem, config, limits, listen, exitEmpty, revision)
 }
 
-func runServerContext(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool) error {
+func runServerContext(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool, revision int) error {
 	if err := requirePrivateDirectory(filepath.Dir(socket)); err != nil {
 		return err
 	}
@@ -266,7 +298,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			return err
 		}
 		if runtime.GOOS == "linux" {
-			manager, err := cgroup.Open(root)
+			manager, err := cgroup.OpenDelegated(root)
 			if err != nil {
 				logger.Warn("terminal cgroup setup failed", "error", err)
 			} else {
@@ -274,7 +306,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			}
 		}
 	}
-	store, handler, err := newServerFactory(stop, control.TerminalCreatorWithConfig(creator), options...)()
+	store, handler, err := newServerFactory(stop, revision, control.TerminalCreatorWithConfig(creator), options...)()
 	if err != nil {
 		return err
 	}
@@ -283,6 +315,14 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	creator.SubscribeResumePolicy = store.SubscribeProgramResumePolicy
 	store.SetMaxSessions(limits.sessions)
 	store.SetExitEmpty(exitEmpty)
+	if runtime.GOOS == "linux" {
+		policy := currentDevicePolicy()
+		listen.applyDevicePolicy(policy, logger)
+		if revision == control.PreviewRevision {
+			handler.Features = []string{"device_policy"}
+			installPolicyStatus(&handler, policy)
+		}
+	}
 	handler.OriginPatterns = listen.origins
 	handler.ObserveOpen = func(ctx context.Context) {
 		logger.InfoContext(ctx, "control opened", "endpoint", socket, "transport", "control", "protocol", "rex.control.v1")
@@ -336,16 +376,23 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			return err
 		}
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	listener, err := inheritedUnixListener(socket)
 	if err != nil {
 		return err
 	}
+	if listener == nil {
+		listener, err = net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+		if err != nil {
+			return err
+		}
+		removeSocket = true
+		if err := os.Chmod(socket, mode); err != nil {
+			listener.Close()
+			return fmt.Errorf("set socket permissions: %w", err)
+		}
+	}
 	defer listener.Close()
 	listener.SetUnlinkOnClose(false)
-	removeSocket = true
-	if err := os.Chmod(socket, mode); err != nil {
-		return fmt.Errorf("set socket permissions: %w", err)
-	}
 	listeners := []net.Listener{listener}
 	for _, endpoint := range listen.extra {
 		ln, err := listenExtra(endpoint, mode)
@@ -355,6 +402,9 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		defer ln.Close()
 		listeners = append(listeners, ln)
 		store.AddListenerStatus(endpoint, ln.Addr(), listen.anonymous)
+	}
+	if err := notifySystemdReady(); err != nil {
+		return err
 	}
 	printListening(logger, socket)
 	var mu sync.Mutex

@@ -3,11 +3,58 @@ package lualib
 import (
 	"context"
 	"math"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
 )
+
+func TestPluginDeclarations(t *testing.T) {
+	r := New(nil)
+	defer r.Close()
+	program := "/usr/bin/true"
+	if runtime.GOOS == "windows" {
+		program = "C:/Windows/System32/cmd.exe"
+	}
+	source := strings.ReplaceAll(`rex.plugin({name = "dev.counter", command = {"PROGRAM", "arg"},
+  env = {B = "two", A = "one"}, settings = {nested = {true, "two"}}})
+rex.plugin({name = "dev.counter", command = {"PROGRAM"}})
+rex.plugin({name = "dev.relative", command = {"true"}})
+rex.plugin({name = "dev.disabled", command = {"PROGRAM"}, enabled = false})
+rex.plugin({name = "../escape", command = {"PROGRAM"}})
+rex.plugin({name = "dev.future", command = {"PROGRAM"}, future = true})
+`, "PROGRAM", program)
+	if err := r.ReloadScripts(context.Background(), []Script{{Name: "init.lua", Source: source}}); err != nil {
+		t.Fatal(err)
+	}
+	plugins, diagnostics := r.Plugins()
+	if len(plugins) != 2 || len(diagnostics) != 4 {
+		t.Fatalf("plugins=%+v diagnostics=%+v", plugins, diagnostics)
+	}
+	p := plugins[0]
+	if p.Name != "dev.counter" || !p.Enabled || p.Source != "init.lua:1" ||
+		len(p.Command) != 2 || !filepath.IsAbs(p.Command[0]) || p.Command[1] != "arg" ||
+		strings.Join(p.Env, ",") != "A=one,B=two" || string(p.Settings) != `{"nested":[true,"two"]}` ||
+		plugins[1].Enabled || plugins[1].Name != "dev.disabled" {
+		t.Fatalf("plugins=%+v, settings=%s", plugins, p.Settings)
+	}
+	for i, fragment := range []string{"already uses the name", "absolute path", "must use only lowercase letters", "unknown member"} {
+		if !strings.Contains(diagnostics[i].Message, fragment) {
+			t.Fatalf("diagnostic %d: %+v", i, diagnostics[i])
+		}
+	}
+	p.Command[0], p.Env[0], p.Settings[0] = "", "", '!'
+	if err := r.Reload(context.Background(), "invalid syntax"); err == nil {
+		t.Fatal("invalid reload succeeded")
+	}
+	plugins, _ = r.Plugins()
+	if len(plugins) != 2 || plugins[0].Command[0] != program || plugins[0].Env[0] != "A=one" || plugins[0].Settings[0] != '{' {
+		t.Fatalf("failed reload or caller changed the declarations: %+v", plugins)
+	}
+}
 
 func TestLuaDurationAndOptionalValue(t *testing.T) {
 	state := lua.NewState()
