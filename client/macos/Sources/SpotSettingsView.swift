@@ -2,6 +2,20 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum AppIconVisibility: String, CaseIterable {
+    case dockAndMenuBar = "Dock and menu bar"
+    case dockOnly = "Dock only"
+    case menuBarOnly = "Menu bar only"
+
+    static let preference = "Workspace.appIconVisibility"
+
+    var showsMenuBarIcon: Bool { self != .dockOnly }
+
+    func activationPolicy(hasOpenWindows: Bool) -> NSApplication.ActivationPolicy {
+        self == .menuBarOnly && !hasOpenWindows ? .accessory : .regular
+    }
+}
+
 enum SpotAppIcon: String, CaseIterable {
     case system = "Default"
     case bright = "Bright"
@@ -509,6 +523,7 @@ struct SpotSettingsView: View {
     @State private var loginItemMessage: String?
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
     @AppStorage(SpotAppIcon.preference) private var appIcon: SpotAppIcon = .system
+    @AppStorage(AppIconVisibility.preference) private var appIconVisibility = AppIconVisibility.dockAndMenuBar.rawValue
     @AppStorage(WorkspacePreference.clientLabel) private var clientLabel = ""
     @State private var clientLabelDraft: String?
     @State private var clientLabelMessage: String?
@@ -1135,6 +1150,10 @@ struct SpotSettingsView: View {
                     }
                     .scrollIndicators(.hidden)
                     .frame(height: 121)
+                    rule
+                    menu("Show app icon", $appIconVisibility, AppIconVisibility.allCases.map { ($0.rawValue, $0.rawValue) },
+                         roundIndicator: true)
+                        .help("With Menu bar only, the Dock icon is hidden only while all Spot windows are closed.")
                 }
             }
             section("Client Info") {
