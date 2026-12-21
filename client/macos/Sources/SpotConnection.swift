@@ -98,25 +98,32 @@ final class LocalSpotServer {
     private let directory: URL
     private let process: Process
 
-    init(bundle: Bundle = .main) throws {
+    convenience init(bundle: Bundle = .main) throws {
         guard let binary = bundle.url(forResource: "spot", withExtension: nil, subdirectory: "bin") else {
             throw SpotError.message("The Spot app is missing its bundled server")
         }
+        try self.init(executable: binary)
+    }
+
+    init(executable binary: URL) throws {
         var template = Array("/tmp/spot.XXXXXXXX".utf8CString)
         guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private Spot runtime directory") }
         let directory = URL(fileURLWithPath: String(cString: template))
         self.directory = directory
         path = directory.appendingPathComponent("s").path
         let home = directory.appendingPathComponent("home", isDirectory: true)
+        let state = directory.appendingPathComponent("state", isDirectory: true)
         let process = Process()
         process.executableURL = binary
-        process.arguments = ["server", "run", "--listen", "unix://\(path)", "--restore=false"]
+        process.arguments = ["server", "run", "--listen", "unix://\(path)", "--state-dir", state.path, "--restore=false"]
         process.currentDirectoryURL = home
         process.environment = [
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "SHELL": "/bin/zsh",
             "TMPDIR": directory.path,
+            "REX_RUNTIME_DIR": directory.path,
+            "SPOT_RUNTIME_DIR": directory.path,
             "XDG_CONFIG_HOME": home.appendingPathComponent(".config").path,
             "XDG_DATA_HOME": home.appendingPathComponent(".local/share").path,
             "XDG_STATE_HOME": home.appendingPathComponent(".local/state").path,
@@ -127,6 +134,8 @@ final class LocalSpotServer {
         self.process = process
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
             try process.run()
         } catch {
             try? FileManager.default.removeItem(at: directory)

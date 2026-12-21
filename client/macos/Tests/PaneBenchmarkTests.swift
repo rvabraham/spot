@@ -6,6 +6,30 @@ import XCTest
 final class PaneBenchmarkTests: XCTestCase {
     private let workload = "LC_ALL=C awk 'BEGIN {for (i=1;i<=2048;i++) printf \"%05d Spot pane benchmark: abcdefghijklmnopqrstuvwxyz0123456789\\n\",i}'; printf '\\nSPOT_%s\\n' THROUGHPUT_DONE"
     private let input = "printf '\\nSPOT_%s\\n' INPUT_DONE"
+    private let layout = ["block": ["flavor": "com.superlogical.terminal.shell"]]
+
+    func testTerminalAdmission() throws {
+        let (_, server) = try startServer()
+        let first = try server.connect()
+        let second = try server.connect()
+        defer { first.close(); second.close() }
+        let (session, anchor) = try createSession(using: first)
+        let other = try second.request("session.attach", ["session_id": session])
+        XCTAssertNotNil(other["client_id"] as? String)
+        var streams: [TerminalStream] = []
+        defer { streams.forEach { $0.shutdown() } }
+        var block = anchor
+        for index in 0..<17 {
+            if index > 0 {
+                block = try split(using: first, session: session, anchor: block)
+            }
+            streams.append(try TerminalStream(control: first, session: session, block: block))
+        }
+        XCTAssertThrowsError(try TerminalStream(control: first, session: session, block: anchor)) {
+            XCTAssertEqual($0.localizedDescription, "Terminal data handshake rejected (reason 2)")
+        }
+        streams.append(try TerminalStream(control: second, session: session, block: anchor))
+    }
 
     func testPrivatePanePerformance() throws {
         let env = ProcessInfo.processInfo.environment
@@ -15,19 +39,12 @@ final class PaneBenchmarkTests: XCTestCase {
         let paneCount = try XCTUnwrap(Int(env["SPOT_BENCHMARK_PANES"] ?? env["TEST_RUNNER_SPOT_BENCHMARK_PANES"] ?? "50"))
         XCTAssertTrue((1...50).contains(paneCount))
         guard (1...50).contains(paneCount) else { return }
-        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let bundle = try XCTUnwrap(Bundle(url: products.appendingPathComponent("Spot.app")))
-        let server = try LocalSpotServer(bundle: bundle)
+        let (backend, server) = try startServer()
         let control = try server.connect()
         defer { control.close() }
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let renderer = try TerminalMetalRenderer(device: device)
-        let layout = ["block": ["flavor": "com.superlogical.terminal.shell"]]
-        let created = try control.request("session.create", ["initial_windows": [["layout": layout]]])
-        let session = try XCTUnwrap(created["session_id"] as? String)
-        let first = try XCTUnwrap((created["initial_windows"] as? [[String: Any]])?.first)
-        let anchor = try XCTUnwrap((first["block_ids"] as? [String])?.first)
-        _ = try control.request("session.attach", ["session_id": session])
+        let (session, anchor) = try createSession(using: control)
         let baseline = try footprint()
         var panes: [(id: String, stream: TerminalStream, surface: TerminalSurface)] = []
         defer { panes.forEach { $0.stream.shutdown() } }
@@ -81,7 +98,7 @@ final class PaneBenchmarkTests: XCTestCase {
             latency.sort()
             let resident = try footprint()
             let average = Int64(resident) - Int64(baseline)
-            print(String(format: "SPOT_PANE_BENCH panes=%d samples=%d wire_bytes=%d throughput_Bps=%.0f p50_input_to_frame_ms=%.2f p95_input_to_frame_ms=%.2f client_footprint_delta_bytes=%lld client_delta_bytes_per_pane=%lld",
+            print(String(format: "SPOT_PANE_BENCH backend=\(backend) panes=%d samples=%d wire_bytes=%d throughput_Bps=%.0f p50_input_to_frame_ms=%.2f p95_input_to_frame_ms=%.2f client_footprint_delta_bytes=%lld client_delta_bytes_per_pane=%lld",
                          panes.count, latency.count, bytes, Double(bytes) / elapsed,
                          latency[(latency.count - 1) / 2], latency[Int(ceil(Double(latency.count) * 0.95)) - 1],
                          average, average / Int64(panes.count)))
@@ -92,14 +109,36 @@ final class PaneBenchmarkTests: XCTestCase {
         guard paneCount > 1 else { return }
         var previous = anchor
         for _ in 1..<paneCount {
-            let split = try control.request("session.new_split", [
-                "session_id": session, "anchor_id": previous, "direction": "horizontal",
-                "side": "after", "layout": layout
-            ])
-            previous = try XCTUnwrap((split["block_ids"] as? [String])?.first)
+            previous = try split(using: control, session: session, anchor: previous)
             try open(previous)
         }
         try measure()
+    }
+
+    private func startServer() throws -> (String, LocalSpotServer) {
+        let env = ProcessInfo.processInfo.environment
+        if let copy = env["TEST_RUNNER_SPOT_BENCHMARK_REX_COPY"] ?? env["SPOT_BENCHMARK_REX_COPY"] {
+            return ("Rex", try LocalSpotServer(executable: URL(fileURLWithPath: copy)))
+        }
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let bundle = try XCTUnwrap(Bundle(url: products.appendingPathComponent("Spot.app")))
+        return ("Spot", try LocalSpotServer(bundle: bundle))
+    }
+
+    private func createSession(using control: ControlConnection) throws -> (String, String) {
+        let created = try control.request("session.create", ["initial_windows": [["layout": layout]]])
+        let session = try XCTUnwrap(created["session_id"] as? String)
+        let first = try XCTUnwrap((created["initial_windows"] as? [[String: Any]])?.first)
+        let anchor = try XCTUnwrap((first["block_ids"] as? [String])?.first)
+        _ = try control.request("session.attach", ["session_id": session])
+        return (session, anchor)
+    }
+
+    private func split(using control: ControlConnection, session: String, anchor: String) throws -> String {
+        let result = try control.request("session.new_split", [
+            "session_id": session, "anchor_id": anchor, "direction": "horizontal", "side": "after", "layout": layout
+        ])
+        return try XCTUnwrap((result["block_ids"] as? [String])?.first)
     }
 
     private func footprint() throws -> UInt64 {

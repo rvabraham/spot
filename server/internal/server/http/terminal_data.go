@@ -18,7 +18,7 @@ const TerminalProtocol = "rex.data.terminal.v1"
 const (
 	terminalResumeGrace              = time.Minute
 	terminalReplayBytes              = 256 << 10
-	maxTerminalStreams               = 16
+	terminalDuplicate   rejectReason = 2
 	terminalGap         rejectReason = 3
 )
 
@@ -29,6 +29,8 @@ type terminalData struct {
 	cancel context.CancelFunc
 	lease  *terminal.OutputLease
 
+	owner   string
+	block   *terminalBlock
 	token   [16]byte
 	active  bool
 	resumed bool
@@ -78,14 +80,14 @@ func (scope *connectionScope) issueTerminalData(sess *session.Session, id apityp
 		return fileTicketResult{}, err
 	}
 	ticket, err := scope.data.issue(dataTicket{owner: scope.id, ttl: blockDataTicketTTL, terminal: func(ctx context.Context, conn *websocket.Conn) {
-		scope.data.startTerminalData(ctx, conn, block)
+		scope.data.startTerminalData(ctx, conn, scope.id, block)
 	}})
 	return fileTicketResult{ticket, blockDataTicketTTL.Milliseconds()}, err
 }
 
-func (d *dataTickets) startTerminalData(ctx context.Context, conn *websocket.Conn, block *terminalBlock) {
+func (d *dataTickets) startTerminalData(ctx context.Context, conn *websocket.Conn, owner string, block *terminalBlock) {
 	var nonce [8]byte
-	stream := &terminalData{}
+	stream := &terminalData{owner: owner, block: block}
 	if _, err := rand.Read(nonce[:]); err != nil {
 		_ = rejectDataHandshake(ctx, conn, 6, err)
 		return
@@ -97,11 +99,19 @@ func (d *dataTickets) startTerminalData(ctx context.Context, conn *websocket.Con
 	stream.nonce = max(1, binary.LittleEndian.Uint64(nonce[:]))
 	stream.ctx, stream.cancel = context.WithCancel(context.Background())
 	d.mu.Lock()
-	if d.closed || len(d.terminalResumes) >= maxTerminalStreams {
+	if d.closed {
 		d.mu.Unlock()
 		stream.cancel()
 		_ = rejectDataHandshake(ctx, conn, 6, errors.New("terminal stream unavailable"))
 		return
+	}
+	for _, existing := range d.terminalResumes {
+		if existing.active && existing.owner == owner && existing.block == block && existing.ctx.Err() == nil {
+			d.mu.Unlock()
+			stream.cancel()
+			_ = rejectDataHandshake(ctx, conn, terminalDuplicate, errors.New("client already has a terminal stream for this block"))
+			return
+		}
 	}
 	if d.terminalResumes == nil {
 		d.terminalResumes = make(map[[16]byte]*terminalData)

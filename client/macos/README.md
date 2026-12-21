@@ -37,11 +37,20 @@ To benchmark the private bundled server and offscreen renderer, add
 `-only-testing:SpotTests/PaneBenchmarkTests` to the headless command and
 set `TEST_RUNNER_SPOT_PANE_BENCHMARK=1`. The suite runs one pane and then
 50 simultaneous streams by default. Set `TEST_RUNNER_SPOT_BENCHMARK_PANES`
-to a smaller count to benchmark within the current server's 16-stream
-admission limit. Each sample runs the same shell output workload and an
+to select a smaller count. To compare with Rex Preview 2429, copy
+`Contents/Helpers/Rex Server.rex` from the saved app and set
+`TEST_RUNNER_SPOT_BENCHMARK_REX_COPY` to the copy's `Contents/MacOS/rex`.
+Only the test harness reads this variable; both servers are launched on
+fresh private sockets with isolated HOME and state. Rex accepted 51
+distinct panes on one control connection, and an active duplicate for
+the same client and pane returned binary `82 02`. A second client could
+stream that pane concurrently.
+
+Each sample runs the same shell output workload and an
 input marker, reads the real data stream, and waits for a Metal frame. The
-footprint metric is the hostless client-process delta with a shared
-renderer, not GUI window or server memory. The shell commands and frame
+50-pane sample holds all streams open while rendering the workload for
+each pane in sequence. The footprint metric is the hostless client-process
+delta with a shared renderer, not GUI window or server memory. The shell commands and frame
 geometry are in `Tests/PaneBenchmarkTests.swift` for replay.
 
 Export an offscreen image from the Xcode test result and compare it to the
