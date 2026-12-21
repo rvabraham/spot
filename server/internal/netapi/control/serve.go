@@ -38,14 +38,14 @@ type server struct {
 	confirmed chan struct{}
 }
 
-func ServeConn(ctx context.Context, conn *websocket.Conn, traffic *Traffic, config Config) error {
+func ServeConn(ctx context.Context, conn *websocket.Conn, traffic *Traffic, config Config) (result error) {
 	defer conn.CloseNow()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	conn.SetReadLimit(int64(config.MaxMessageBytes))
 	ctx, welcome, err := handshake(ctx, conn, config)
 	if welcome.Close != nil {
-		defer welcome.Close()
+		defer func() { welcome.Close(result) }()
 	}
 	if err == nil {
 		s := server{

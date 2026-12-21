@@ -49,7 +49,7 @@ type Config struct {
 
 type Welcome struct {
 	Data     []byte
-	Close    func()
+	Close    func(error)
 	Confirm  func()
 	Open     func(context.Context)
 	Dispatch func(context.Context, Request) (Response, error)

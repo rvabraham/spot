@@ -175,6 +175,8 @@ type fixtureClient struct {
 	ID        string           `json:"client_id"`
 	Principal fixturePrincipal `json:"principal"`
 	Connected time.Time        `json:"connected_at"`
+	LostAt    *time.Time       `json:"connection_lost_at,omitempty"`
+	State     string           `json:"connection_state,omitempty"`
 	Info      *struct {
 		Label string `json:"label"`
 	} `json:"info,omitempty"`
@@ -194,6 +196,26 @@ func (f *fixtureState) removeClient(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.clients = slices.DeleteFunc(f.clients, func(c *fixtureClient) bool { return c.ID == id })
+}
+
+func (f *fixtureState) setClientConnection(scope *connectionScope, lost *time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.clients {
+		if c.ID != scope.id {
+			continue
+		}
+		c.LostAt = lost
+		if lost == nil {
+			c.State = "connected"
+			c.Principal = principalFor(scope.ctx)
+			c.perform = &clientPerformQueue{ctx: scope.ctx, events: scope.perform}
+		} else {
+			c.State = "lost"
+			c.perform = nil
+		}
+		return
+	}
 }
 
 func (f *fixtureState) setAttachment(client string, id apitypes.SessionID, attached bool) {

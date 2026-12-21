@@ -175,11 +175,15 @@ enum RemoteTransport {
     case paired(PairedRemoteTransport)
     case unix(String)
 
-    func connect(onDisconnect: @escaping () -> Void, onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
+    func connect(reconnectToken: String? = nil, onDisconnect: @escaping () -> Void,
+                 onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
         switch self {
-        case .ssh(let transport): try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
-        case .paired(let transport): try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
-        case .unix(let path): try ControlConnection(path: path, onDisconnect: onDisconnect, onEvent: onEvent)
+        case .ssh(let transport):
+            try transport.connect(reconnectToken: reconnectToken, onDisconnect: onDisconnect, onEvent: onEvent)
+        case .paired(let transport):
+            try transport.connect(reconnectToken: reconnectToken, onDisconnect: onDisconnect, onEvent: onEvent)
+        case .unix(let path):
+            try ControlConnection(path: path, reconnectToken: reconnectToken, onDisconnect: onDisconnect, onEvent: onEvent)
         }
     }
 }
@@ -208,12 +212,14 @@ final class PairedRemoteTransport {
         }
     }
 
-    func connect(onDisconnect: @escaping () -> Void, onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
+    func connect(reconnectToken: String? = nil, onDisconnect: @escaping () -> Void,
+                 onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
         while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
             if let pid = try UnixWebSocket.localPeerPID(path) {
                 guard pid == process.processIdentifier else { throw SpotError.message("Unexpected paired-device socket owner.") }
-                return try ControlConnection(path: path, expectedPeerPID: pid, onDisconnect: onDisconnect, onEvent: onEvent)
+                return try ControlConnection(path: path, expectedPeerPID: pid, reconnectToken: reconnectToken,
+                                             onDisconnect: onDisconnect, onEvent: onEvent)
             }
             Thread.sleep(forTimeInterval: 0.025)
         }

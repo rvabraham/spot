@@ -75,14 +75,34 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertFalse(window.isOpaque)
         XCTAssertEqual(window.backgroundColor, .clear)
         XCTAssertEqual(backdrop.blendingMode, .behindWindow)
+        XCTAssertEqual(backdrop.material, .headerView)
+        XCTAssertEqual(backdrop.state, .followsWindowActiveState)
         XCTAssertFalse(backdrop.isHidden)
         backdrop.style = .untintedGlass
         XCTAssertFalse(window.isOpaque)
+        XCTAssertEqual(backdrop.material, .underWindowBackground)
         XCTAssertFalse(backdrop.isHidden)
         backdrop.style = .classic
         XCTAssertTrue(window.isOpaque)
         XCTAssertTrue(backdrop.isHidden)
         XCTAssertTrue(window.isMovableByWindowBackground)
+    }
+
+    func testGlassTintFitsMeasuredHeaderMaterialAndGreyHoldout() throws {
+        let cases: [(ColorScheme, [Int], [[Int]])] = [
+            (.dark, [22, 56, 89], [[18, 20, 23], [35, 37, 40], [53, 55, 58]]),
+            (.light, [204, 230, 255], [[212, 212, 212], [233, 233, 233], [255, 255, 255]])
+        ]
+        for (scheme, backdrop, target) in cases {
+            let tint = WorkspaceGlassTint.chrome(scheme)
+            let color = try XCTUnwrap(tint.color.usingColorSpace(.sRGB))
+            for (base, rgb) in zip(backdrop, target) {
+                for (component, expected) in zip([color.redComponent, color.greenComponent, color.blueComponent], rgb) {
+                    XCTAssertEqual(255 * component * tint.opacity + Double(base) * (1 - tint.opacity),
+                                   Double(expected), accuracy: 1)
+                }
+            }
+        }
     }
 
     func testWorkspaceMotionRespectsReduceMotion() {
@@ -2024,6 +2044,93 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testAttachingDepthSixtySplitTreeLaysOutAllPanesWithinBudget() throws {
+        let root = URL(fileURLWithPath: "/tmp/spot-deep-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(bundle: try appBundle(), serverRoot: root)
+        defer { workspace.shutdown() }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: WorkspaceView(workspace: workspace))
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func terminals() -> [PlatformRenderView] {
+            var pending: [NSView] = [host]
+            var views: [PlatformRenderView] = []
+            while let view = pending.popLast() {
+                if let view = view as? PlatformRenderView { views.append(view) }
+                pending.append(contentsOf: view.subviews)
+            }
+            return views
+        }
+
+        func residentBytes() throws -> UInt64 {
+            var info = mach_task_basic_info()
+            var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+                }
+            }
+            XCTAssertEqual(result, KERN_SUCCESS)
+            return info.resident_size
+        }
+
+        let startupDeadline = Date().addingTimeInterval(8)
+        while (workspace.activePane == nil || terminals().isEmpty), workspace.failure == nil, Date() < startupDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        workspace.refreshLocalServerStatus()
+        while workspace.localServerStatus == nil, workspace.failure == nil, Date() < startupDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(workspace.failure)
+        XCTAssertEqual(terminals().count, 1)
+        let pid = try XCTUnwrap(workspace.localServerStatus?.pid)
+        let control = try ControlConnection(path: root.appendingPathComponent("run/s").path,
+                                            expectedPeerPID: pid_t(pid), onEvent: { _ in })
+        defer { control.close() }
+        let leaf: [String: Any] = ["block": ["flavor": "com.superlogical.terminal.shell",
+                                             "options": ["shell": "none", "command": ["/bin/cat"]]]]
+        var tree = leaf
+        for depth in 0..<60 {
+            tree = ["split": ["direction": depth.isMultiple(of: 2) ? "horizontal" : "vertical",
+                              "before": leaf, "after": tree]]
+        }
+        let created = try control.request("session.create", ["initial_windows": [["layout": tree]]])
+        let session = try XCTUnwrap(created["session_id"] as? String)
+
+        let baseline = try residentBytes()
+        let timer = ContinuousClock()
+        let start = timer.now
+        workspace.switchSession(session)
+        var peak = baseline
+        while timer.now - start < .seconds(5), workspace.failure == nil {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            host.layoutSubtreeIfNeeded()
+            peak = max(peak, try residentBytes())
+            let views = terminals()
+            if workspace.currentSession == session && views.count == 61 &&
+                views.allSatisfy({ $0.window === window && !$0.bounds.isEmpty }) { break }
+        }
+        let elapsed = timer.now - start
+        let views = terminals()
+        let growth = peak - baseline
+        print("SPOT_DEPTH_60_ATTACH elapsed=\(elapsed) rss_growth_bytes=\(growth) terminals=\(views.count)")
+        XCTAssertNil(workspace.failure)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.tab?.tree.panes.count, 61)
+        XCTAssertEqual(views.count, 61)
+        let unlaid = views.filter { $0.window !== window || $0.bounds.isEmpty }
+        XCTAssertTrue(unlaid.isEmpty, "\(unlaid.count) terminals did not receive frames")
+        XCTAssertLessThan(elapsed, .seconds(5))
+        XCTAssertLessThan(growth, 256 * 1024 * 1024)
+    }
+
+    @MainActor
     func testSessionPickerReopensSplitSession() throws {
         let root = URL(fileURLWithPath: "/tmp/spot-sessions-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2239,6 +2346,126 @@ final class SpotTests: HelperOwningTestCase {
         let connection = try RemoteTransport.unix(host.address.path).connect(onDisconnect: {}, onEvent: { _ in })
         defer { connection.close() }
         XCTAssertEqual(try connection.request("server.status")["pid"] as? Int, server.pid)
+    }
+
+    @MainActor
+    func testUnixRemoteAutomaticallyResumesAfterMissingAndRefusedSocket() throws {
+        let root = URL(fileURLWithPath: "/tmp/spot-reconnect-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try appBundle()
+        let server = try LocalSpotServer(bundle: bundle)
+        defer { server.stop() }
+        let probe = try server.connect()
+        defer { probe.close() }
+        let path = root.appendingPathComponent("relay").path
+        var relay: (() -> Void)?
+        defer { relay?() }
+        @Sendable nonisolated func forward(_ source: NWConnection, to destination: NWConnection) {
+            source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, finished, error in
+                if let data, !data.isEmpty {
+                    destination.send(content: data, completion: .contentProcessed { writeError in
+                        if finished || error != nil || writeError != nil {
+                            destination.cancel()
+                            source.cancel()
+                        } else {
+                            forward(source, to: destination)
+                        }
+                    })
+                } else {
+                    destination.cancel()
+                    source.cancel()
+                }
+            }
+        }
+        func startRelay() throws -> () -> Void {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .unix(path: path)
+            let listener = try NWListener(using: parameters)
+            let queue = DispatchQueue(label: "SpotTests.unix.reconnect")
+            let ready = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var connections: [NWConnection] = []
+            listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+            let target = probe.path
+            listener.newConnectionHandler = { inbound in
+                let outbound = NWConnection(to: .unix(path: target), using: .tcp)
+                connections.append(contentsOf: [inbound, outbound])
+                inbound.start(queue: queue)
+                outbound.start(queue: queue)
+                forward(inbound, to: outbound)
+                forward(outbound, to: inbound)
+            }
+            listener.start(queue: queue)
+            guard ready.wait(timeout: .now() + 3) == .success else {
+                listener.cancel()
+                throw SpotError.message("Unix test relay did not start")
+            }
+            return {
+                queue.sync {
+                    listener.cancel()
+                    connections.forEach { $0.cancel() }
+                }
+            }
+        }
+        relay = try startRelay()
+
+        let host = SSHRemoteHost(id: UUID(), address: URL(fileURLWithPath: path), name: "Retry Test")
+        let suite = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        defer { suite.removePersistentDomain(forName: root.lastPathComponent) }
+        let workspace = Workspace(bundle: bundle, remoteHosts: RemoteHosts(defaults: suite))
+        defer { workspace.shutdown() }
+        func waitFor(file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(predicate(), "Unix reconnect did not reach expected state", file: file, line: line)
+        }
+        workspace.start(on: host)
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        func client() throws -> ControlConnection.Object {
+            let result = try probe.request("session.list_clients", ["session_id": session])
+            let clients = try XCTUnwrap(result["clients"] as? [ControlConnection.Object])
+            XCTAssertEqual(clients.count, 1)
+            return try XCTUnwrap(clients.first)
+        }
+        let id = try XCTUnwrap(client()["client_id"] as? String)
+
+        relay?()
+        relay = nil
+        try? FileManager.default.removeItem(atPath: path)
+        waitFor { workspace.reconnectFailures == 1 }
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertEqual(try client()["connection_state"] as? String, "lost")
+        let deadSocket = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(deadSocket, 0)
+        defer { Darwin.close(deadSocket) }
+        var address = sockaddr_un()
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) {
+            $0.copyBytes(from: path.utf8CString.map(UInt8.init(bitPattern:)))
+        }
+        XCTAssertEqual(withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(deadSocket, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }, 0)
+        waitFor { workspace.reconnectFailures == 2 }
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertEqual(try client()["client_id"] as? String, id)
+        try FileManager.default.removeItem(atPath: path)
+        relay = try startRelay()
+
+        waitFor { workspace.reconnectingHost == nil }
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+        XCTAssertEqual(try client()["client_id"] as? String, id)
+        XCTAssertEqual(try client()["connection_state"] as? String, "connected")
     }
 
     @MainActor
@@ -2533,7 +2760,14 @@ final class SpotTests: HelperOwningTestCase {
         workspace.terminal("write", pane: pane.id, args: ["data": "\r"])
         waitFor { screenContains("SPOT_FIRST_SELECTION") && screenContains("SPOT_SECOND_SELECTION") }
 
-        let remoteSession = workspace.currentSession
+        let remoteSession = try XCTUnwrap(workspace.currentSession)
+        func attachedClientID() throws -> String {
+            let result = try probe.request("session.list_clients", ["session_id": remoteSession])
+            let clients = try XCTUnwrap(result["clients"] as? [ControlConnection.Object])
+            XCTAssertEqual(clients.count, 1)
+            return try XCTUnwrap(clients.first?["client_id"] as? String)
+        }
+        let remoteClient = try attachedClientID()
         fixture?.terminate()
         fixture?.waitUntilExit()
         waitFor { workspace.reconnectingHost?.id == host.id }
@@ -2556,6 +2790,7 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(workspace.reconnectFailures, 0)
         XCTAssertNil(workspace.reconnectError)
         XCTAssertEqual(workspace.currentSession, remoteSession)
+        XCTAssertEqual(try attachedClientID(), remoteClient)
         XCTAssertNil(hosts.failures[host.id])
         let restoredPane = try XCTUnwrap(workspace.activePane)
         XCTAssertEqual(restoredPane.id, pane.id)

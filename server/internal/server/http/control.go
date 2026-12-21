@@ -97,7 +97,7 @@ type Control struct {
 	Features          []string
 	Methods           map[string]Method
 	Registry          *Registry
-	connectionContext func(context.Context) (context.Context, func())
+	connectionContext func(context.Context, string) (context.Context, func(error), error)
 	dataHandler       http.Handler
 	log               *log.Logger
 	api               *server.Server
@@ -221,17 +221,21 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 		message.APIRevision = &negotiated
 	}
 	if h.connectionContext != nil {
-		ctx, welcome.Close = h.connectionContext(ctx)
-		if welcome.Close == nil {
-			return ctx, welcome, &control.StoppingError{}
+		var token string
+		if core == nil {
+			token = hello.ReconnectToken
+		}
+		var err error
+		ctx, welcome.Close, err = h.connectionContext(ctx, token)
+		if err != nil {
+			return ctx, welcome, err
 		}
 	}
 	scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
 	if scope != nil {
 		scope.apiRevision = negotiated
 		if message.Client == nil {
-			// ? Fixture IDs are connection-scoped; this token does not support reconnect.
-			message.Client = &welcomeClient{ID: scope.id, Token: scope.token}
+			message.Client = &welcomeClient{ID: scope.id, Token: scope.token, Resumed: scope.resumed}
 		}
 	}
 	if negotiated == 0 {
@@ -538,7 +542,7 @@ func (c *ControlClient) Close() error {
 	if c.cleanup != nil {
 		defer c.cleanup()
 	}
-	return c.conn.CloseNow()
+	return c.conn.Close(websocket.StatusNormalClosure, "")
 }
 
 // Call sends a request and waits for the response. Calls must not overlap.

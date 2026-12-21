@@ -213,8 +213,8 @@ func (s *SessionControl) publishSessionEvent(id apitypes.SessionID, event apityp
 	_, _ = s.events.Publish("session_event", map[string]any{"session_id": id, "event": map[string]any{"type": kind, "payload": payload}})
 }
 
-func (s *SessionControl) publishSessionClientLost(id apitypes.SessionID, client string) {
+func (s *SessionControl) publishSessionClientConnection(id apitypes.SessionID, client, state string) {
 	_, _ = s.events.Publish("session_event", map[string]any{"session_id": id, "event": map[string]any{
-		"type": "client_connection_changed", "payload": map[string]string{"client_id": client, "connection_state": "lost"},
+		"type": "client_connection_changed", "payload": map[string]string{"client_id": client, "connection_state": state},
 	}})
 }

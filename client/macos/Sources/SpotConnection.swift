@@ -7,25 +7,30 @@ final class ControlConnection {
     typealias Object = [String: Any]
     let path: String
     let expectedPeerPID: pid_t?
+    let reconnectToken: String?
     private let socket: UnixWebSocket
     private let lock = NSLock()
     private var pending: [String: (Result<Object, Error>) -> Void] = [:]
     private var disconnect: Error?
 
-    init(path: String, expectedPeerPID: pid_t? = nil, onDisconnect: @escaping () -> Void = {},
+    init(path: String, expectedPeerPID: pid_t? = nil, reconnectToken: String? = nil,
+         onDisconnect: @escaping () -> Void = {},
          onEvent: @escaping (Object) -> Void) throws {
         self.path = path
         self.expectedPeerPID = expectedPeerPID
         socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1",
                                    expectedPeerPID: expectedPeerPID)
-        try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: [
+        var hello: Object = [
             "type": "hello", "api_revision": Self.apiRevision, "api_min_revision": Self.minimumAPIRevision
-        ]))
+        ]
+        if let reconnectToken { hello["reconnect_token"] = reconnectToken }
+        try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: hello))
         let (opcode, bytes) = try socket.receive()
         guard opcode == 1, let welcome = try JSONSerialization.jsonObject(with: bytes) as? Object,
               welcome["type"] as? String == "welcome" else {
             throw SpotError.message("Control connection did not receive WELCOME")
         }
+        self.reconnectToken = (welcome["client"] as? Object)?["reconnect_token"] as? String
         socket.setTimeout(seconds: 0)
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             readReplies(onEvent: onEvent)
@@ -33,7 +38,7 @@ final class ControlConnection {
         }
     }
 
-    func close() { socket.shutdown() }
+    func close() { socket.closeGracefully() }
 
     private func readReplies(onEvent: (Object) -> Void) {
         do {
