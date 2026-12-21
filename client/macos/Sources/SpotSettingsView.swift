@@ -1504,7 +1504,7 @@ struct SpotSettingsView: View {
                     .padding(.horizontal, -10)
                     rule
                     menu("Show app icon", $appIconVisibility, AppIconVisibility.allCases.map { ($0.rawValue, $0.rawValue) },
-                         roundIndicator: true, popupTitlePadding: 48)
+                         roundIndicator: true, popupTitlePadding: 52)
                         .help("With Menu bar only, the Dock icon is hidden only while all Spot windows are closed.")
                 }
             }
@@ -1652,10 +1652,15 @@ struct SpotSettingsView: View {
                                     Circle().fill(color(dark: (9, 14, 20), light: (249, 249, 249)))
                                         .frame(width: 40, height: 40)
                                 }
-                                appearanceOption("Glass", selected: interfaceStyle.isGlass) {
+                                appearanceOption("Glass", selected: interfaceStyle.isGlass,
+                                                 labelOffset: interfaceStyle.isGlass ? 1 : 0) {
                                     interfaceStyle = .glass
                                 } preview: {
-                                    Circle().fill(color(dark: (19, 26, 38), light: (219, 236, 250)))
+                                    Circle().fill(LinearGradient(
+                                        colors: [color(dark: (19, 26, 38), light: (225, 241, 251)),
+                                                 color(dark: (19, 26, 38), light: (225, 236, 247))],
+                                        startPoint: .top, endPoint: .bottom
+                                    ))
                                         .overlay { Circle().strokeBorder(.primary.opacity(0.08)) }
                                         .frame(width: 40, height: 40)
                                 }
@@ -2429,7 +2434,8 @@ struct SpotSettingsView: View {
 
     private func colorSchemeOption(_ option: SpotAppearance) -> some View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
-        return appearanceOption(title, selected: appearance == option, width: option == .dark ? 76 : 77) {
+        return appearanceOption(title, selected: appearance == option, width: option == .dark ? 76 : 77,
+                                labelOffset: scheme == .light && option != .system ? -1 : 0) {
             appearance = option
         } preview: {
             if option == .system {
@@ -2479,8 +2485,15 @@ struct SpotSettingsView: View {
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
-        let divider = Color(nsColor: SettingsTheme.color(dark ? 0x25292e : 0xededed))
-        let detail = dark ? Color(nsColor: SettingsTheme.color(0x0d1117)) : .white
+        let glass = interfaceStyle.isGlass
+        let lightClassic = scheme == .light && !glass
+        let divider = Color(nsColor: SettingsTheme.color(
+            dark ? 0x25292e : (glass ? 0xc7cdd1 : (lightClassic ? 0xe1e1e1 : 0xededed))
+        ))
+        let detail = Color(nsColor: SettingsTheme.color(dark ? (glass ? 0x10141b : 0x0d1117) : (lightClassic ? 0xfcfcfc : 0xffffff)))
+        let shell = Color(nsColor: SettingsTheme.color(dark ? 0x090d13 : 0xf9f9f9))
+        let top = glass && !dark ? Color(nsColor: SettingsTheme.color(0xd7dde3)) : shell
+        let bottom = glass && !dark ? Color(nsColor: SettingsTheme.color(0xcad1d9)) : shell
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 1.5) {
                 ForEach([Color(red: 1, green: 0.33, blue: 0.29), .yellow, .green], id: \.self) { color in
@@ -2501,15 +2514,16 @@ struct SpotSettingsView: View {
         }
         .padding(3)
         .frame(width: 44, height: 40)
-        .background(Color(nsColor: SettingsTheme.color(dark ? 0x090d13 : 0xf9f9f9)), in: RoundedRectangle(cornerRadius: 6))
+        .background(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: scheme == .light ? 8 : 6))
     }
 
     private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         let top = appIcon ? color(dark: (0, 68, 132), light: (0, 160, 255))
-            : color(dark: (0, 70, 136), light: (0, 168, 255))
+            : color(dark: (0, 70, 136), light: (0, 165, 255))
         let bottom = appIcon ? color(dark: (0, 39, 89), light: (0, 80, 183))
-            : color(dark: (0, 41, 91), light: (0, 88, 189))
+            : color(dark: (0, 41, 91), light: (0, 87, 197))
         let highlight = appIcon ? color(dark: (0, 117, 187), light: (0, 194, 255))
             : color(dark: (0, 115, 191), light: (0, 193, 255))
         let shadow = appIcon ? color(dark: (0, 24, 67), light: (0, 63, 165))
@@ -2540,7 +2554,8 @@ struct SpotSettingsView: View {
                             .linearGradient(Gradient(colors: colors), startPoint: .zero,
                                             endPoint: CGPoint(x: size.width, y: size.height))
                         }
-                        facet([.init(x: 0.29, y: 0), .init(x: 0.48, y: 0), .init(x: 1, y: 0.44),
+                        facet([.init(x: scheme == .light ? 0.25 : 0.29, y: 0),
+                               .init(x: scheme == .light ? 0.49 : 0.48, y: 0), .init(x: 1, y: 0.44),
                                .init(x: 1, y: 0.68)], diagonalGradient([shadow.opacity(0.65), shadow.opacity(0.20)]))
                         facet([.init(x: 0.37, y: 0), .init(x: 0.52, y: 0), .init(x: 0.06, y: 1),
                                .init(x: 0, y: 1), .init(x: 0, y: 0.65)],
@@ -2583,7 +2598,8 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func appearanceOption<Preview: View>(_ title: String, selected: Bool, width: CGFloat = 77, action: @escaping () -> Void,
+    private func appearanceOption<Preview: View>(_ title: String, selected: Bool, width: CGFloat = 77,
+                                                  labelOffset: CGFloat = 0, action: @escaping () -> Void,
                                                   @ViewBuilder preview: () -> Preview) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
@@ -2594,6 +2610,7 @@ struct SpotSettingsView: View {
                 Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
+                    .offset(x: labelOffset)
             }
             .frame(width: width)
             .fixedSize(horizontal: true, vertical: true)
@@ -2842,10 +2859,10 @@ struct SpotSettingsView: View {
                             .offset(y: 1)
                         Spacer(minLength: 0)
                         Text("~/")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
-                            .background(selected ? foreground : promptAccent.opacity(dark ? 0.25 : 0.20),
+                            .background(selected ? foreground : promptAccent.opacity(dark ? 0.30 : 0.22),
                                         in: RoundedRectangle(cornerRadius: 4))
                         RoundedRectangle(cornerRadius: 3)
                             .fill(cursorAccent)
