@@ -212,6 +212,7 @@ final class TerminalMetalRenderer {
             let ansiIndex: Int?
         }
         var resolved: [ColorPair: SIMD4<Float>] = [:]
+        let textOpacity = min(1, max(0, colorOptions.textOpacity))
         var glyphCells: [(column: Int, row: Int, string: String, tint: SIMD4<Float>, flags: UInt16, columns: Int)] = []
         surface?.forEachRenderCell { column, row, string, fg, bg, flags, columns, selected, ansiIndex in
             let rect = bounds(column, row)
@@ -234,6 +235,7 @@ final class TerminalMetalRenderer {
                     resolved[pair] = color
                 }
             }
+            color.w *= textOpacity
             glyphCells.append((column, row, string, color, flags, columns))
             if flags & 0x700 != 0 {
                 cells.append(CellBackground(bounds: SIMD4(rect.x, rect.y + rect.w - 2, rect.z, 1), color: color))
@@ -352,7 +354,9 @@ final class TerminalMetalRenderer {
                                         origin: SIMD2(Float(origin.x), Float(origin.y)))
             if let cursor, cursorStyle == GHOSTTY_CURSOR_STYLE_BLOCK {
                 uniforms.cursorPosition = SIMD2(cursor.viewport_x, cursor.viewport_y)
-                uniforms.cursorTextColor = SIMD4<UInt8>(clamping: SIMD4<Int32>((Self.components(background) * 255).rounded(.toNearestOrAwayFromZero)))
+                var cursorText = Self.components(background)
+                cursorText.w *= textOpacity
+                uniforms.cursorTextColor = SIMD4<UInt8>(clamping: SIMD4<Int32>((cursorText * 255).rounded(.toNearestOrAwayFromZero)))
                 uniforms.flags = 1
             }
             encoder.setRenderPipelineState(textPipeline)

@@ -3531,6 +3531,12 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(first.contains { Int(overridden[$0 + 1]) > Int(standard[$0 + 1]) + 30 })
         XCTAssertTrue(first.contains { standard[$0 + 2] > 40 && overridden[$0...$0 + 3] == standard[$0...$0 + 3] })
         XCTAssertTrue(second.contains { Int(legible[$0]) + 50 < Int(standard[$0]) })
+        let faded = try colorFrame(.init(textOpacity: 0.5))
+        let hiddenText = try colorFrame(.init(textOpacity: 0))
+        XCTAssertTrue(first.contains { standard[$0] > faded[$0] && faded[$0] > hiddenText[$0] })
+        try surface.append(Data("\u{1b}[H\u{1b}[44m \u{1b}[0m".utf8))
+        let backgroundOnly = try colorFrame(.init(textOpacity: 0))
+        XCTAssertTrue(first.allSatisfy { hiddenText[$0...$0 + 3] == backgroundOnly[$0...$0 + 3] })
 
         try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[48;2;255;0;0m \u{1b}[0;7m \u{1b}[0m\u{1b}[6 q\u{1b}[?25h".utf8))
         let frameTexture = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,

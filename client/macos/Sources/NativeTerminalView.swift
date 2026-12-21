@@ -32,6 +32,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
+    @AppStorage(WorkspacePreference.inactiveContent) private var inactiveContent = 0.7
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
@@ -73,6 +74,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.importedThemes = SettingsTheme.imported(from: importedThemes)
         view.darkGlassTint = glassTint
         view.showsBackdrop = showsBackdrop
+        view.textOpacity = focused ? 1 : Float(inactiveContent)
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  fontName: fontName, boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
@@ -127,6 +129,7 @@ final class PlatformRenderView: NSView {
     var forceThemePalette = false
     var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
+    var textOpacity: Float = 1
     var showsBackdrop = false {
         didSet { layer?.isOpaque = isOpaque }
     }
@@ -317,6 +320,7 @@ final class PlatformRenderView: NSView {
                 surface?.themePalette = imported?.palette ?? []
             }
             bg = renderBackground(theme: bg)
+            colors.textOpacity = textOpacity
             let animating = try renderer.present(surface: surface, drawable: drawable,
                                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
                                                 fontSize: fontSize * scale,
