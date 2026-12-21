@@ -232,6 +232,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testNativeWindowSendsControlReturnAndNewlineToPTY() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
                               styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -2055,6 +2056,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testQuickTerminalUsesAnIndependentSessionAndRetainsThePaneWhenHidden() throws {
         let primary = Workspace(bundle: try appBundle())
+        defer { primary.shutdown() }
         let quickTerminal = QuickTerminal()
         var quickWorkspace: Workspace?
         primary.toggleQuickTerminal = {
@@ -2063,6 +2065,7 @@ final class SpotTests: XCTestCase {
         defer {
             if quickWorkspace?.window?.isVisible == true { primary.perform("client.quick_terminal.toggle") }
             primary.toggleQuickTerminal = nil
+            quickWorkspace?.shutdown()
         }
         XCTAssertTrue(primary.perform("client.quick_terminal.toggle"))
         let quick = try XCTUnwrap(quickWorkspace)
@@ -2091,6 +2094,7 @@ final class SpotTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: key)
         defer { UserDefaults.standard.set(previous, forKey: key) }
         let primary = Workspace(bundle: try appBundle())
+        defer { primary.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), Date() < deadline {
@@ -2118,7 +2122,10 @@ final class SpotTests: XCTestCase {
         let quickTerminal = QuickTerminal()
         var quick: Workspace?
         quickTerminal.toggle(primary: primary) { quick = $0 }
-        defer { if quick?.window?.isVisible == true { quickTerminal.toggle(primary: primary) { _ in } } }
+        defer {
+            if quick?.window?.isVisible == true { quickTerminal.toggle(primary: primary) { _ in } }
+            quick?.shutdown()
+        }
         waitFor { showsStartup(quick?.activePane) }
     }
 
@@ -2774,6 +2781,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testOpeningPaletteTransfersFocusFromTheTerminal() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 660, height: 460),
                               styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -2807,6 +2815,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testPaletteRenamesSessionTabAndPaneOnPrivateServer() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
                               styleMask: .titled, backing: .buffered, defer: false)
         let previousWindowsMenu = NSApp.windowsMenu
@@ -3239,6 +3248,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testActivityReceivesPrivateTerminalStatusAndClear() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3402,6 +3412,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testWorkspacePresentsPrivateTerminalOutputInWindowDrawable() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
                               styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

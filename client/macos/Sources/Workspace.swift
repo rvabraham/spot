@@ -495,10 +495,13 @@ final class Workspace: ObservableObject {
         runtime = Runtime(bundle: bundle, serverRoot: serverRoot)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in
-            guard let self else { return }
-            self.sshReply?(nil)
-            self.worker.sync { self.runtime.close() }
+            self?.shutdown()
         }
+    }
+
+    func shutdown() {
+        sshReply?(nil)
+        worker.sync { runtime.close() }
     }
 
     func start(sharingLocalServerWith primary: Workspace? = nil, creatingLocalSession: Bool = false) {
