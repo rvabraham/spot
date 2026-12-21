@@ -52,6 +52,32 @@ private struct ActivityNotificationToggle: View {
     }
 }
 
+private struct ActivityNotificationStatusControls: View {
+    let event: ActivityNotificationEvent
+    let channels: [ActivityNotificationChannel]
+    @AppStorage private var enabled: Bool
+
+    init(event: ActivityNotificationEvent, channels: [ActivityNotificationChannel]) {
+        self.event = event
+        self.channels = channels
+        _enabled = AppStorage(wrappedValue: true, event.enabledKey)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Enable status", isOn: $enabled)
+                .font(.system(size: 11))
+            HStack {
+                ForEach(channels, id: \.self) { channel in
+                    ActivityNotificationToggle(event: event, channel: channel)
+                }
+            }
+            .disabled(!enabled)
+        }
+        .padding(.bottom, 8)
+    }
+}
+
 enum SpotAppearance: String, CaseIterable {
     case system, light, dark
 
@@ -2100,12 +2126,7 @@ struct SpotSettingsView: View {
                     ForEach(Array(ActivityNotificationEvent.allCases.enumerated()), id: \.element) { index, event in
                         if index > 0 { rule }
                         DisclosureGroup {
-                            HStack {
-                                ForEach(notificationChannels(for: event), id: \.self) { channel in
-                                    ActivityNotificationToggle(event: event, channel: channel)
-                                }
-                            }
-                            .padding(.bottom, 8)
+                            ActivityNotificationStatusControls(event: event, channels: notificationChannels(for: event))
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: notificationIcon(for: event))

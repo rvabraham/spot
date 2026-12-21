@@ -727,6 +727,14 @@ private struct PalettePreference {
             toggle(WorkspacePreference.showsTabActivity, initial: WorkspacePreference.showsTabActivityDefault),
         "client.setting.notifications.activity.idle_in_activity":
             toggle(WorkspacePreference.showsIdleActivity, initial: WorkspacePreference.showsIdleActivityDefault),
+        "client.setting.notifications.activity.status_working":
+            toggle(ActivityNotificationEvent.working.enabledKey, initial: true, acceptsValue: true),
+        "client.setting.notifications.activity.status_blocked":
+            toggle(ActivityNotificationEvent.blocked.enabledKey, initial: true, acceptsValue: true),
+        "client.setting.notifications.activity.status_error":
+            toggle(ActivityNotificationEvent.error.enabledKey, initial: true, acceptsValue: true),
+        "client.setting.notifications.activity.status_done":
+            toggle(ActivityNotificationEvent.done.enabledKey, initial: true, acceptsValue: true),
         "client.setting.interface.appearance.scheme": cycle("Workspace.appearance", SpotAppearance.allCases.map(\.rawValue)),
         "client.setting.interface.animation.style":
             cycle(WorkspacePreference.animationStyle, WorkspaceAnimationStyle.allCases.map(\.rawValue)),

@@ -21,6 +21,7 @@ struct WorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
+    var activityVisibility = ActivityVisibility()
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
     @AppStorage(NotificationPreference.animateBlockedTabs) private var animateBlockedTabs = true
     @AppStorage(WorkspacePreference.tabIconCount) private var tabIconCount = 3
@@ -357,7 +358,8 @@ struct WorkspaceView: View {
 
     private var activityRecords: [TerminalActivity] {
         workspace.activity.filter {
-            (workspace.activityPane == nil || $0.block == workspace.activityPane) && (showsIdle || $0.state != "idle")
+            (workspace.activityPane == nil || $0.block == workspace.activityPane) &&
+                (showsIdle || $0.state != "idle") && activityVisibility.includes($0.state)
         }
     }
 
@@ -890,7 +892,8 @@ struct WorkspaceView: View {
     }
 
     private func showsActivityState(_ state: String) -> Bool {
-        switch ActivityNotificationEvent(rawValue: state) {
+        guard activityVisibility.includes(state) else { return false }
+        return switch ActivityNotificationEvent(rawValue: state) {
         case .working: showsWorking
         case .blocked: showsBlocked
         case .error: showsErrors
@@ -1436,6 +1439,7 @@ struct SessionPickerView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
+    var activityVisibility = ActivityVisibility()
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
 
     static func panelFrame(in window: CGRect) -> CGRect {
@@ -1464,7 +1468,9 @@ struct SessionPickerView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             if workspace.sessionPickerPage == .activity {
-                ActivityView(activity: workspace.activity.filter { showsIdle || $0.state != "idle" },
+                ActivityView(activity: workspace.activity.filter {
+                    (showsIdle || $0.state != "idle") && activityVisibility.includes($0.state)
+                },
                              sessions: workspace.sessions, grouping: $workspace.activityGrouping,
                              window: workspace.window, embedded: true, activate: workspace.openActivity)
             } else {

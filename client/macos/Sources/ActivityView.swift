@@ -4,12 +4,35 @@ import SwiftUI
 enum ActivityNotificationEvent: String, CaseIterable {
     case working, blocked, error, done
 
+    var enabledKey: String { "Workspace.activityNotifications.\(rawValue).enabled" }
+
+    func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: enabledKey) as? Bool ?? true
+    }
+
     func key(_ channel: ActivityNotificationChannel) -> String {
         "Workspace.activityNotifications.\(rawValue).\(channel.rawValue)"
     }
 
     func allows(_ channel: ActivityNotificationChannel, defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: key(channel)) as? Bool ?? (channel == .tabs)
+        isEnabled(defaults: defaults) && (defaults.object(forKey: key(channel)) as? Bool ?? (channel == .tabs))
+    }
+}
+
+struct ActivityVisibility: DynamicProperty {
+    @AppStorage(ActivityNotificationEvent.working.enabledKey) private var working = true
+    @AppStorage(ActivityNotificationEvent.blocked.enabledKey) private var blocked = true
+    @AppStorage(ActivityNotificationEvent.error.enabledKey) private var error = true
+    @AppStorage(ActivityNotificationEvent.done.enabledKey) private var done = true
+
+    func includes(_ state: String) -> Bool {
+        switch ActivityNotificationEvent(rawValue: state) {
+        case .working: working
+        case .blocked: blocked
+        case .error: error
+        case .done: done
+        case nil: true
+        }
     }
 }
 

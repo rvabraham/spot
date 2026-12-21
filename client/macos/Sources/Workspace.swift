@@ -1281,7 +1281,8 @@ final class Workspace: ObservableObject {
             activity.append(item)
             guard changed, let tab = source,
                   !mutedTabs.contains(tab.id),
-                  let notification = ActivityNotificationEvent(rawValue: item.state), notification != .working else { return }
+                  let notification = ActivityNotificationEvent(rawValue: item.state),
+                  notification != .working, notification.isEnabled() else { return }
             if notification == .done, notification.allows(.tabs), tab.id != selection {
                 markTabUnread(tab.id)
             }

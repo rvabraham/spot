@@ -3312,6 +3312,31 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPaletteActivityStatusEnableMutesChannelsWithoutOverwritingTheirSettings() throws {
+        let suite = "SpotTests.ActivityStatus.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        for event in ActivityNotificationEvent.allCases {
+            let action = "client.setting.notifications.activity.status_\(event.rawValue)"
+            defaults.set(false, forKey: event.key(.tabs))
+            defaults.set(true, forKey: event.key(.alerts))
+            XCTAssertTrue(event.isEnabled(defaults: defaults))
+            XCTAssertTrue(workspace.perform(action, preferences: defaults))
+            XCTAssertFalse(event.isEnabled(defaults: defaults))
+            XCTAssertFalse(event.allows(.alerts, defaults: defaults))
+            XCTAssertTrue(ActivityNotificationEvent.allCases.filter { $0 != event }.allSatisfy {
+                $0.isEnabled(defaults: defaults)
+            })
+            XCTAssertFalse(workspace.perform(action, value: "invalid", preferences: defaults))
+            XCTAssertFalse(event.isEnabled(defaults: defaults))
+            XCTAssertTrue(workspace.perform(action, value: "true", preferences: defaults))
+            XCTAssertTrue(event.allows(.alerts, defaults: defaults))
+            XCTAssertFalse(event.allows(.tabs, defaults: defaults))
+        }
+    }
+
+    @MainActor
     func testPaletteFontAndActivityActionsChangeWorkspaceState() {
         let workspace = Workspace()
         XCTAssertFalse(workspace.palette)
