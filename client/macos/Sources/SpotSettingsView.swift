@@ -862,11 +862,19 @@ struct SpotSettingsView: View {
             }
             section("App Icon") {
                 card {
-                    row("App icon") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Default")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isHeader)
                         Image(nsImage: NSApp.applicationIconImage)
-                            .resizable().frame(width: 30, height: 30).accessibilityHidden(true)
-                        Text("Spot – Default").foregroundStyle(.secondary)
+                            .resizable()
+                            .frame(width: 96, height: 96)
+                            .accessibilityHidden(true)
+                        Text("Spot – Default").font(.caption)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 160)
                 }
             }
             section("Client Info") {
@@ -1662,17 +1670,30 @@ struct SpotSettingsView: View {
 
     private func themeButton(_ theme: SettingsTheme, selection: Binding<String>) -> some View {
         let selected = selection.wrappedValue == theme.id
+        let foreground = Color(nsColor: SettingsTheme.color(theme.foreground))
+        let background = Color(nsColor: SettingsTheme.color(theme.background))
+        let accent = Color(nsColor: SettingsTheme.color(theme.palette[4]))
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
                         Text("Aa").font(.system(size: 19, weight: .semibold))
-                        Spacer()
-                        Image(systemName: "terminal.fill").font(.system(size: 16))
-                        Image(systemName: "rectangle.portrait.fill").font(.system(size: 15))
-                            .foregroundStyle(Color(nsColor: SettingsTheme.color(theme.palette[4])))
+                        Spacer(minLength: 0)
+                        Text("~/")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(selected ? background : foreground)
+                            .frame(width: 24, height: 22)
+                            .background(selected ? foreground : accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(accent)
+                            .frame(width: 12, height: 22)
+                            .overlay(alignment: .bottom) {
+                                Capsule().fill(.white.opacity(0.8))
+                                    .frame(width: 6, height: 1).padding(.bottom, 3)
+                            }
                     }
-                    HStack(spacing: -2) {
+                    .padding(.horizontal, 5)
+                    HStack(spacing: -1) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 13, height: 13)
                                 .overlay { Circle().strokeBorder(Color(nsColor: SettingsTheme.color(theme.background)), lineWidth: 1) }
@@ -1681,11 +1702,13 @@ struct SpotSettingsView: View {
                 }
                 .padding(7)
                 .frame(width: 112, height: 68)
-                .foregroundStyle(Color(nsColor: SettingsTheme.color(theme.foreground)))
-                .background(Color(nsColor: SettingsTheme.color(theme.background)), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(foreground)
+                .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: 15)
+                        .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
+                        .padding(-4)
                 }
                 Text(theme.name).font(.caption)
                     .foregroundStyle(selected ? .primary : .secondary)
