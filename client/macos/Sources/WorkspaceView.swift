@@ -30,7 +30,7 @@ struct WorkspaceView: View {
             ZStack {
                 WorkspaceChrome(style: interfaceStyle)
                 if interfaceStyle == .glass {
-                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.48 : 0.55)
+                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
                 } else if !interfaceStyle.isGlass {
                     chrome
                 }
@@ -48,7 +48,7 @@ struct WorkspaceView: View {
             }
         }
         .overlay(alignment: .top) {
-            if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 76) }
+            if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 44) }
             if let connecting = workspace.connectingHost, workspace.reconnectingHost?.id != connecting,
                let host = workspace.remoteHosts.hosts.first(where: { $0.id == connecting }) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -86,7 +86,7 @@ struct WorkspaceView: View {
             if workspace.activityVisible {
                 ActivityView(activity: activityRecords,
                              sessions: workspace.sessions, grouping: $workspace.activityGrouping)
-                    .padding(.top, 46)
+                    .padding(.top, 14)
                     .padding(.trailing, 68)
                     .onExitCommand { workspace.activityVisible = false }
             }
@@ -539,8 +539,14 @@ private struct ActionPalette: View {
             .background(.primary.opacity(0.025))
         }
         .frame(width: 330)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .background((scheme == .dark ? Color.black : .white).opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
+        .background {
+            RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18).fill(
+                        (scheme == .dark ? Color(nsColor: TerminalColors.background) : .white).opacity(0.62)
+                    )
+                }
+        }
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
         .shadow(radius: 18, y: 8)
         .onAppear { searchFocused = true }

@@ -475,14 +475,14 @@ struct SpotSettingsView: View {
                     HStack(alignment: .top, spacing: 14) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Color scheme").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                            HStack(spacing: 10) {
+                            HStack(alignment: .top, spacing: 10) {
                                 ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
                             }
                         }
                         Divider().frame(height: 92)
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Interface style").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                            HStack(spacing: 10) {
+                            HStack(alignment: .top, spacing: 10) {
                                 appearanceOption("Classic", symbol: "circle.fill", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
                                 }
@@ -663,7 +663,10 @@ struct SpotSettingsView: View {
                     }
                 Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
             }
+            .frame(width: 76)
+            .fixedSize(horizontal: true, vertical: true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

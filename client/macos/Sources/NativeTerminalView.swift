@@ -28,6 +28,8 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
+    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
     @AppStorage(WorkspacePreference.terminalBold) private var bold = true
@@ -47,6 +49,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.fontSize = workspace.fontSize
         view.darkTheme = darkTheme
         view.lightTheme = lightTheme
+        view.darkGlassTint = scheme == .dark && interfaceStyle.isGlass ? (focused ? 0.026 : 0.053) : 0
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
@@ -72,6 +75,7 @@ final class PlatformRenderView: NSView {
     var fontSize: CGFloat = 12
     var darkTheme = "merino-dark"
     var lightTheme = "merino-light"
+    var darkGlassTint: CGFloat = 0
     var characterSpacing: CGFloat = 0
     var fontOptions = TerminalFontOptions()
     var input: ((String) -> Void)?
@@ -231,7 +235,8 @@ final class PlatformRenderView: NSView {
 
     func renderBackground(theme: NSColor) -> NSColor {
         if fillPaddingWithProgramColor, let fill = surface?.programBackground { return fill }
-        return theme
+        guard darkGlassTint > 0 else { return theme }
+        return theme.blended(withFraction: darkGlassTint, of: .white) ?? theme
     }
 
     override func updateTrackingAreas() {

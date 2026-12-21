@@ -862,12 +862,16 @@ final class SpotTests: XCTestCase {
         paddedView.surface = surface
         try surface.append(Data("\u{1b}]11;#123456\u{7}".utf8))
         XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
+        paddedView.darkGlassTint = 0.05
+        let tinted = try XCTUnwrap(paddedView.renderBackground(theme: .black).usingColorSpace(.sRGB))
+        XCTAssertEqual(tinted.redComponent, 0.05, accuracy: 0.01)
         paddedView.fillPaddingWithProgramColor = true
         let fill = try XCTUnwrap(paddedView.renderBackground(theme: .black).usingColorSpace(.sRGB))
         XCTAssertEqual(fill.redComponent, 18.0 / 255, accuracy: 0.001)
         XCTAssertEqual(fill.greenComponent, 52.0 / 255, accuracy: 0.001)
         XCTAssertEqual(fill.blueComponent, 86.0 / 255, accuracy: 0.001)
         try surface.append(Data("\u{1b}]111\u{7}".utf8))
+        paddedView.darkGlassTint = 0
         XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
 
         try surface.append(Data("\u{1b}[1 q\u{1b}[?12h".utf8))
