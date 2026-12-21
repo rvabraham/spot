@@ -28,15 +28,6 @@ func previewRevisionError(method string, since, revision, serverRevision int) er
 		"method %q needs API revision %d, but this connection uses revision %d (the server supports 0 to %d)", method, since, revision, serverRevision)}
 }
 
-func restartPreviewPlugin(_ context.Context, in struct {
-	Name string `json:"name"`
-}) (any, error) {
-	if in.Name == "" {
-		return nil, previewError("bad_request", "name is required: use the plugin's name as server.status lists it")
-	}
-	return nil, previewError("plugin_not_found", "there is no block plugin named %q: server.status lists the plugins that the configuration file declares", in.Name)
-}
-
 func previewError(code apitypes.ErrorCode, message string, args ...any) error {
 	return &netapi.CodeError{Code: code, Err: fmt.Errorf(message, args...)}
 }

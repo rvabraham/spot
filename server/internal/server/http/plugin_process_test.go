@@ -41,15 +41,15 @@ func TestPluginProcess(t *testing.T) {
 			}
 		}
 	}
-	if runtime.GOOS != "linux" {
-		t.Skip("external block plugins are enabled on Linux")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("external block plugins require inherited pipes")
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	decl := lualib.PluginDeclaration{Command: []string{exe, "-test.run=^TestPluginProcess$"}, Env: []string{"SPOT_TEST_PLUGIN_PROCESS=1"}}
-	p, welcome, err := startPlugin(t.Context(), decl, pluginMessage{"type": "hello"}, io.Discard)
+	p, welcome, err := startPlugin(context.Background(), decl, pluginMessage{"type": "hello"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

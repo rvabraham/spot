@@ -107,7 +107,7 @@ func sessionHelpMethods(methods []json.RawMessage) []json.RawMessage {
 }
 
 // ? The wire catalog contains flavor IDs and methods, not native creator prose.
-func ListBlockCreators(blocks []BlockCatalog, creators []*session.Creator, details map[string]CreatorDetails, hostID string) any {
+func ListBlockCreators(blocks []BlockCatalog, creators []*session.Creator, details map[string]CreatorDetails, hostID string) map[string][]map[string]any {
 	items := make([]map[string]any, 0, len(creators))
 	for _, creator := range creators {
 		name := creator.Name()
@@ -142,7 +142,7 @@ func ListBlockCreators(blocks []BlockCatalog, creators []*session.Creator, detai
 		}
 		items = append(items, item)
 	}
-	return map[string]any{"creators": items}
+	return map[string][]map[string]any{"creators": items}
 }
 
 type CreatorDetails struct {

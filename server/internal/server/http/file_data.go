@@ -193,7 +193,7 @@ func (d *dataTickets) handleData(w http.ResponseWriter, r *http.Request) {
 	}
 	verified, _ := r.Context().Value(verifiedOriginKey{}).(bool)
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:       []string{BytesProtocol, TerminalProtocol, MicrophoneProtocol, SpeakerProtocol},
+		Subprotocols:       []string{BytesProtocol, TerminalProtocol, MicrophoneProtocol, SpeakerProtocol, pluginBytesProtocol},
 		InsecureSkipVerify: verified,
 		CompressionMode:    websocket.CompressionNoContextTakeover,
 	})
@@ -269,10 +269,11 @@ func (d *dataTickets) serveDataHello(ctx context.Context, socket *dataSocket, he
 	if err := conn.Write(streamCtx, websocket.MessageBinary, welcome[:]); err != nil {
 		return
 	}
-	d.serveDataSocket(streamCtx, socket, ticket)
+	d.serveDataSocket(streamCtx, socket, ticket, binary.LittleEndian.Uint64(welcome[24:]))
 }
 
 type dataStream struct {
+	nonce  uint64
 	ctx    context.Context
 	conn   *websocket.Conn
 	buffer []byte

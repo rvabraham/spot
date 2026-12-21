@@ -406,11 +406,15 @@ func (f *fixtureState) setLabel(id, label string) (fixtureClient, error) {
 func (s *SessionControl) fixtureStatus() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
+	status := map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
 		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": s.apiRevision,
 		"rex_version": buildversion.Or("fixture"),
 		"config":      s.config.status(s.apiRevision == PreviewRevision), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
 		"tailscale": disabledTailscale()}
+	if plugins := s.plugins.status(); len(plugins) != 0 {
+		status["plugins"] = plugins
+	}
+	return status
 }
 
 func disabledTailscale() map[string]any {

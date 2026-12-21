@@ -37,7 +37,7 @@ func (scope *connectionScope) issueBlockData(sess *session.Session, block apityp
 		return scope.issueTerminalData(sess, block, ref)
 	case MicrophoneProtocol, SpeakerProtocol:
 		return scope.issueAudioData(sess, block, ref, protocol)
-	case "", BytesProtocol:
+	case "", BytesProtocol, pluginBytesProtocol:
 	default:
 		return fileTicketResult{}, errors.New("not_supported: unknown data subprotocol")
 	}
@@ -53,6 +53,14 @@ func (scope *connectionScope) issueBlockData(sess *session.Session, block apityp
 	}
 	longLived := false
 	err := sess.WithBlockImplementation(block, func(impl session.BlockImplementation) error {
+		if plugin, ok := impl.(*pluginBlock); ok {
+			if !plugin.supportsData() {
+				return session.ErrBlockNotFound
+			}
+			longLived = true
+		} else if protocol == pluginBytesProtocol {
+			return session.ErrBlockNotFound
+		}
 		if tunnel, ok := impl.(*tunnelBlock); ok {
 			longLived = true
 			tunnel.mu.Lock()
@@ -65,9 +73,10 @@ func (scope *connectionScope) issueBlockData(sess *session.Session, block apityp
 		return fileTicketResult{}, err
 	}
 	ticket, err := scope.data.issue(dataTicket{
-		owner: scope.id, ttl: blockDataTicketTTL, longLived: longLived,
+		owner: scope.id, ttl: blockDataTicketTTL, longLived: longLived, protocol: protocol,
 		transfer: func(ctx context.Context, stream *dataStream) error {
 			ctx = context.WithValue(ctx, tunnelClientKey{}, scope.id)
+			ctx = context.WithValue(ctx, pluginStreamKey{}, pluginStreamRequest{client: scope.id, protocol: protocol, nonce: stream.nonce})
 			return sess.ServeBlockData(ctx, block, ref, func(ctx context.Context) io.ReadWriter {
 				stream.ctx = ctx
 				return stream

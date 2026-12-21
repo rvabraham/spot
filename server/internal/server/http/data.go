@@ -77,7 +77,7 @@ func (s *dataSocket) clientLeft(err error) bool {
 }
 
 // ? Clean transfers use a cancellable reader and do not retain input for resume.
-func (*dataTickets) serveDataSocket(ctx context.Context, s *dataSocket, t dataTicket) {
+func (*dataTickets) serveDataSocket(ctx context.Context, s *dataSocket, t dataTicket, nonce uint64) {
 	reader := newDataWebSocketReader(ctx, s.conn)
 	defer func() { reader.CancelRead(nil) }()
 	go reader.run()
@@ -105,7 +105,7 @@ func (*dataTickets) serveDataSocket(ctx context.Context, s *dataSocket, t dataTi
 			}
 		}
 	}()
-	stream := &dataStream{ctx: ctx, conn: s.conn, reader: reader, writer: &w}
+	stream := &dataStream{ctx: ctx, conn: s.conn, reader: reader, writer: &w, nonce: nonce}
 	err := t.transfer(ctx, stream)
 	if err == nil && !w.writeClosed.Load() {
 		err = w.CloseWrite()

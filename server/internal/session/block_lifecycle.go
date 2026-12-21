@@ -16,6 +16,17 @@ type BlockImplementation interface {
 
 type BlockFactory func(context.Context, BlockRecord) (BlockImplementation, error)
 
+type blockFactoryKey struct{}
+
+// BlockFactoryContext returns the session and request context of a factory invocation.
+func BlockFactoryContext(ctx context.Context) (apitypes.SessionID, context.Context) {
+	value, _ := ctx.Value(blockFactoryKey{}).(struct {
+		id      apitypes.SessionID
+		request context.Context
+	})
+	return value.id, value.request
+}
+
 // ? Clean recipient interface; Spot translates these payloads into SDK block events.
 type BlockEventReceiver interface {
 	SessionEvent(context.Context, apitypes.SessionEventPayload)
@@ -113,6 +124,10 @@ func (s *Session) registerBlock(ctx context.Context, record BlockRecord, factory
 	defer s.blockCloses.Done()
 	blockCtx, cancel := context.WithCancel(s.ctx)
 	stop := context.AfterFunc(ctx, cancel)
+	factoryCtx := context.WithValue(blockCtx, blockFactoryKey{}, struct {
+		id      apitypes.SessionID
+		request context.Context
+	}{s.id, ctx})
 	payload := record.Snapshot
 	var impl BlockImplementation
 	var err error
@@ -128,10 +143,10 @@ func (s *Session) registerBlock(ctx context.Context, record BlockRecord, factory
 	}
 	if err == nil {
 		if len(payload) != 0 && restore != nil {
-			impl, err = restoreFromCreator(blockCtx, restore, record)
+			impl, err = restoreFromCreator(factoryCtx, restore, record)
 		} else {
 			record.Snapshot = nil
-			impl, err = restoreFromCreator(blockCtx, factory, record)
+			impl, err = restoreFromCreator(factoryCtx, factory, record)
 			if err == nil && len(payload) != 0 {
 				if restorer, ok := impl.(BlockSnapshotRestorer); ok {
 					err = restorer.RestoreSnapshot(blockCtx, bytes.NewReader(payload))

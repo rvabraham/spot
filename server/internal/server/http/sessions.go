@@ -40,6 +40,7 @@ type SessionControl struct {
 	events        *server.EventBus
 	config        configState
 	registry      *Registry
+	plugins       pluginRuntime
 }
 
 func NewSessionControl(authorize func(*http.Request) bool, options ...session.Option) (*SessionControl, Control, error) {
@@ -86,7 +87,7 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 	store.addOwnershipMethods(methods)
 	methods["session.attach_all"] = decodeMethod(store.attachAll)
 	if revision == PreviewRevision {
-		methods["server.plugin_restart"] = decodeMethod(restartPreviewPlugin)
+		methods["server.plugin_restart"] = decodeMethod(store.restartPreviewPlugin)
 	}
 	methods["session.bootstrap"] = decodeMethod(store.bootstrap)
 	methods["block.method"] = inSession(store, func(ctx context.Context, sess *session.Session, args struct {
@@ -94,7 +95,7 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 		Method string          `json:"method"`
 		Args   json.RawMessage `json:"args"`
 	}) (any, error) {
-		if args.Method == "input" {
+		if block, ok := sess.Block(args.BlockID); args.Method == "input" && ok && block.CreatorName() == "com.superlogical.terminal" {
 			return store.terminalInput(ctx, sess, args.BlockID, args.Args)
 		}
 		if args.Method == "drag" || args.Method == "drop" || args.Method == "status" {
@@ -124,7 +125,9 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 			return nil, err
 		}
 		defer probe.Close()
-		return sessionapi.ListBlockCreators(registry.blocks, slices.Collect(probe.Creators()), registry.creatorDetails, store.fixture.host), nil
+		result := sessionapi.ListBlockCreators(registry.blocks, slices.Collect(probe.Creators()), registry.creatorDetails, store.fixture.host)
+		store.plugins.listCreators(result["creators"])
+		return result, nil
 	})
 	for full, creator := range registry.creators {
 		name, ok := strings.CutPrefix(full, creator+".")
@@ -185,6 +188,7 @@ func (s *SessionControl) Close() {
 	for _, sess := range all {
 		sess.Close()
 	}
+	s.plugins.close()
 	s.data.close()
 	s.config.close()
 }

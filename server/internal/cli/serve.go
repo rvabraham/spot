@@ -162,7 +162,6 @@ func serverStateRoot(dir string) (string, error) {
 	return filepath.Join(root, "spot"), nil
 }
 
-// ? The fixture factory does not load external block plugins or expose native listeners.
 func newServerFactory(stop context.CancelFunc, revision int, terminalCreator session.Option, options ...session.Option) func() (*control.SessionControl, control.Control, error) {
 	return func() (*control.SessionControl, control.Control, error) {
 		store, handler, err := control.NewSessionControlRevision(func(*http.Request) bool { return true }, revision, append(options,
@@ -178,6 +177,9 @@ func validateBlockSnapshot(ctx context.Context, data []byte) error {
 	if terminal.IsSavedState(data) {
 		_, err := terminal.ReadSavedState(data)
 		return err
+	}
+	if control.IsPluginSnapshot(data) {
+		return nil
 	}
 	return onboarding.ValidateSnapshot(ctx, data)
 }
@@ -387,6 +389,9 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	id[6], id[8] = (id[6]&15)|0x80, (id[8]&63)|0x80
 	store.SetLocalStatus(endpoint, fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16]))
 	if _, err := handler.Methods["server.config_reload"](ctx, nil); err != nil {
+		return err
+	}
+	if err := store.LoadPlugins(ctx, stateDir, logger); err != nil {
 		return err
 	}
 	var state *persist.FixtureStore

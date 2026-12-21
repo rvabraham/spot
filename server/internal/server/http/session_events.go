@@ -144,6 +144,9 @@ func (c *connectionScope) receives(ev server.Event) bool {
 	if ev.Kind == "keymap_changed" {
 		return true
 	}
+	if ev.Kind == "block_creators_changed" {
+		return c.apiRevision == PreviewRevision && c.eventScope != ""
+	}
 	if ev.Kind == "session_event" {
 		var target sessionTarget
 		if json.Unmarshal(ev.Payload, &target) != nil {
