@@ -231,6 +231,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var serverUpdateFailure: String?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
+    var openOnboarding: (() -> Void)?
     var openNewWindow: (() -> Void)?
     var toggleQuickTerminal: (() -> Void)?
     var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
