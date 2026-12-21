@@ -49,7 +49,14 @@ The login broker supports additional Unix sockets and plain HTTP listeners
 with explicit `--allow-anonymous` and account-policy grants. Plain HTTP
 grants unauthenticated access to the selected account; use a trusted network.
 `--pam=false` uses shadow account checks instead of opening a PAM session.
-Tailnet listeners and tailscaled identity lookup are not implemented.
+Use `--extra-listen tailnet://:PORT` for direct connections on the local
+Tailscale interface, or `--extra-listen tailnet-serve:///absolute/socket` as
+the Unix backend for Tailscale Serve. Use `--tailscaled-socket` to override
+the Linux LocalAPI path. Account policy grants and defaults can use
+`tailscale:LOGIN`, `tailscale:tag:NAME` (direct listeners), or `identified`.
+The Serve socket checks its Unix peer and confirms the forwarded user with
+LocalAPI; it is not a Funnel backend. Direct binding requires a kernel
+interface on this build.
 
 ## macOS verification
 
@@ -70,3 +77,23 @@ restart. The Rex DMG embeds `Contents/Helpers/Rex Server.rex`; downloaded
 builds live under `~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current`.
 Spot's GUI source lives on a separate branch; its embedded-server update
 and rollback are not implemented here.
+
+### Bundled server handoff
+
+The stable Rex 1.0.1 DMG app and embedded helper both advertise build 2429.
+The app plist identifies the helper as `com.superlogical.rex.server`. The
+app binary contains a separate `public/rex-server/` release path (not its
+own Sparkle feed), signed release record checks, Developer ID static-code
+checks, and messages for discarding the wrong bundle or falling back when
+the downloaded helper cannot start. The precise catalog request and atomic
+replacement order were not verified on macOS.
+
+The Spot app should keep the bundled helper immutable; authenticate and
+validate a downloaded helper's build and bundle before making it current,
+and retain the bundle for rollback. Existing CLI contracts are
+`version --json`, `server status --json` (PID, instance ID and revision),
+`server start --json` (including `started`), and `server stop --if-idle`.
+Use an explicit local socket and private state directory. Check the new
+instance and negotiate the API range; do not start a replacement while the
+previous instance is still running. The DMG strings show these distinctions,
+including a refused idle stop and a failed start falling back to the bundle.
