@@ -317,7 +317,7 @@ extension SettingsSegmentedPicker where Value == String {
     }
 }
 
-private struct RemoteHostReorderAccessibility: NSViewRepresentable {
+private struct SettingsReorderAccessibility: NSViewRepresentable {
     let title: String
     let moveUp: (() -> Void)?
     let moveDown: (() -> Void)?
@@ -449,6 +449,20 @@ enum SettingsDestination: String, CaseIterable {
         case .notifications: "Program Activity Show activity in tabs Include idle processes"
         case .developer: "Debugging API"
         default: ""
+        }
+    }
+}
+
+enum ServerChannelSelection: Hashable {
+    case bundled
+    case download(ServerHelperCatalog.Channel)
+
+    static let options: [Self] = [.bundled] + ServerHelperCatalog.Channel.allCases.reversed().map(Self.download)
+
+    var title: String {
+        switch self {
+        case .bundled: "Bundled"
+        case let .download(channel): channel.rawValue.capitalized
         }
     }
 }
@@ -656,6 +670,7 @@ struct SpotSettingsView: View {
     var copyVersionInfo: (() -> Void)? = nil
     var appUpdates: AppUpdates? = nil
     var showPairing: Binding<Bool> = .constant(false)
+    var showServerChannel: Binding<Bool> = .constant(false)
     var requestPairing: DevicePairingRequest = { _, complete in
         complete(.failure(SpotError.message("Spot Server is unavailable.")))
     }
@@ -681,10 +696,8 @@ struct SpotSettingsView: View {
     @State private var confirmBundledServer = false
     @State private var confirmStopServer = false
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
-    @State private var showServerChannel = false
-    @State private var pendingServerChannel: ServerHelperCatalog.Channel?
-    @State private var submittedServerChannel: ServerHelperCatalog.Channel?
-    @State private var submittedBundledServer = false
+    @State private var pendingServerChannel: ServerChannelSelection?
+    @State private var submittedServerChannel: ServerChannelSelection?
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -702,6 +715,7 @@ struct SpotSettingsView: View {
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.terminalFontName) private var terminalFontName = TerminalFontOptions.defaultFace
+    @AppStorage(TerminalOptionKey.preferenceKey) private var terminalOptionKey = TerminalOptionKey.automatic
     @AppStorage(ShellStartupCommand.preferenceKey) private var shellStartupCommand = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
     @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
@@ -752,6 +766,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
     @State private var fallbackFonts: [String] = []
+    @GestureState private var fallbackFontDropIndex: Int?
     @State private var addingFallbackFont = false
     @AppStorage(WorkspacePreference.paneBorder) private var activePaneBorder = false
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
@@ -827,10 +842,12 @@ struct SpotSettingsView: View {
         } message: {
             Text("Stopping the server will stop running processes in all local sessions.")
         }
-        .sheet(isPresented: $showServerChannel, onDismiss: {
-            confirmServerChannel = submittedServerChannel
-            if submittedBundledServer { confirmBundledServer = true }
-            submittedBundledServer = false
+        .sheet(isPresented: showServerChannel, onDismiss: {
+            switch submittedServerChannel {
+            case .bundled: confirmBundledServer = true
+            case let .download(channel): confirmServerChannel = channel
+            case nil: break
+            }
             pendingServerChannel = nil
             submittedServerChannel = nil
         }) {
@@ -843,31 +860,22 @@ struct SpotSettingsView: View {
                         }
                         Spacer()
                         Picker("Server Channel", selection: $pendingServerChannel) {
-                            Text("Select…").tag(nil as ServerHelperCatalog.Channel?)
-                            ForEach(ServerHelperCatalog.Channel.allCases.reversed(), id: \.self) { channel in
-                                Text(channel.rawValue.capitalized).tag(Optional(channel))
+                            Text("Select…").tag(nil as ServerChannelSelection?)
+                            ForEach(ServerChannelSelection.options, id: \.self) { option in
+                                Text(option.title).tag(Optional(option))
+                                    .disabled(option == .bundled && (!showBundledServerManagement || serverStatus == nil))
                             }
                         }
                         .labelsHidden()
                         .frame(width: 98)
                     }
                     .frame(minHeight: 45)
-                    if showBundledServerManagement {
-                        rule
-                        row("Bundled with Spot") {
-                            Button("Use Bundled Server") {
-                                submittedBundledServer = true
-                                showServerChannel = false
-                            }
-                            .disabled(serverStatus == nil)
-                        }
-                    }
                 }
                 .padding(20)
                 Divider()
                 Button("Done") {
                     submittedServerChannel = pendingServerChannel
-                    showServerChannel = false
+                    showServerChannel.wrappedValue = false
                 }
                     .keyboardShortcut(.defaultAction)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1212,7 +1220,7 @@ struct SpotSettingsView: View {
                             .font(.system(size: 13)).foregroundStyle(settingsSecondaryLabelColor)
                         if updateServerChannel != nil {
                             Button {
-                                showServerChannel = true
+                                showServerChannel.wrappedValue = true
                             } label: {
                                 Image(systemName: "info.circle").font(.system(size: 16)).frame(width: 17, height: 17)
                                     .contentShape(Rectangle())
@@ -1459,7 +1467,7 @@ struct SpotSettingsView: View {
                         Spacer()
                         Picker("SSH agent", selection: $sshAgent) {
                             ForEach(SSHAgentChoice.allCases, id: \.self) { choice in
-                                Text(choice.rawValue.capitalized).tag(choice)
+                                Text(choice.title).tag(choice)
                             }
                         }
                         .labelsHidden()
@@ -1677,7 +1685,7 @@ struct SpotSettingsView: View {
                         typographyControl("Font size") {
                             typographyNumber("Font size", value: Binding(
                                 get: { Int(fontSize) }, set: { fontSize = Double($0) }
-                            ), range: 7...32, symbol: "textformat.size", unit: "pt", fieldWidth: 32)
+                            ), range: TerminalFontOptions.pointSizes, symbol: "textformat.size", unit: "pt", fieldWidth: 32)
                         }
                         Divider()
                         typographyControl("Weight") {
@@ -1690,7 +1698,8 @@ struct SpotSettingsView: View {
                         typographyControl("Line height") {
                             typographyNumber("Line height adjustment in percent", value: Binding(
                                 get: { Int(lineHeight) - 100 }, set: { lineHeight = Double($0 + 100) }
-                            ), range: 0...75, step: 5, symbol: "line.3.horizontal", unit: "%", fieldWidth: 28)
+                            ), range: TerminalFontOptions.lineHeightAdjustments, step: TerminalFontOptions.lineHeightStep,
+                               symbol: "line.3.horizontal", unit: "%", fieldWidth: 28)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -1739,6 +1748,18 @@ struct SpotSettingsView: View {
                             Text("Comet").tag("comet")
                         }
                         .labelsHidden().frame(width: 120)
+                    }
+                }
+            }
+            section("Keyboard") {
+                card {
+                    row("Option key",
+                        subtitle: "Automatic sends Alt on U.S. layouts and types special keys elsewhere. Applies to all terminals on this Mac, including remote hosts.",
+                        minHeight: 44) {
+                        Picker("Option key", selection: $terminalOptionKey) {
+                            ForEach(TerminalOptionKey.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden().frame(width: 150)
                     }
                 }
             }
@@ -2708,19 +2729,56 @@ struct SpotSettingsView: View {
                             .frame(width: 220, height: 240)
                         }
                 }
-                ForEach(fallbackFonts, id: \.self) { family in
-                    rule
-                    row(family) {
-                        Button { saveFallbackFonts(fallbackFonts.filter { $0 != family }) } label: {
-                            Image(systemName: "minus.circle")
-                        }.accessibilityLabel("Remove \(family)")
+                VStack(spacing: 1) {
+                    ForEach(Array(fallbackFonts.enumerated()), id: \.element) { index, family in
+                        HStack {
+                            Image(systemName: "line.3.horizontal")
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                                .frame(width: 20, height: 28)
+                                .contentShape(Rectangle())
+                                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("fallbackFontRows"))
+                                    .updating($fallbackFontDropIndex) { drag, target, _ in
+                                        target = fallbackFontIndex(at: drag.location.y)
+                                    }
+                                    .onEnded { drag in
+                                        if let target = fallbackFontIndex(at: drag.location.y) { moveFallbackFont(from: index, to: target) }
+                                    })
+                                .overlay {
+                                    SettingsReorderAccessibility(title: "Reorder \(family)",
+                                        moveUp: index > 0 ? { moveFallbackFont(from: index, to: index - 1) } : nil,
+                                        moveDown: index + 1 < fallbackFonts.count
+                                            ? { moveFallbackFont(from: index, to: index + 1) } : nil)
+                                }
+                            row(family) {
+                                Button { saveFallbackFonts(fallbackFonts.filter { $0 != family }) } label: {
+                                    Image(systemName: "minus.circle")
+                                }.accessibilityLabel("Remove \(family)")
+                            }
+                        }
+                        .frame(height: Self.fallbackFontRowHeight)
+                        .background(fallbackFontDropIndex == index ? Color.accentColor.opacity(0.15) : .clear)
                     }
                 }
+                .coordinateSpace(name: "fallbackFontRows")
             }
         }
         .onAppear {
             fallbackFonts = UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? []
         }
+    }
+
+    private static let fallbackFontRowHeight: CGFloat = 38
+
+    private func fallbackFontIndex(at y: CGFloat) -> Int? {
+        guard y >= 0 else { return nil }
+        let index = Int(y / (Self.fallbackFontRowHeight + 1))
+        return fallbackFonts.indices.contains(index) ? index : nil
+    }
+
+    private func moveFallbackFont(from index: Int, to target: Int) {
+        guard let fonts = TerminalFontOptions.reorderedFallbacks(fallbackFonts, from: index, to: target) else { return }
+        withAnimation { saveFallbackFonts(fonts) }
     }
 
     private func saveFallbackFonts(_ fonts: [String]) {
@@ -3038,7 +3096,7 @@ struct SpotSettingsView: View {
                         reorderRemoteHost(host.id, to: target)
                     })
                 .overlay {
-                    RemoteHostReorderAccessibility(
+                    SettingsReorderAccessibility(
                         title: "Reorder \(host.title)",
                         moveUp: index.map { $0 > 0 } == true ? { moveRemoteHost(host.id, by: -1) } : nil,
                         moveDown: index.map { $0 + 1 < remoteHosts.hosts.count } == true

@@ -233,6 +233,8 @@ extension Workspace {
             return openOnboarding != nil
         case "client.pair_device":
             return openPairing != nil
+        case "client.setting.server.channel":
+            return openServerChannel != nil
         case "client.window.new":
             return openNewWindow != nil && currentSession != nil
         case "client.quick_terminal.toggle":
@@ -312,11 +314,12 @@ extension Workspace {
             }
         case "client.sidebar.activity.toggle":
             activityPane = nil
-            activityVisible.toggle()
+            if sessionPicker && sessionPickerPage == .activity { sessionPicker = false }
+            else { showSessionPicker(page: .activity) }
         case "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority":
             activityPane = nil
             activityGrouping = action == "client.sidebar.activity.by_session" ? .session : .priority
-            activityVisible = true
+            showSessionPicker(page: .activity)
         case "client.sidebar.filter.focus": focusTabFilter()
         case "client.toolbar.reveal": revealToolbar()
         case "client.pane_header.reveal": revealPaneHeader()
@@ -352,7 +355,7 @@ extension Workspace {
                                            input: { [weak self] text in
                 guard self?.currentSession == session else { return }
                 self?.terminal("write", pane: pane.id, args: ["data": text])
-            }) else { return false }
+            }) || uploadPaste(from: pasteboard, pane: pane.id) else { return false }
         case "com.superlogical.terminal.clear":
             guard let id = activePane?.id else { return false }
             terminal("clear", pane: id, args: [:])
@@ -386,6 +389,7 @@ extension Workspace {
         case "client.settings": openSettings?(.general)
         case "client.onboarding": openOnboarding?()
         case "client.pair_device": openPairing?()
+        case "client.setting.server.channel": openServerChannel?()
         case "client.theme.change": openSettings?(.themes)
         case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
         case "client.window.new": openNewWindow?()
@@ -425,8 +429,8 @@ extension Workspace {
         case "pane.focus.up": focus(.up)
         case "pane.focus.down": focus(.down)
         case "pane.zoom": zoom.toggle()
-        case "client.font.increase": fontSize = min(32, fontSize + 1)
-        case "client.font.decrease": fontSize = max(7, fontSize - 1)
+        case "client.font.increase": fontSize = min(Double(TerminalFontOptions.pointSizes.upperBound), fontSize + 1)
+        case "client.font.decrease": fontSize = max(Double(TerminalFontOptions.pointSizes.lowerBound), fontSize - 1)
         case "client.font.reset": fontSize = 12
         case "client.scroll.top": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP)
         case "client.scroll.bottom": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM)
@@ -485,6 +489,25 @@ struct PaletteInput {
             guard let value = Double(text), value.isFinite else { return nil }
             let bounded = min(range.upperBound, max(range.lowerBound, value))
             return whole ? String(Int(bounded.rounded())) : bounded
+        }
+    }
+
+    private static func adjustableNumber(_ key: String, _ range: ClosedRange<Int>, step: Int = 1,
+                                         initial: Double, offset: Double = 0) -> Self {
+        Self(prompt: "Enter a number, increase <steps>, decrease <steps>, or reset") { text, _ in
+            let words = text.lowercased().split(whereSeparator: \.isWhitespace)
+            if words == ["reset"] { return { $0.removeObject(forKey: key) } }
+            let clamp: (Double) -> Double = { min(Double(range.upperBound), max(Double(range.lowerBound), $0)) }
+            if words.count == 1, let value = Double(words[0]), value.isFinite {
+                return { $0.set(clamp(value) + offset, forKey: key) }
+            }
+            guard words.count == 2, let steps = Int(words[1]), steps >= 0,
+                  words[0] == "increase" || words[0] == "decrease" else { return nil }
+            let delta = Double(steps) * Double(step) * (words[0] == "increase" ? 1 : -1)
+            return { defaults in
+                let current = defaults.object(forKey: key) as? Double ?? initial
+                defaults.set(clamp(current - offset + delta) + offset, forKey: key)
+            }
         }
     }
 
@@ -558,7 +581,16 @@ struct PaletteInput {
         "pane.insert_path": terminalPath(prompt: "Enter a path to insert", changeDirectory: false),
         "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),
         "client.setting.interface.pane_padding.vertical": number(WorkspacePreference.paddingY, 0...40),
-        "client.setting.terminal.typography.size": number("Workspace.terminalFontPointSize", 7...32),
+        "client.setting.terminal.typography.size": adjustableNumber("Workspace.terminalFontPointSize",
+            TerminalFontOptions.pointSizes, initial: 12),
+        "client.setting.terminal.typography.line_height": adjustableNumber(WorkspacePreference.terminalLineHeight,
+            TerminalFontOptions.lineHeightAdjustments, step: TerminalFontOptions.lineHeightStep, initial: 100, offset: 100),
+        "client.setting.terminal.typography.font": setting(WorkspacePreference.terminalFontName, prompt: "Enter a font family") { name in
+            let manager = NSFontManager.shared
+            guard let family = manager.availableFontFamilies.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
+            else { return nil }
+            return manager.font(withFamily: family, traits: [], weight: 5, size: 12)?.fontName
+        },
         "client.setting.terminal.advanced_fonts.character_spacing": Self(prompt: "Enter a number") { text, _ in
             guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), value.isFinite else { return nil }
             return { defaults in
@@ -600,9 +632,10 @@ struct PaletteInput {
             guard ["light", "dark", "toggle"].contains(mode) else { return nil }
             return { defaults in
                 let key = "Workspace.appearance"
+                guard mode == "toggle" else { defaults.set(mode, forKey: key); return }
                 let current = defaults.string(forKey: key).flatMap(SpotAppearance.init(rawValue:)) ?? .system
-                let dark = current == .dark || (current == .system && NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-                defaults.set(mode == "toggle" ? (dark ? "light" : "dark") : mode, forKey: key)
+                let dark = current == .dark || (current == .system && NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+                defaults.set(dark ? "light" : "dark", forKey: key)
             }
         },
         "client.tab.move": command(prompt: "backward or forward", available: { $0.tabs.count > 1 }, parse: { text, _ in
@@ -695,12 +728,22 @@ private struct PalettePreference {
         }
     }
 
-    private static func cycle(_ key: String, _ choices: [String]) -> Self {
-        Self { defaults in
+    private static func cycle(_ key: String, _ choices: [String], values: [String: String]? = nil) -> Self {
+        Self(assign: values.map { values in
+            { value, defaults in
+                guard let choice = values[value] else { return false }
+                defaults.set(choice, forKey: key)
+                return true
+            }
+        }) { defaults in
             let current = defaults.string(forKey: key) ?? choices[0]
             let index = choices.firstIndex(of: current) ?? -1
             defaults.set(choices[(index + 1) % choices.count], forKey: key)
         }
+    }
+
+    private static func select(_ key: String, _ choices: [String]) -> Self {
+        cycle(key, choices, values: Dictionary(uniqueKeysWithValues: choices.map { ($0, $0) }))
     }
 
     static let actions: [String: Self] = [
@@ -736,7 +779,9 @@ private struct PalettePreference {
             toggle(ActivityNotificationEvent.done.enabledKey, initial: true, acceptsValue: true),
         "client.setting.interface.appearance.scheme": cycle("Workspace.appearance", SpotAppearance.allCases.map(\.rawValue)),
         "client.setting.interface.animation.style":
-            cycle(WorkspacePreference.animationStyle, WorkspaceAnimationStyle.allCases.map(\.rawValue)),
+            select(WorkspacePreference.animationStyle, WorkspaceAnimationStyle.allCases.map(\.rawValue)),
+        "client.setting.interface.toolbar.layout":
+            select(WorkspacePreference.toolbarPlacement, WorkspaceToolbarPlacement.allCases.map(\.rawValue)),
         "client.setting.interface.appearance.style": Self { defaults in
             let style = defaults.string(forKey: WorkspacePreference.interfaceStyle)
                 .flatMap(SettingsInterfaceStyle.init(rawValue:)) ?? .classic
@@ -784,7 +829,11 @@ private struct PalettePreference {
             defaults.set(next.1, forKey: WorkspacePreference.terminalItalic)
         },
         "client.setting.terminal.cursor.style": cycle(TerminalCursorShape.preferenceKey, TerminalCursorShape.allCases.map(\.rawValue)),
-        "client.setting.terminal.keyboard.option": cycle(TerminalOptionKey.preferenceKey, TerminalOptionKey.allCases.map(\.rawValue)),
+        "client.setting.terminal.keyboard.option":
+            cycle(TerminalOptionKey.preferenceKey, TerminalOptionKey.allCases.map(\.rawValue),
+                  values: Dictionary(uniqueKeysWithValues: TerminalOptionKey.allCases.map {
+                      ($0.rawValue.replacingOccurrences(of: "-", with: "_"), $0.rawValue)
+                  })),
         "client.setting.terminal.cursor.force": toggle(TerminalCursorShape.forcePreferenceKey, initial: false),
         "client.setting.terminal.cursor.shaders": Self { defaults in
             let enabled = !defaults.bool(forKey: WorkspacePreference.cursorShadersEnabled)
@@ -793,6 +842,8 @@ private struct PalettePreference {
             }
             defaults.set(enabled, forKey: WorkspacePreference.cursorShadersEnabled)
         },
+        "client.setting.remote_hosts.ssh.agent":
+            select(SSHAgentChoice.preferenceKey, SSHAgentChoice.allCases.map(\.rawValue)),
         "client.setting.developer.mode.enabled": toggle("rex.developer-mode-enabled", initial: false)
     ]
 }

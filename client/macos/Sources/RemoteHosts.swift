@@ -28,6 +28,7 @@ struct SSHRemoteHost: Codable, Identifiable, Equatable {
 
     var title: String {
         if !name.isEmpty { return name }
+        if isPaired { return "Paired Server" }
         guard let user = address.user else { return address.host ?? address.absoluteString }
         return "\(user)@\(address.host ?? "")"
     }
@@ -55,11 +56,18 @@ final class RemoteHosts: ObservableObject {
             icon = host?.displayIcon ?? .globe
         }
 
-        var pairingInvitation: String? { PairingInvitation.link(from: address) }
+        var trimmedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        var pairedEndpoint: URL? {
+            URL(string: trimmedAddress).flatMap(RemoteHosts.pairedEndpoint)
+        }
     }
 
     private static let storageKey = "Spot.remoteSSHHosts"
+    static let nativePairingJoinKey = "Spot.internal.nativePairingJoin"
+    static let addressPlaceholder = "ssh://me@host, https://host, /sock"
     private let defaults: UserDefaults
+    var nativePairingJoinEnabled: Bool { defaults.bool(forKey: Self.nativePairingJoinKey) }
     @Published private(set) var hosts: [SSHRemoteHost]
     @Published private(set) var failures: [UUID: Failure] = [:]
     @Published var selectedFailure: Failure?
@@ -91,14 +99,35 @@ final class RemoteHosts: ObservableObject {
         try store(updated)
     }
 
+    func pairingInvitation(for draft: Draft) -> String? {
+        guard nativePairingJoinEnabled else { return nil }
+        return PairingInvitation.link(from: draft.trimmedAddress)
+    }
+
+    func pairedConnectionCandidate(for draft: Draft) -> SSHRemoteHost? {
+        guard !nativePairingJoinEnabled, let address = draft.pairedEndpoint else { return nil }
+        return SSHRemoteHost(id: draft.id, address: address, name: "", icon: nil)
+    }
+
+    func addressRejection(for draft: Draft) -> String? {
+        let raw = draft.trimmedAddress
+        guard !nativePairingJoinEnabled,
+              let url = URL(string: raw), ["rex", "spot"].contains(url.scheme?.lowercased() ?? ""),
+              url.host?.lowercased() == "pair" else { return nil }
+        return "“\(raw)” is not an HTTP, HTTPS, or ssh:// address or an absolute socket path"
+    }
+
     func save(_ draft: Draft) throws {
-        let raw = draft.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: raw), let address = Self.pairedEndpoint(url) {
+        if let rejection = addressRejection(for: draft) { throw SpotError.message(rejection) }
+        if let address = draft.pairedEndpoint {
+            guard nativePairingJoinEnabled else {
+                throw SpotError.message("Unsupported server endpoint scheme \"pair\"")
+            }
             let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
             try savePaired(address, name: name, id: draft.id, icon: draft.icon)
             return
         }
-        guard var parts = URLComponents(string: raw),
+        guard var parts = URLComponents(string: draft.trimmedAddress),
               parts.scheme?.lowercased() == "ssh",
               let host = parts.host, !host.isEmpty, !host.hasPrefix("-"),
               !host.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) }),
@@ -243,7 +272,10 @@ struct RemoteHostEditor: View {
     }
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let rejection = hosts.addressRejection(for: draft)
+        let pairedCandidate = hosts.pairedConnectionCandidate(for: draft)
+        let footnote = rejection ?? error
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 18) {
                 Image(systemName: draft.icon.symbol).font(.system(size: 26))
                     .frame(width: 20).accessibilityHidden(true)
@@ -264,7 +296,7 @@ struct RemoteHostEditor: View {
                 VStack(spacing: 0) {
                     field("URL") {
                         TextField("Host URL", text: $draft.address,
-                                  prompt: Text("ssh://you@studio.local").foregroundStyle(.tertiary))
+                                  prompt: Text(RemoteHosts.addressPlaceholder).foregroundStyle(.tertiary))
                             .textFieldStyle(.plain)
                             .modifier(HostTextFieldBezel(focused: urlFocused))
                             .accessibilityLabel("Host URL")
@@ -293,9 +325,12 @@ struct RemoteHostEditor: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local, or a pairing invitation.")
+                Text(footnote ?? (hosts.nativePairingJoinEnabled
+                    ? "Type the address, ssh:// login, socket path, or pairing invitation"
+                    : "Type the address, ssh:// login, or socket path"))
                     .font(.system(size: 11))
                     .foregroundStyle(error == nil ? footnoteColor : .red)
+                    .lineLimit(rejection == nil ? nil : 1)
                     .padding(.leading, 10)
             }
             .padding([.horizontal, .top], 20)
@@ -308,13 +343,14 @@ struct RemoteHostEditor: View {
                     background: scheme == .dark ? Color(.sRGB, red: 14 / 255, green: 31 / 255, blue: 55 / 255)
                     : Color(.sRGB, red: 212 / 255, green: 226 / 255, blue: 249 / 255)))
                 .keyboardShortcut(.cancelAction)
-                Button(draft.isNew ? "Add" : "Save") {
+                Button(pairedCandidate.map { "Connect to “\($0.title)”" } ?? (draft.isNew ? "Add" : "Save")) {
                     submit()
                 }
-                .buttonStyle(FooterButton(width: draft.isNew ? 53 : 60,
+                .buttonStyle(FooterButton(width: pairedCandidate == nil ? (draft.isNew ? 53 : 60) : 166,
                     foreground: scheme == .dark ? Color(.sRGB, red: 13 / 255, green: 17 / 255, blue: 23 / 255) : .white,
                     background: actionTint))
                 .keyboardShortcut(.defaultAction)
+                .disabled(rejection != nil)
             }
             .padding(.horizontal, 16)
             .frame(height: 63)
@@ -326,7 +362,12 @@ struct RemoteHostEditor: View {
     }
 
     private func submit() {
-        if let invitation = draft.pairingInvitation {
+        if let host = hosts.pairedConnectionCandidate(for: draft) {
+            dismiss()
+            connectPairedHost(host)
+            return
+        }
+        if let invitation = hosts.pairingInvitation(for: draft) {
             guard let context = pairingContext() else {
                 error = "Start Spot Server to pair with a remote host."
                 return

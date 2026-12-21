@@ -261,6 +261,73 @@ final class LocalSpotServer {
     }
 }
 
+enum TerminalUpload {
+    enum Source {
+        case file(URL), image(Data)
+
+        var name: String {
+            switch self {
+            case let .file(url): url.lastPathComponent
+            case .image: "Clipboard.png"
+            }
+        }
+    }
+
+    static func send(_ sources: [Source], control: ControlConnection, session: String, pane: String) throws {
+        guard sources.count <= 64 else { throw SpotError.message("A terminal can receive up to 64 files at a time.") }
+        let batch = UUID().uuidString.lowercased()
+        for (index, source) in sources.enumerated() {
+            let size: Int
+            let file: FileHandle?
+            switch source {
+            case let .file(url):
+                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard values.isRegularFile == true, let length = values.fileSize else {
+                    throw SpotError.message("Terminal uploads require regular files.")
+                }
+                size = length
+                file = try FileHandle(forReadingFrom: url)
+            case let .image(data):
+                size = data.count
+                file = nil
+            }
+            defer { try? file?.close() }
+            guard size <= 256 << 20 else { throw SpotError.message("A terminal file upload is limited to 256 MB.") }
+            let reply = try control.request("com.superlogical.terminal.upload_begin", [
+                "session_id": session, "block_id": pane,
+                "args": ["ref": "upload:" + UUID().uuidString.lowercased(), "name": source.name, "size": size,
+                         "batch": batch, "index": index, "count": sources.count]
+            ])
+            guard let encoded = reply["ticket"] as? String,
+                  let ticket = Data(base64Encoded: encoded.replacingOccurrences(of: "-", with: "+")
+                      .replacingOccurrences(of: "_", with: "/") + "=="), ticket.count == 16 else {
+                throw SpotError.message("Invalid upload ticket")
+            }
+            let socket = try UnixWebSocket(path: control.path, route: "/api/data", subprotocol: "rex.data.bytes.v1",
+                                           expectedPeerPID: control.expectedPeerPID)
+            defer { socket.shutdown() }
+            try socket.send(opcode: 2, Data([1]) + ticket)
+            let (opcode, welcome) = try socket.receive()
+            guard opcode == 2, welcome.count == 32, welcome.first == 0x81 else {
+                throw SpotError.message("The server rejected the terminal upload.")
+            }
+            let chunkSize = 64 << 10
+            if let file {
+                while let chunk = try file.read(upToCount: chunkSize), !chunk.isEmpty {
+                    try socket.send(opcode: 2, chunk)
+                }
+            } else if case let .image(data) = source {
+                for start in stride(from: 0, to: data.count, by: chunkSize) {
+                    try socket.send(opcode: 2, data.subdata(in: start..<min(start + chunkSize, data.count)))
+                }
+            }
+            try socket.send(opcode: 2, Data())
+            let (endOpcode, end) = try socket.receive()
+            guard endOpcode == 2, end.isEmpty else { throw SpotError.message("The terminal upload did not finish.") }
+        }
+    }
+}
+
 final class TerminalStream {
     static let protocolName = "rex.data.terminal.v1"
     private let socket: UnixWebSocket

@@ -303,7 +303,7 @@ struct DevicePairingSheet: View {
                     VStack(spacing: 10) {
                         Image(systemName: "globe").font(.title2)
                         Text("Sign In to Tailscale").font(.headline)
-                        Text("Rex has its own Tailscale connection, separate from the Tailscale app. Sign in to pair your other devices.")
+                        Text("Spot has its own Tailscale connection, separate from the Tailscale app. Sign in to pair your other devices.")
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                         Button("Sign In…") { signIn() }
