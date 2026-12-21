@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -30,6 +31,14 @@ type scriptRuntime struct {
 	handlers map[string][]*lua.LFunction
 	stream   scriptEventStream
 	stop     *int
+	timers   []*scriptTimer
+}
+
+type scriptTimer struct {
+	fn       *lua.LFunction
+	deadline time.Time
+	interval time.Duration
+	active   bool
 }
 
 func newScriptRuntime(cmd *cobra.Command, state *lua.LState, endpoint *endpoint, target targetCandidate, run actionRun) *scriptRuntime {
@@ -38,6 +47,8 @@ func newScriptRuntime(cmd *cobra.Command, state *lua.LState, endpoint *endpoint,
 }
 
 func (r *scriptRuntime) register(spot *lua.LTable) {
+	spot.RawSetString("after", r.timerFunction(false))
+	spot.RawSetString("every", r.timerFunction(true))
 	for _, field := range []struct{ name, value string }{{"session_id", r.target.Session}, {"block_id", r.target.Block}} {
 		if field.value != "" {
 			spot.RawSetString(field.name, lua.LString(field.value))
@@ -72,6 +83,70 @@ func (r *scriptRuntime) register(spot *lua.LTable) {
 		r.stop = &code
 		return 0
 	}))
+}
+
+func (r *scriptRuntime) timerFunction(repeat bool) *lua.LFunction {
+	return r.state.NewFunction(func(l *lua.LState) int {
+		seconds := float64(l.CheckNumber(1))
+		if seconds < 0 || repeat && seconds == 0 || math.IsNaN(seconds) || seconds >= float64(math.MaxInt64)/float64(time.Second) {
+			l.ArgError(1, "invalid timer interval")
+			return 0
+		}
+		fn := l.CheckFunction(2)
+		r.pruneTimers()
+		if len(r.timers) >= 1024 {
+			code := 1
+			r.stop = &code
+			l.RaiseError("too many active timers")
+			return 0
+		}
+		delay := time.Duration(seconds * float64(time.Second))
+		timer := &scriptTimer{fn: fn, deadline: time.Now().Add(delay), active: true}
+		if repeat {
+			timer.interval = max(delay, time.Nanosecond)
+		}
+		r.timers = append(r.timers, timer)
+		handle := l.NewTable()
+		handle.RawSetString("active", l.NewFunction(func(l *lua.LState) int {
+			l.Push(lua.LBool(timer.active))
+			return 1
+		}))
+		handle.RawSetString("cancel", l.NewFunction(func(*lua.LState) int {
+			timer.active = false
+			return 0
+		}))
+		l.Push(handle)
+		return 1
+	})
+}
+
+func (r *scriptRuntime) pruneTimers() {
+	r.timers = slices.DeleteFunc(r.timers, func(timer *scriptTimer) bool { return !timer.active })
+}
+
+func (r *scriptRuntime) nextTimer() *scriptTimer {
+	r.pruneTimers()
+	var next *scriptTimer
+	for _, timer := range r.timers {
+		if next == nil || timer.deadline.Before(next.deadline) {
+			next = timer
+		}
+	}
+	return next
+}
+
+func (r *scriptRuntime) fireTimer(timer *scriptTimer) {
+	if timer.interval == 0 {
+		timer.active = false
+	}
+	ctx := r.luaContext(r.target.Session)
+	ctx.RawSetString("origin", lua.LString("timer"))
+	if err := r.state.CallByParam(lua.P{Fn: timer.fn, NRet: 0, Protect: true}, ctx); err != nil {
+		r.cmd.PrintErrf("Error: %s\n", err)
+	}
+	if timer.active {
+		timer.deadline = time.Now().Add(timer.interval)
+	}
 }
 
 func (r *scriptRuntime) attach() error {
@@ -142,7 +217,8 @@ func (r *scriptRuntime) listen() error {
 	if r.stop != nil {
 		return r.stopResult()
 	}
-	if len(r.handlers) == 0 {
+	r.pruneTimers()
+	if len(r.handlers) == 0 && len(r.timers) == 0 {
 		return nil
 	}
 	count := 0
@@ -159,18 +235,81 @@ func (r *scriptRuntime) listen() error {
 	if r.run.allSessions {
 		scope = "every session"
 	}
-	r.cmd.PrintErrf("listening: %d %s, %s; Ctrl-C to stop\n", count, label, scope)
-	ctx := r.cmd.Context()
+	if count != 0 {
+		r.cmd.PrintErrf("listening: %d %s, %s; Ctrl-C to stop\n", count, label, scope)
+	}
+	if count := len(r.timers); count != 0 {
+		label := "timers"
+		if count == 1 {
+			label = "timer"
+		}
+		r.cmd.PrintErrf("running: %d %s; Ctrl-C to stop\n", count, label)
+	}
+	ctx, cancel := context.WithCancel(r.cmd.Context())
+	defer cancel()
 	if r.run.listenFor != 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, r.run.listenFor)
-		defer cancel()
+		var endListen context.CancelFunc
+		ctx, endListen = context.WithTimeout(ctx, r.run.listenFor)
+		defer endListen()
 	}
 	r.state.SetContext(ctx)
+	type readResult struct {
+		event streamEvent
+		err   error
+	}
+	var events <-chan readResult
 	for r.stop == nil {
-		event, err := r.stream.Next(ctx)
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil
+			}
+			return ctx.Err()
+		}
+		if events == nil && len(r.handlers) != 0 {
+			results := make(chan readResult)
+			stream := r.stream
+			go func() {
+				for {
+					event, err := stream.Next(ctx)
+					select {
+					case results <- readResult{event, err}:
+					case <-ctx.Done():
+						return
+					}
+					if err != nil {
+						return
+					}
+				}
+			}()
+			events = results
+		}
+		next := r.nextTimer()
+		if next == nil && events == nil {
+			return nil
+		}
+		var clock *time.Timer
+		var tick <-chan time.Time
+		if next != nil {
+			clock = time.NewTimer(time.Until(next.deadline))
+			tick = clock.C
+		}
+		var read readResult
+		select {
+		case <-tick:
+			r.fireTimer(next)
+			continue
+		case read = <-events:
+		case <-ctx.Done():
+		}
+		if clock != nil {
+			clock.Stop()
+		}
+		event, err := read.event, read.err
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, io.EOF) {
 			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if err != nil {
 			return err

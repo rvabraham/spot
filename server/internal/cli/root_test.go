@@ -2221,12 +2221,15 @@ func TestDoLuaScriptOverFixture(t *testing.T) {
 		},
 	})
 	defer server.Close()
+	var scriptLog bytes.Buffer
 	run := func(input string, args ...string) string {
 		t.Helper()
 		root := NewRoot()
 		var out bytes.Buffer
 		root.SetIn(strings.NewReader(input))
 		root.SetOut(&out)
+		scriptLog.Reset()
+		root.SetErr(&scriptLog)
 		root.SetArgs(append([]string{"-S", server.URL, "do"}, args...))
 		if err := root.Execute(); err != nil {
 			t.Fatal(err)
@@ -2259,6 +2262,29 @@ func TestDoLuaScriptOverFixture(t *testing.T) {
 	}
 	if out := run(`return rex.args.name`, "-", "--args", `{"name":"work"}`); out != "work\n" {
 		t.Fatalf("stdin script result: %q", out)
+	}
+	run("", "-e", `
+		local ticks = 0
+		local timer, after
+		timer = rex.every(.001, function(ctx)
+			assert(ctx.origin == "timer" and timer:active())
+			ticks = ticks + 1
+			if ticks == 4 then
+				after = rex.after(0, function(ctx)
+					assert(ctx.origin == "timer" and not after:active())
+					timer:cancel()
+					assert(not timer:active())
+					rex.log("after fired, cancelled at " .. ticks)
+				end)
+			end
+			rex.log("tick " .. ticks)
+		end)
+		assert(timer:active())
+		local cancelled = spot.after(30, function() error("cancelled timer ran") end)
+		cancelled:cancel()
+	`, "--for", "1s")
+	if want := "running: 1 timer; Ctrl-C to stop\nINFO: tick 1\nINFO: tick 2\nINFO: tick 3\nINFO: tick 4\nINFO: after fired, cancelled at 4\n"; scriptLog.String() != want {
+		t.Fatalf("Lua timers: %q", scriptLog.String())
 	}
 	file := "result.lua"
 	if err := os.WriteFile(file, []byte(`return {count=2}`), 0600); err != nil {
