@@ -22,6 +22,13 @@ func TestPairingAddress(t *testing.T) {
 	if err != nil || got.encode() != encoded {
 		t.Fatal("address did not round-trip")
 	}
+	reordered := append([]byte{1, 80, 1, 7}, data[103:]...)
+	reordered = append(reordered, 80, 1, 9)
+	reordered = append(reordered, data[1:103]...)
+	got, err = parseAddress("rx" + base64.RawURLEncoding.EncodeToString(reordered))
+	if err != nil || got.encode() != encoded {
+		t.Fatal("address with reordered fields and unknown fields did not round-trip")
+	}
 	for _, raw := range [][]byte{data[:108], append([]byte{2}, data[1:]...), append(slices.Clone(data), 4, 2, 0, 1)} {
 		if _, err := parseAddress("rx" + base64.RawURLEncoding.EncodeToString(raw)); err == nil {
 			t.Fatal("accepted malformed address")

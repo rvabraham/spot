@@ -51,7 +51,7 @@ func parseAddress(address string) (pairAddress, error) {
 	if err != nil || len(raw) == 0 || raw[0] != 1 {
 		return result, errAddress
 	}
-	var seen [256]bool
+	var seen [5]bool
 	for raw = raw[1:]; len(raw) > 0; {
 		if len(raw) < 2 || int(raw[1]) > len(raw)-2 {
 			return result, errAddress
@@ -59,10 +59,12 @@ func parseAddress(address string) (pairAddress, error) {
 		tag, n := raw[0], int(raw[1])
 		value := raw[2 : 2+n]
 		raw = raw[2+n:]
-		if seen[tag] {
-			return result, errAddress
+		if tag >= 1 && tag <= 4 {
+			if seen[tag] {
+				return result, errAddress
+			}
+			seen[tag] = true
 		}
-		seen[tag] = true
 		switch tag {
 		case 1:
 			err = result.info.ServerPublic.UnmarshalBinary(value)
