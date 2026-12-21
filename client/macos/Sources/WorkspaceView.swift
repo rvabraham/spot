@@ -171,10 +171,9 @@ struct WorkspaceView: View {
                 .padding(.bottom, noticePosition.isTop ? 0 : 12)
             }
         }
-        .popover(isPresented: $workspace.sessionPicker) {
-            SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
-                              select: workspace.switchSession, create: workspace.newSession,
-                              rename: workspace.renameSession)
+        .background {
+            SessionPickerPresenter(workspace: workspace, isPresented: workspace.sessionPicker)
+                .accessibilityHidden(true)
         }
         .sheet(item: $workspace.remoteHostEditor) { draft in
             RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
@@ -742,42 +741,157 @@ private struct TabHoverCard: NSViewRepresentable {
     }
 }
 
+private struct SessionPickerPresenter: NSViewRepresentable {
+    let workspace: Workspace
+    let isPresented: Bool
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ view: Anchor, context: Context) {
+        view.workspace = workspace
+        view.isPresented = isPresented
+        view.updatePanel()
+    }
+
+    static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.dismiss() }
+
+    final class Anchor: NSView {
+        weak var workspace: Workspace?
+        var isPresented = false
+        private var panel: Panel?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updatePanel()
+        }
+
+        func updatePanel() {
+            guard isPresented, let workspace, let window else { dismiss(); return }
+            guard panel == nil else { return }
+            let frame = SessionPickerView.panelFrame(in: window.frame)
+            let panel = Panel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                              backing: .buffered, defer: false)
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.hidesOnDeactivate = true
+            panel.isReleasedWhenClosed = false
+            panel.appearance = window.effectiveAppearance
+            panel.contentView = NSHostingView(rootView: SessionPickerView(workspace: workspace))
+            window.addChildWindow(panel, ordered: .above)
+            self.panel = panel
+            panel.makeKeyAndOrderFront(nil)
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
+                [weak workspace, weak window, weak panel] event in
+                if event.type == .keyDown, event.window === panel,
+                   event.keyCode == 53 || ActionCatalog.chord(event) == "cmd+k" {
+                    workspace?.sessionPicker = false
+                    return nil
+                }
+                if event.type != .keyDown, event.window === window {
+                    workspace?.sessionPicker = false
+                }
+                return event
+            }
+        }
+
+        func dismiss() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard let panel else { return }
+            let parent = panel.parent
+            let wasKey = panel.isKeyWindow
+            parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            self.panel = nil
+            if wasKey { parent?.makeKey() }
+        }
+    }
+
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { true }
+    }
+}
+
 struct SessionPickerView: View {
-    let sessions: [WorkspaceSession]
-    let selection: String?
-    let select: (String) -> Void
-    let create: () -> Void
-    let rename: (WorkspaceSession) -> Void
+    @ObservedObject var workspace: Workspace
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    static func panelFrame(in window: CGRect) -> CGRect {
+        CGRect(x: window.minX + 82, y: window.maxY - 43 - 377, width: 194, height: 377)
+    }
+
+    private var matches: [WorkspaceSession] {
+        workspace.sessions.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("Find a session", text: $search)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Filter Sessions", text: $search)
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("Session Filter")
+                    .focused($searchFocused)
+                    .onSubmit { if let session = matches.first { workspace.switchSession(session.id) } }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 28)
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(sessions.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { session in
-                        Button { select(session.id) } label: {
-                            HStack {
-                                Label(session.title, systemImage: "rectangle.on.rectangle")
-                                Spacer()
-                                if selection == session.id { Image(systemName: "checkmark") }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(matches) { session in
+                        Button { workspace.switchSession(session.id) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "rectangle.on.rectangle").foregroundStyle(.secondary)
+                                Text(session.title).lineLimit(1)
+                                Spacer(minLength: 0)
+                                if workspace.currentSession == session.id { Image(systemName: "checkmark") }
                             }
-                            .padding(5)
+                            .padding(.horizontal, 9)
+                            .frame(height: 28)
+                            .background(.primary.opacity(workspace.currentSession == session.id ? 0.10 : 0),
+                                        in: RoundedRectangle(cornerRadius: 6))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            Button("Rename Session…", systemImage: "pencil") { rename(session) }
+                            Button("New Tab in Session") { workspace.newTab(in: session.id) }
+                            Divider()
+                            Button("Rename Session…", systemImage: "pencil") { workspace.renameSession(session) }
+                            Button("Copy Session Link") {
+                                guard let url = WorkspaceSessionLink.url(for: session.id) else { return }
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                            }
+                            .disabled(workspace.currentRemoteHost != nil || WorkspaceSessionLink.url(for: session.id) == nil)
+                            Divider()
+                            Button("Move Session Up") { workspace.moveSession(session.id, by: -1) }
+                                .disabled(workspace.sessions.first?.id == session.id)
+                            Button("Move Session Down") { workspace.moveSession(session.id, by: 1) }
+                                .disabled(workspace.sessions.last?.id == session.id)
+                            Divider()
+                            Button("Close Session") { workspace.closeSession(id: session.id) }
+                                .disabled(!workspace.canCloseSession)
                         }
-                        .accessibilityAddTraits(selection == session.id ? .isSelected : [])
+                        .accessibilityAddTraits(workspace.currentSession == session.id ? .isSelected : [])
                     }
                 }
             }
             Divider()
-            Button("New Session", systemImage: "plus", action: create)
+            Button("New Session", systemImage: "plus", action: workspace.newSession)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 9)
+                .frame(height: 26)
         }
-        .padding(12)
-        .frame(width: 320, height: 250)
+        .font(.system(size: 12))
+        .padding(5)
+        .frame(width: 194, height: 377)
+        .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.97), in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
+        .onAppear { searchFocused = true }
     }
 }
 

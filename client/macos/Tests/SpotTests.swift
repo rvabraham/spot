@@ -855,8 +855,7 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.currentSession == first }
         XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), panes)
         XCTAssertFalse(workspace.sessionPicker)
-        let renderer = ImageRenderer(content: SessionPickerView(sessions: workspace.sessions, selection: first,
-                                                               select: { _ in }, create: {}, rename: workspace.renameSession))
+        let renderer = ImageRenderer(content: SessionPickerView(workspace: workspace))
         XCTAssertNotNil(renderer.cgImage)
         creditPaletteEffects("session.new", "session.switch")
         let other = try XCTUnwrap(workspace.sessions.first { $0.id != first }?.id)
@@ -867,6 +866,17 @@ final class SpotTests: XCTestCase {
         workspace.submitRename()
         waitFor { workspace.sessions.contains { $0.id == other && $0.label == "Other session" } }
         XCTAssertEqual(workspace.currentSession, first)
+        XCTAssertEqual(SessionPickerView.panelFrame(in: CGRect(x: 160, y: 0, width: 1120, height: 760)),
+                       CGRect(x: 242, y: 340, width: 194, height: 377))
+        let link = try XCTUnwrap(WorkspaceSessionLink.url(for: other))
+        XCTAssertEqual(WorkspaceSessionLink.sessionID(from: link), other)
+        XCTAssertNil(WorkspaceSessionLink.sessionID(from: try XCTUnwrap(URL(string: link.absoluteString + "?host=remote"))))
+        workspace.moveSession(other, by: -1)
+        waitFor { workspace.sessions.first?.id == other }
+        workspace.newTab(in: other)
+        waitFor { workspace.currentSession == other && workspace.tabs.count == 2 }
+        workspace.switchSession(first)
+        waitFor { workspace.currentSession == first }
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         XCTAssertTrue(workspace.perform("session.collapse"))
         XCTAssertTrue(workspace.sidebarTabs.isEmpty)

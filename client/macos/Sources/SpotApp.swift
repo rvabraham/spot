@@ -103,6 +103,7 @@ struct SpotApp: App {
     @State private var settingsDestination = SettingsDestination.general
     @State private var aboutWorkspaceFrame: CGRect?
     @State private var additionalWindows: [UUID: Workspace] = [:]
+    @State private var pendingSessionLink: String?
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.workspace) private var focusedWorkspace
 
@@ -139,6 +140,13 @@ struct SpotApp: App {
     var body: some Scene {
         Window("Spot", id: "workspace") {
             workspaceContent(workspace)
+                .onOpenURL { url in
+                    guard let id = WorkspaceSessionLink.sessionID(from: url) else { return }
+                    pendingSessionLink = id
+                    openPendingSessionLink()
+                }
+                .onChange(of: workspace.currentSession) { _, _ in openPendingSessionLink() }
+                .onChange(of: workspace.sessions.map(\.id)) { _, _ in openPendingSessionLink() }
                 .onAppear {
                     quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
                     quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
@@ -329,6 +337,14 @@ struct SpotApp: App {
             target.deliverTerminalNotification = notifications.deliver
             target.deliverActivityEffects = notifications.deliverEffects
         }
+    }
+
+    private func openPendingSessionLink() {
+        guard workspace.currentRemoteHost == nil, let pendingSessionLink,
+              let session = workspace.sessions.first(where: { $0.id.caseInsensitiveCompare(pendingSessionLink) == .orderedSame })
+        else { return }
+        self.pendingSessionLink = nil
+        workspace.switchSession(session.id)
     }
 }
 

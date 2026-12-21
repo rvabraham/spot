@@ -82,7 +82,7 @@ struct NativeTerminalView: NSViewRepresentable {
             guard let pane, pane.resized(geometry) else { return }
             workspace?.terminal("resize", pane: pane.id, args: geometry)
         }
-        view.wantsFocus = focused && !workspace.palette && !workspace.activityVisible
+        view.wantsFocus = focused && !workspace.palette && !workspace.activityVisible && !workspace.sessionPicker
         view.requestRender()
         view.needsLayout = true
     }
