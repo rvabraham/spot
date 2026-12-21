@@ -240,6 +240,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var currentSession: String?
     @Published var sessionPicker = false
     @Published var sessionPickerPage: SessionPickerPage = .sessions
+    @Published var sessionPickerDraft = ""
     @Published var activityVisible = false
     @Published var activityGrouping = ActivityGrouping.session
     @Published var activityPane: String?
@@ -756,10 +757,20 @@ final class Workspace: ObservableObject {
     }
 
     func showSessionPicker(page: SessionPickerPage = .sessions) {
+        if !sessionPicker { sessionPickerDraft = "" }
         sessionPickerPage = page
         activityVisible = false
         sessionPicker = true
         refreshSessions()
+    }
+
+    var sessionPickerQuery: String {
+        sessionPickerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func createSessionFromPicker() {
+        let query = sessionPickerQuery
+        newSession(label: query.isEmpty ? nil : query)
     }
 
     func openActivity(_ item: TerminalActivity) {

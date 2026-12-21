@@ -1003,6 +1003,14 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), panes)
         creditPaletteEffects("session.next", "session.previous")
 
+        workspace.showSessionPicker()
+        workspace.sessionPickerDraft = "  Named from picker  "
+        workspace.createSessionFromPicker()
+        waitFor { workspace.currentSession != first && workspace.sessions.contains {
+            $0.id == workspace.currentSession && $0.label == "Named from picker"
+        } }
+        XCTAssertFalse(workspace.sessionPicker)
+
         workspace.refreshLocalServerStatus()
         waitFor { workspace.localServerStatus != nil }
         let pid = try XCTUnwrap(workspace.localServerStatus?.pid)
