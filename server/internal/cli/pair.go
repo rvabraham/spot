@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,18 +21,36 @@ import (
 
 func (t *endpoint) newPairCommand() *cobra.Command {
 	var name string
-	var noWait, asJSON bool
+	var noWait, asJSON, linkStdin bool
 	cmd := &cobra.Command{Use: "pair [LINK]", Short: "Pair a device so it can reach a server magically.", Args: validatePairArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			local := t.pairEndpoint()
+			if strings.HasPrefix(local.server, "ssh://") {
+				if linkStdin {
+					return errors.New("--link-stdin requires a local pairing command")
+				}
+				return local.pairOverSSH(cmd, "", args, name, noWait, asJSON)
+			}
+			if linkStdin {
+				if len(args) != 0 {
+					return errors.New("give the pairing link as an argument or on stdin, not both")
+				}
+				data, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 32<<10))
+				if err != nil {
+					return err
+				}
+				return joinPairedServer(cmd, strings.TrimSpace(string(data)), name)
+			}
 			if len(args) == 1 {
 				return joinPairedServer(cmd, args[0], name)
 			}
-			local := t.pairEndpoint()
 			return local.pairOpen(cmd, name, noWait, asJSON)
 		}}
 	cmd.Flags().StringVar(&name, "name", "", "call the server NAME (defaults to the host name)")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "print the link and exit without waiting for a device")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output the link and the pairing status as JSON, without waiting")
+	cmd.Flags().BoolVar(&linkStdin, "link-stdin", false, "read the pairing link from stdin")
+	_ = cmd.Flags().MarkHidden("link-stdin")
 	for _, spec := range []struct {
 		name, use, short string
 		args             cobra.PositionalArgs
@@ -45,6 +64,9 @@ func (t *endpoint) newPairCommand() *cobra.Command {
 		var jsonOutput bool
 		child := &cobra.Command{Use: spec.use, Short: spec.short, Args: spec.args, RunE: func(cmd *cobra.Command, args []string) error {
 			local := t.pairEndpoint()
+			if strings.HasPrefix(local.server, "ssh://") {
+				return local.pairOverSSH(cmd, spec.name, args, "", false, jsonOutput)
+			}
 			return local.pairAction(cmd, spec.name, strings.Join(args, " "), jsonOutput)
 		}}
 		child.Flags().BoolVar(&jsonOutput, "json", false, "output the pairing status as JSON")

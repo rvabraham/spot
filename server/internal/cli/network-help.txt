@@ -194,6 +194,8 @@ called on the server. Once paired, Spot adds it to the host list, so you
 can use -S to reach it by name. You can change the host list label with
 --name or spot hosts edit later.
 
+You can run spot pair with ssh with -S to pair a remote machine.
+
 Usage:
   spot pair [LINK] [flags]
 

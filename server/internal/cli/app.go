@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"runtime"
@@ -85,6 +86,10 @@ func (a *App) Run(ctx context.Context, program string, args []string) error {
 	root.SetErr(a.IO.Stderr)
 	root.SetArgs(append([]string{}, ProgramArgs(program, args)...))
 	cmd, err := root.ExecuteContextC(ctx)
+	var quiet *quietExitError
+	if errors.As(err, &quiet) {
+		return err
+	}
 	if cmd != nil && networkHelp[cmd.CommandPath()] != "" && err != nil {
 		mode := ColorMode(cmd.Flag("color").Value.String())
 		return renderNetworkCommandError(cmd, err, colorEnabled(mode, a.WorldEnv, cmd.ErrOrStderr()))

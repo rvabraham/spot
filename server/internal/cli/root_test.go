@@ -102,6 +102,35 @@ func TestTailscaleCommands(t *testing.T) {
 	}
 }
 
+func TestPairOverSSH(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("SPOT_SERVER", "")
+	ssh := `#!/bin/sh
+printf '<%s>\n' "$@"
+IFS= read -r invite || :
+printf 'input:%s\n' "$invite"
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(ssh), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--json"}, "'pair' '--json'>\ninput:\n"},
+		{[]string{"confirm", "123", "456", "--json"}, "'pair' 'confirm' '--json' '--' '123' '456'>\ninput:\n"},
+		{[]string{"spot://pair?example", "--name", "a'b"}, "'pair' '--link-stdin' '--name=a'\"'\"'b'>\ninput:spot://pair?example\n"},
+	} {
+		var stdout bytes.Buffer
+		app := App{IO: IO{Stdin: strings.NewReader(""), Stdout: &stdout}}
+		err := app.Run(t.Context(), "spot", append([]string{"-S", "ssh://user@host:2222", "pair"}, tc.args...))
+		if got := stdout.String(); err != nil || !strings.HasPrefix(got, "<-T>\n<-o>\n<Port=2222>\n<-->\n<user@host>\n") || !strings.HasSuffix(got, tc.want) {
+			t.Fatalf("args %v: %v; output %q", tc.args, err, got)
+		}
+	}
+}
+
 func TestHomeSetShowUnset(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	srv := httptest.NewServer(control.Control{
