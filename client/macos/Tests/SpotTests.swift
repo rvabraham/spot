@@ -149,7 +149,7 @@ final class SpotTests: XCTestCase {
         var selection = ""
         let binding = Binding(get: { selection }, set: { selection = $0 })
         let host = NSHostingView(rootView: SettingsPaneStylePicker(title: "Pane style", comfortableValue: "",
-                                                                    selection: binding))
+                                                                    selection: binding).fixedSize())
         host.frame = NSRect(x: 0, y: 0, width: 240, height: 40)
         host.layoutSubtreeIfNeeded()
         func findControl(_ view: NSView) -> NSSegmentedControl? {
@@ -158,6 +158,7 @@ final class SpotTests: XCTestCase {
         let control = try XCTUnwrap(findControl(host))
         XCTAssertEqual(control.width(forSegment: 0), 116)
         XCTAssertEqual(control.width(forSegment: 1), 95)
+        XCTAssertEqual(control.frame.height, 28)
         XCTAssertEqual(control.selectedSegment, 0)
         control.selectedSegment = 1
         XCTAssertTrue(control.sendAction(control.action, to: control.target))
@@ -1261,6 +1262,47 @@ final class SpotTests: XCTestCase {
         let vertical = try XCTUnwrap(view.gridGeometry)
         XCTAssertLessThan(try XCTUnwrap(vertical["rows"]), try XCTUnwrap(initial["rows"]))
         XCTAssertEqual(vertical["columns"], initial["columns"])
+    }
+
+    @MainActor
+    func testMergeTabIntoCurrentPreservesBothSplitTrees() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+
+        workspace.start()
+        waitFor { workspace.selection != nil }
+        let source = try XCTUnwrap(workspace.selection)
+        XCTAssertFalse(workspace.canMergeTab(source))
+        workspace.split(.down)
+        waitFor { workspace.tab?.panes.count == 2 }
+        let sourcePanes = try XCTUnwrap(workspace.tab?.panes)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        let target = try XCTUnwrap(workspace.selection)
+        workspace.split(.right)
+        waitFor { workspace.tab?.panes.count == 2 }
+        let targetPanes = try XCTUnwrap(workspace.tab?.panes)
+        let focus = workspace.tab?.focus
+        XCTAssertTrue(workspace.canMergeTab(source))
+        workspace.mergeTabIntoCurrent(source)
+        waitFor { workspace.tabs.map(\.id) == [target] }
+
+        XCTAssertEqual(workspace.selection, target)
+        XCTAssertEqual(workspace.tab?.focus, focus)
+        guard case let .split(true, targetTree, sourceTree)? = workspace.tab?.tree,
+              case .split(true, _, _) = targetTree,
+              case .split(false, _, _) = sourceTree else {
+            return XCTFail("Expected the original split trees joined side by side")
+        }
+        XCTAssertEqual(targetTree.panes.map(ObjectIdentifier.init), targetPanes.map(ObjectIdentifier.init))
+        XCTAssertEqual(sourceTree.panes.map(ObjectIdentifier.init), sourcePanes.map(ObjectIdentifier.init))
     }
 
     @MainActor

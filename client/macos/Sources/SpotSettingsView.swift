@@ -262,6 +262,10 @@ struct SettingsPaneStylePicker: NSViewRepresentable {
         control.isEnabled = isEnabled
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView control: NSSegmentedControl, context: Context) -> CGSize? {
+        CGSize(width: control.intrinsicContentSize.width, height: 28)
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(picker: self) }
 
     final class Coordinator: NSObject {

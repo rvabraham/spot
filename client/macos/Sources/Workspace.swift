@@ -1418,6 +1418,29 @@ final class Workspace: ObservableObject {
         send("session.move_window", args)
     }
 
+    func canMergeTab(_ id: String) -> Bool {
+        !modifying && currentSession != nil && selection != nil && selection != id
+    }
+
+    func mergeTabIntoCurrent(_ id: String) {
+        guard canMergeTab(id), let session = currentSession, let destination = selection,
+              tabs.contains(where: { $0.id == id }) else { return }
+        let panes = Dictionary(uniqueKeysWithValues: tabs.flatMap(\.panes).map { ($0.id, $0) })
+        modifying = true
+        update(taking: { runtime in
+            _ = try runtime.request("session.merge_window", [
+                "window_id": id, "into_window_id": destination
+            ], sessionID: session)
+            return try runtime.readTabs(session, reusing: panes).tabs
+        }, finish: { [weak self] tabs in
+            guard let self, self.currentSession == session else { return }
+            self.tabs = tabs
+            self.mutedTabs.remove(id)
+            self.unreadTabSessions.removeValue(forKey: id)
+            self.zoom = false
+        })
+    }
+
     var tabDestinations: [WorkspaceSession] {
         guard currentSession != nil, !modifying else { return [] }
         return sessions.filter { $0.id != currentSession }
