@@ -1286,7 +1286,7 @@ struct SpotSettingsView: View {
                                 Text("Regular").tag(false)
                                 Text("Italic").tag(true)
                             }
-                            .labelsHidden()
+                            .labelsHidden().frame(width: 113)
                         }
                         Divider()
                         typographyControl("Font size") {
@@ -1309,9 +1309,10 @@ struct SpotSettingsView: View {
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 14)
-                    .padding(.bottom, 8)
+                    .padding(.top, 10)
+                    .padding(.bottom, 12)
                     terminalSample
+                        .padding(.horizontal, -4)
                         .padding(.bottom, 6)
                 }
                 card { settingsLink("Advanced font settings", to: .advancedFont) }
@@ -1331,7 +1332,7 @@ struct SpotSettingsView: View {
                     }
                     rule
                     toggleRow("Use extended theme palette",
-                              value: scheme == .dark ? $darkExtendedPalette : $lightExtendedPalette)
+                              value: scheme == .dark ? $darkExtendedPalette : $lightExtendedPalette, controlSize: .mini)
                     rule
                     HStack(spacing: 8) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
@@ -2158,8 +2159,9 @@ struct SpotSettingsView: View {
         }
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8).background(sidebarColor, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.09)) }
+        .padding(.vertical, 8).padding(.horizontal, 12)
+        .background(sidebarColor, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.09)) }
     }
 
     private var cursorPreview: some View {
@@ -2186,18 +2188,20 @@ struct SpotSettingsView: View {
         )
         return VStack(spacing: 10) {
             card {
-                terminalSample.padding(.top, 6)
+                terminalSample.padding(.horizontal, -4).padding(.top, 6)
                 row("Character spacing") {
                     HStack(spacing: 4) {
                         Image(systemName: "character.textbox")
                             .foregroundStyle(.secondary).accessibilityHidden(true)
                         TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
-                            .labelsHidden().textFieldStyle(.plain).frame(width: 28)
+                            .labelsHidden().textFieldStyle(.plain).frame(width: 22)
                         Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
                             .labelsHidden().controlSize(.small)
                     }
-                    .padding(.leading, 6)
+                    .padding(.leading, 8)
+                    .frame(height: 24)
                     .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
                     Text("px").foregroundStyle(.secondary)
                 }
                 rule
@@ -2407,20 +2411,21 @@ struct SpotSettingsView: View {
                 .padding(.top, 6)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Tab icons preview")
-                row("Show tab icons") {
+                row("Show tab icons", minHeight: 39) {
                     Slider(value: Binding(get: { Double(tabIconCount) }, set: { tabIconCount = Int($0) }), in: 0...5, step: 1) {
                         Text("Show tab icons")
                     }.labelsHidden().frame(width: 160)
                     Text("\(tabIconCount)").foregroundStyle(.secondary)
                 }
                 rule
-                menu("Use color for tab icons", $tabIconColor, [("Always", ""), ("Never", "never")])
+                menu("Use color for tab icons", $tabIconColor, [("Always", ""), ("Never", "never")], borderless: true)
                 rule
-                menu("Shell icon theme", $shellIconTheme, [("Default", ""), ("Use theme", "themed")])
+                menu("Shell icon theme", $shellIconTheme, [("Default", ""), ("Use theme", "themed")], borderless: true)
             }
         }
         section("Closing tabs") {
-            card { menu("Closing last tab", $lastTabClose, [("Close session", ""), ("Keep session", "keepSession")]) }
+            card { menu("Closing last tab", $lastTabClose, [("Close session", ""), ("Keep session", "keepSession")],
+                        borderless: true) }
             Text("Applies when you close a session’s last tab and when the program in it exits. A kept session stays in the sidebar with no tabs until you open one.")
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2433,23 +2438,28 @@ struct SpotSettingsView: View {
     private func tabIconPreview(_ title: String, selected: Bool) -> some View {
         HStack(spacing: 6) {
             if tabIconCount > 0 {
-                HStack(spacing: -2) {
+                HStack(spacing: -12) {
                     if tabIconCount > 2 {
-                        Circle().fill(tabIconColor == "never" ? Color.secondary : Color.orange)
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(tabIconColor == "never" ? Color.secondary : Color.orange)
+                            .frame(width: 17, height: 16)
                     }
                     if tabIconCount > 1 {
-                        Circle().fill(tabIconColor == "never" ? Color.gray : Color.cyan)
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(tabIconColor == "never" ? Color.gray : Color.cyan)
+                            .frame(width: 17, height: 16)
                     }
-                    Image(systemName: "terminal.fill")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 9))
                         .foregroundStyle(tabIconColor == "never" ? Color.secondary : Color.green)
-                        .padding(2)
-                        .background(.primary.opacity(0.12), in: Circle())
+                        .frame(width: 23, height: 16)
+                        .background(color(dark: (46, 50, 52), light: (223, 226, 230)),
+                                    in: RoundedRectangle(cornerRadius: 5))
                 }
-                .frame(height: 15)
+                .rotation3DEffect(.degrees(10), axis: (x: 0, y: 1, z: 0))
                 .accessibilityHidden(true)
             }
-            Text(title).font(.system(size: 13, weight: .medium))
+            Text(title).font(.system(size: 13))
                 .foregroundStyle(selected ? .primary : .secondary)
         }
         .padding(.horizontal, 10)
