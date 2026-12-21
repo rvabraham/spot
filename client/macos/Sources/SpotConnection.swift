@@ -9,7 +9,7 @@ final class ControlConnection {
     private var pending: [String: (Result<Object, Error>) -> Void] = [:]
     private var disconnect: Error?
 
-    init(path: String) throws {
+    fileprivate init(path: String) throws {
         self.path = path
         socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1")
         try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": 31]))
@@ -89,17 +89,12 @@ final class ControlConnection {
 }
 
 final class LocalSpotServer {
-    let path: String
-    private var directory: URL?
-    private var process: Process?
+    private let path: String
+    private let directory: URL
+    private let process: Process
 
-    init() throws {
-        if let endpoint = ProcessInfo.processInfo.environment["SPOT_SERVER"] {
-            guard endpoint.hasPrefix("unix:///") else { throw SpotError.message("Spot requires a Unix socket endpoint") }
-            path = String(endpoint.dropFirst("unix://".count))
-            return
-        }
-        guard let binary = Bundle.main.url(forResource: "spot", withExtension: nil, subdirectory: "bin") else {
+    init(bundle: Bundle = .main) throws {
+        guard let binary = bundle.url(forResource: "spot", withExtension: nil, subdirectory: "bin") else {
             throw SpotError.message("The Spot app is missing its bundled server")
         }
         var template = Array("/tmp/spot.XXXXXXXX".utf8CString)
@@ -107,18 +102,36 @@ final class LocalSpotServer {
         let directory = URL(fileURLWithPath: String(cString: template))
         self.directory = directory
         path = directory.appendingPathComponent("s").path
+        let home = directory.appendingPathComponent("home", isDirectory: true)
         let process = Process()
         process.executableURL = binary
         process.arguments = ["server", "run", "--listen", "unix://\(path)", "--restore=false"]
+        process.currentDirectoryURL = home
+        process.environment = [
+            "HOME": home.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "SHELL": "/bin/zsh",
+            "TMPDIR": directory.path,
+            "XDG_CONFIG_HOME": home.appendingPathComponent(".config").path,
+            "XDG_DATA_HOME": home.appendingPathComponent(".local/share").path,
+            "XDG_STATE_HOME": home.appendingPathComponent(".local/state").path,
+            "XDG_CACHE_HOME": home.appendingPathComponent(".cache").path
+        ]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.standardError
         self.process = process
-        try process.run()
+        do {
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+            try process.run()
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
     }
 
     func connect() throws -> ControlConnection {
         let deadline = ProcessInfo.processInfo.systemUptime + 8
-        while let process, !FileManager.default.fileExists(atPath: path) {
+        while !FileManager.default.fileExists(atPath: path) {
             guard process.isRunning else { throw SpotError.message("The bundled Spot server exited at startup") }
             guard ProcessInfo.processInfo.systemUptime < deadline else {
                 throw SpotError.message("The bundled Spot server did not create its socket")
@@ -129,8 +142,8 @@ final class LocalSpotServer {
     }
 
     deinit {
-        if let process, process.isRunning { process.terminate() }
-        if let directory { try? FileManager.default.removeItem(at: directory) }
+        if process.isRunning { process.terminate() }
+        try? FileManager.default.removeItem(at: directory)
     }
 }
 
