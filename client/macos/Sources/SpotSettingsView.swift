@@ -1456,8 +1456,10 @@ struct SpotSettingsView: View {
                             .fixedSize()
                     }
                     rule
-                    menu("Toolbar behavior", $toolbarBehavior, [("Always show", ""), ("Show on hover", "onHover")],
-                         roundIndicator: true)
+                    row("Toolbar behavior") {
+                        roundPopUp("Toolbar behavior", $toolbarBehavior,
+                                   [("Always show", ""), ("Show on hover", "onHover")], width: 138)
+                    }
                     rule
                     settingsLink("Customize tabs", to: .customizeTabs)
                 }
@@ -1751,10 +1753,11 @@ struct SpotSettingsView: View {
                                 .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         Spacer()
-                        Grid(horizontalSpacing: 3, verticalSpacing: 13) {
+                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(0..<2) { row in
                                 GridRow {
-                                    ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
+                                    ForEach(0..<3) { column in
+                                        let position = NoticePosition.allCases[row * 3 + column]
                                         Button { noticePosition = position } label: {
                                             Capsule()
                                                 .fill(noticePosition == position ? settingsControlTint : Color.primary.opacity(0.045))
@@ -1762,11 +1765,13 @@ struct SpotSettingsView: View {
                                                     if noticePosition == position {
                                                         Image(systemName: "checkmark")
                                                             .font(.system(size: 7, weight: .semibold))
-                                                            .foregroundStyle(.white)
+                                                            .foregroundStyle(scheme == .dark ? sidebarColor : .white)
                                                     }
                                                 }
                                                 .frame(width: 28, height: 14)
-                                                .frame(width: 34, height: 25)
+                                                .offset(x: CGFloat(column - 1) * 3,
+                                                        y: row == 0 ? -6 : 6)
+                                                .frame(width: 34, height: 27)
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -1776,7 +1781,7 @@ struct SpotSettingsView: View {
                                 }
                             }
                         }
-                        .frame(width: 112)
+                        .frame(width: 112, height: 64)
                         .background(Color(nsColor: .controlBackgroundColor).opacity(0.52), in: RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
                         .accessibilityElement(children: .contain)
@@ -2497,12 +2502,14 @@ struct SpotSettingsView: View {
         let font = options.font(size: fontSize)
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            Text("~/spot").foregroundColor(.blue) + Text(" ⑂ ").foregroundColor(.purple) + Text("main").foregroundColor(.purple)
+            Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
+                + Text(" ⑂ main").foregroundColor(scheme == .dark ? Color(red: 188/255, green: 140/255, blue: 1) : .purple)
                 + Text(" $ swift build && swift test")
-            Text("main.swift:4: ") + Text("warning:").foregroundColor(.orange)
+            Text("main.swift:4: ") + Text("warning:")
+                .foregroundColor(scheme == .dark ? Color(red: 210/255, green: 153/255, blue: 34/255) : .orange)
                 + Text(" 'run() -> Bool' is deprecated")
-            Text("Build complete!").bold().foregroundColor(color(dark: (125, 215, 143), light: (0, 104, 48)))
-                + Text(" (1.24 sec)").italic().foregroundColor(.secondary)
+            Text("Build complete!").bold().foregroundColor(color(dark: (63, 185, 80), light: (0, 104, 48)))
+                + Text(" (1.24 sec)").italic().foregroundColor(settingsFootnoteColor)
         }
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2584,7 +2591,9 @@ struct SpotSettingsView: View {
             }
             card {
                 row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.") {
-                    Button("Add…") { addingFallbackFont = true }
+                    Button { addingFallbackFont = true } label: {
+                        Text("Add…").padding(.horizontal, -2)
+                    }
                         .buttonBorderShape(.capsule)
                         .popover(isPresented: $addingFallbackFont) {
                             ScrollView {
