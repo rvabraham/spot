@@ -3,5 +3,9 @@
 package persist
 
 func OpenState(dir, host, build string) (StateStore, error) {
-	return OpenFixtureStore(dir)
+	store, err := OpenFixtureStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	return store, nil
 }
