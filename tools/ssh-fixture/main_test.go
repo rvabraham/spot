@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +119,78 @@ func TestFixture(t *testing.T) {
 	if conn, err := keyClient.Dial("tcp", ep.Address); err == nil {
 		_ = conn.Close()
 		t.Fatal("fixture allowed an unconfigured target")
+	}
+}
+
+func TestKeyboardInteractive(t *testing.T) {
+	for _, tc := range []struct {
+		name, outcome, secondAnswer string
+		wantError                   string
+	}{
+		{name: "accept", secondAnswer: "123456"},
+		{name: "wrong-answer", secondAnswer: "wrong", wantError: "unable to authenticate"},
+		{name: "reject-valid-answer", outcome: "reject", secondAnswer: "123456", wantError: "unable to authenticate"},
+		{name: "disconnect-after-answer", outcome: "disconnect", secondAnswer: "123456", wantError: "EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			ready := make(chan endpoint, 1)
+			stopped := make(chan error, 1)
+			home := t.TempDir()
+			challenge := &keyboardInteractive{
+				Name: "Fixture sign-in", Instruction: "First instruction.\nSecond instruction.", Outcome: tc.outcome,
+				Prompts: []authPrompt{
+					{Text: "Label: ", Echo: true, Answer: "disposable"},
+					{Text: "Code: ", Echo: false, Answer: "123456"},
+				},
+			}
+			go func() {
+				stopped <- serve(ctx, home, options{User: "fixture", KeyboardInteractive: challenge},
+					func(ep endpoint) error { ready <- ep; return nil })
+			}()
+			defer func() {
+				cancel()
+				if err := <-stopped; err != nil {
+					t.Error(err)
+				}
+			}()
+			var ep endpoint
+			select {
+			case ep = <-ready:
+			case <-time.After(5 * time.Second):
+				t.Fatal("fixture never reported listener readiness")
+			}
+			key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(ep.HostKey))
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			auth := ssh.KeyboardInteractive(func(name, instruction string, prompts []string, echo []bool) ([]string, error) {
+				calls++
+				if name != challenge.Name || instruction != challenge.Instruction ||
+					!reflect.DeepEqual(prompts, []string{"Label: ", "Code: "}) ||
+					!reflect.DeepEqual(echo, []bool{true, false}) {
+					t.Errorf("unexpected keyboard-interactive challenge: %q %q %q %v", name, instruction, prompts, echo)
+				}
+				return []string{"disposable", tc.secondAnswer}, nil
+			})
+			client, err := ssh.Dial("tcp", ep.Address, &ssh.ClientConfig{
+				User: "fixture", Auth: []ssh.AuthMethod{auth}, HostKeyCallback: ssh.FixedHostKey(key), Timeout: 5 * time.Second,
+			})
+			if client != nil {
+				defer client.Close()
+			}
+			if calls != 1 {
+				t.Errorf("got %d challenges, want 1", calls)
+			}
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("got %v, want %q", err, tc.wantError)
+			}
+		})
 	}
 }
 
