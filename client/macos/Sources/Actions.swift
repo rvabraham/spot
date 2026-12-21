@@ -6,7 +6,12 @@ struct ClientAction: Decodable, Identifiable {
     let group: String
 
     var searchAliases: String {
-        id == "session.undo_close" ? "reopen last pane reopen last tab" : ""
+        switch id {
+        case "session.undo_close": "reopen last pane reopen last tab"
+        case "client.setting.interface.pane_padding.vertical": "change vertical padding"
+        case "client.setting.interface.pane_padding.horizontal": "change horizontal padding"
+        default: ""
+        }
     }
 
     func matches(_ terms: [Substring]) -> Bool {
@@ -19,8 +24,9 @@ struct DefaultShortcut: Decodable {
     let chord: String
     let action: String
     let evidence: String
+    var slot: Int? = nil
 
-    var preferenceID: String { "\(action):\(chord)" }
+    var preferenceID: String { "\(action):\(slot.map { "#\($0)" } ?? chord)" }
 }
 
 enum ShortcutPreferences {
@@ -38,6 +44,26 @@ enum ShortcutPreferences {
 
     static func editableBinding(for action: String) -> DefaultShortcut {
         recordable.first { $0.action == action } ?? DefaultShortcut(chord: "", action: action, evidence: "Palette")
+    }
+
+    static func editorBindings(for action: String, overrides: [String: String]) -> [DefaultShortcut] {
+        let standard = recordable.filter { $0.action == action }
+        let prefix = "\(action):#"
+        let slots = overrides.keys.filter { $0.hasPrefix(prefix) }.compactMap { Int($0.dropFirst(prefix.count)) }.sorted()
+        let legacy = standard.isEmpty && overrides["\(action):"] != nil ? [editableBinding(for: action)] : []
+        return standard + legacy + slots.map { DefaultShortcut(chord: "", action: action, evidence: "Palette", slot: $0) }
+    }
+
+    static func add(_ chord: String, for action: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !chord.isEmpty else { return false }
+        let existing = editorBindings(for: action, overrides: overrides(from: defaults.data(forKey: key)))
+        let slot = (existing.compactMap(\.slot).max() ?? 0) + 1
+        return record(chord, for: DefaultShortcut(chord: "", action: action, evidence: "Palette", slot: slot), defaults: defaults)
+    }
+
+    static func reset(_ action: String, defaults: UserDefaults = .standard) {
+        let values = overrides(from: defaults.data(forKey: key)).filter { !$0.key.hasPrefix("\(action):") }
+        defaults.set(try? JSONEncoder().encode(values), forKey: key)
     }
 
     static func overrides(from data: Data?) -> [String: String] {
@@ -63,10 +89,18 @@ enum ShortcutPreferences {
     static func bindings(for chord: String, defaults: UserDefaults = .standard) -> [DefaultShortcut] {
         let overrides = overrides(from: defaults.data(forKey: key))
         guard !chord.isEmpty else { return [] }
-        let known = Set(recordable.map(\.action))
-        let custom = ActionCatalog.actions.filter { !known.contains($0.id) && overrides["\($0.id):"] != nil }
-            .map { editableBinding(for: $0.id) }
-        return (recordable + custom).filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
+        let defaultsMatching = recordable.filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
+        let custom = overrides.compactMap { key, value -> DefaultShortcut? in
+            guard value == chord, let separator = key.lastIndex(of: ":") else { return nil }
+            let action = String(key[..<separator])
+            let suffix = key[key.index(after: separator)...]
+            if let first = suffix.first, first == "#", let slot = Int(suffix.dropFirst()) {
+                return DefaultShortcut(chord: "", action: action, evidence: "Palette", slot: slot)
+            }
+            if suffix.isEmpty, !recordable.contains(where: { $0.action == action }) { return editableBinding(for: action) }
+            return nil
+        }
+        return defaultsMatching + custom
     }
 }
 
@@ -123,6 +157,7 @@ enum ActionCatalog {
 
     static func display(_ chord: String) -> String {
         let symbols = ["alt": "⌥", "cmd": "⌘", "ctrl": "⌃", "shift": "⇧", "enter": "↩",
+                       "pageup": "⇞", "pagedown": "⇟", "home": "↖", "end": "↘",
                        "left": "←", "right": "→", "up": "↑", "down": "↓", "tab": "⇥", "backspace": "⌫"]
         return chord.split(separator: "+").map { symbols[String($0)] ?? $0.uppercased() }.joined()
     }

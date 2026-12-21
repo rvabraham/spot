@@ -274,6 +274,21 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).map(\.action), ["session.switch"])
         XCTAssertTrue(ShortcutPreferences.record(binding.chord, for: binding, defaults: defaults))
         XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).isEmpty)
+
+        let action = "client.sidebar.activity.by_priority"
+        for chord in ["pageup", "pagedown", "home", "end", "ctrl+j", "ctrl+k"] {
+            XCTAssertTrue(ShortcutPreferences.add(chord, for: action, defaults: defaults))
+            XCTAssertEqual(ShortcutPreferences.bindings(for: chord, defaults: defaults).map(\.action), [action])
+        }
+        let removed = try XCTUnwrap(ShortcutPreferences.bindings(for: "ctrl+k", defaults: defaults).first)
+        XCTAssertTrue(ShortcutPreferences.record("", for: removed, defaults: defaults))
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+k", defaults: defaults).isEmpty)
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+j", defaults: defaults).map(\.action), [action])
+        ShortcutPreferences.reset(action, defaults: defaults)
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "pageup", defaults: defaults).isEmpty)
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+j", defaults: defaults).isEmpty)
+        let padding = try XCTUnwrap(ActionCatalog.actions.first { $0.id == "client.setting.interface.pane_padding.vertical" })
+        XCTAssertTrue(padding.matches("Change Vertical Padding".split(separator: " ")))
     }
 
     func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {

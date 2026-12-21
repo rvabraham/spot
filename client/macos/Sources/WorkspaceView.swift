@@ -238,7 +238,6 @@ struct WorkspaceView: View {
                         return nil
                     }
                     if workspace.palette {
-                        if event.keyCode == 53 { workspace.palette = false; return nil }
                         guard let chord = ActionCatalog.chord(event),
                               ShortcutPreferences.bindings(for: chord).contains(where: { $0.action == "client.palette.toggle" })
                         else { return event }
@@ -1078,6 +1077,9 @@ struct ActionPalette: View {
     @State private var inputAction: ClientAction?
     @State private var inputValue = ""
     @State private var editingShortcut: ClientAction?
+    @State private var choosingShortcut = false
+    @State private var previousQuery = ""
+    @State private var selectedBinding: String?
     @State private var recordingShortcut = false
     @State private var shortcutConflict = false
     @State private var paletteMonitor: Any?
@@ -1094,7 +1096,7 @@ struct ActionPalette: View {
     private var rows: [ClientAction] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         let matches = ActionCatalog.actions.filter { action in
-            workspace.supports(action.id) && action.matches(terms)
+            (action.id == "client.shortcuts.edit" ? !choosingShortcut : workspace.supports(action.id)) && action.matches(terms)
         }
         guard terms.isEmpty else { return matches }
         let suggested = Self.suggested.compactMap { id in matches.first { $0.id == id } }
@@ -1164,24 +1166,22 @@ struct ActionPalette: View {
         .onAppear {
             searchFocused = true
             paletteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard let window = workspace.window, window === event.window, workspace.sshChallenge == nil,
-                      inputAction == nil else { return event }
-                let chord = ActionCatalog.chord(event)
-                if let editingShortcut, recordingShortcut {
-                    if event.keyCode == 53 { recordingShortcut = false; return nil }
-                    guard !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-                          let chord else { return nil }
-                    let global = UserDefaults.standard.data(forKey: QuickTerminalShortcut.preferenceKey)
-                        .flatMap(QuickTerminalShortcut.decode)
-                    shortcutConflict = global?.chord == chord || !ShortcutPreferences.record(
-                        chord, for: ShortcutPreferences.editableBinding(for: editingShortcut.id)
-                    )
-                    if !shortcutConflict { recordingShortcut = false }
+                guard let window = workspace.window, window === event.window else { return event }
+                if event.keyCode == 53 {
+                    if recordingShortcut { recordingShortcut = false }
+                    else if editingShortcut != nil { closeShortcutEditor() }
+                    else if choosingShortcut { choosingShortcut = false; query = previousQuery }
+                    else if inputAction != nil { inputAction = nil; searchFocused = true }
+                    else { workspace.palette = false }
                     return nil
                 }
-                guard editingShortcut == nil else { return event }
-                if chord == "cmd+enter", rows.indices.contains(index) {
-                    editingShortcut = rows[index]
+                guard workspace.sshChallenge == nil, inputAction == nil else { return event }
+                let chord = ActionCatalog.chord(event)
+                if let editingShortcut {
+                    return handleShortcutEditor(chord, action: editingShortcut) ? nil : event
+                }
+                if chord == "cmd+enter", rows.indices.contains(index), rows[index].id != "client.shortcuts.edit" {
+                    openShortcutEditor(rows[index])
                     return nil
                 }
                 if let next = Self.moveSelection(from: index, chord: chord, count: rows.count) {
@@ -1199,17 +1199,30 @@ struct ActionPalette: View {
     }
 
     private func shortcutEditor(_ action: ClientAction) -> some View {
-        let binding = ShortcutPreferences.editableBinding(for: action.id)
-        let chord = ShortcutPreferences.overrides(from: shortcutOverrides)[binding.preferenceID] ?? binding.chord
+        let bindings = currentBindings(for: action.id)
         return VStack(alignment: .leading, spacing: 8) {
             Text(action.title).font(.headline)
-            Text(recordingShortcut ? "Press a shortcut" : chord.isEmpty ? "No shortcut yet" : ActionCatalog.display(chord))
+            if recordingShortcut { Text("Press a shortcut") }
+            else if bindings.isEmpty { Text("No shortcut yet") }
+            ForEach(bindings, id: \.preferenceID) { binding in
+                let chord = ShortcutPreferences.chord(for: binding)
+                Button { _ = ShortcutPreferences.record("", for: binding) } label: {
+                    Label(ActionCatalog.display(chord), systemImage: "minus.circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(4)
+                        .background(selectedBinding == binding.preferenceID ? Color.accentColor.opacity(0.3) : .clear)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(ActionCatalog.display(chord))")
+                .accessibilityAddTraits(selectedBinding == binding.preferenceID ? .isSelected : [])
+            }
             if shortcutConflict { Text("That shortcut is already assigned.").foregroundStyle(.secondary) }
             HStack {
-                Button("Back") { editingShortcut = nil; recordingShortcut = false; searchFocused = true }
+                Button("Back", action: closeShortcutEditor)
                 Spacer()
                 Button("Reset to Default") {
-                    _ = ShortcutPreferences.record(binding.chord, for: binding)
+                    ShortcutPreferences.reset(action.id)
+                    selectedBinding = nil
                     recordingShortcut = false
                     shortcutConflict = false
                 }
@@ -1217,6 +1230,49 @@ struct ActionPalette: View {
             }
         }
         .padding(12)
+    }
+
+    private func currentBindings(for action: String) -> [DefaultShortcut] {
+        let values = ShortcutPreferences.overrides(from: shortcutOverrides)
+        return ShortcutPreferences.editorBindings(for: action, overrides: values)
+            .filter { !(values[$0.preferenceID] ?? $0.chord).isEmpty }
+    }
+
+    private func handleShortcutEditor(_ chord: String?, action: ClientAction) -> Bool {
+        if recordingShortcut {
+            guard let chord else { return true }
+            let global = UserDefaults.standard.data(forKey: QuickTerminalShortcut.preferenceKey)
+                .flatMap(QuickTerminalShortcut.decode)
+            shortcutConflict = global?.chord == chord || !ShortcutPreferences.add(chord, for: action.id)
+            if !shortcutConflict { recordingShortcut = false }
+            return true
+        }
+        let bindings = currentBindings(for: action.id)
+        switch chord {
+        case "left": closeShortcutEditor()
+        case "up", "down":
+            let delta = chord == "up" ? -1 : 1
+            selectedBinding = ActivityView.move(selectedBinding, by: delta, in: bindings.map(\.preferenceID))
+        case "backspace":
+            if let binding = bindings.first(where: { $0.preferenceID == selectedBinding }) ?? bindings.first {
+                _ = ShortcutPreferences.record("", for: binding)
+                selectedBinding = nil
+            }
+        default: return false
+        }
+        return true
+    }
+
+    private func openShortcutEditor(_ action: ClientAction) {
+        editingShortcut = action
+        selectedBinding = currentBindings(for: action.id).first?.preferenceID
+        shortcutConflict = false
+    }
+
+    private func closeShortcutEditor() {
+        editingShortcut = nil
+        recordingShortcut = false
+        searchFocused = true
     }
 
     static func moveSelection(from index: Int, chord: String?, count: Int) -> Int? {
@@ -1296,7 +1352,14 @@ struct ActionPalette: View {
     }
 
     private func activate(_ action: ClientAction) {
-        if PaletteInput.actions[action.id] != nil {
+        if action.id == "client.shortcuts.edit" {
+            previousQuery = query
+            choosingShortcut = true
+            query = ""
+            searchFocused = true
+        } else if choosingShortcut {
+            openShortcutEditor(action)
+        } else if PaletteInput.actions[action.id] != nil {
             inputValue = ""
             inputAction = action
             searchFocused = true
