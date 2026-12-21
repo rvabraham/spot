@@ -242,6 +242,11 @@ final class Workspace: ObservableObject {
         guard tabs.isEmpty, let currentSession else { return nil }
         return sessions.first { $0.id == currentSession }?.title
     }
+    var windowTitle: String {
+        let sessionTitle = sessions.first { $0.id == currentSession }?.title
+        if let tab, let sessionTitle { return "\(tab.title) - \(sessionTitle)" }
+        return tab?.title ?? sessionTitle ?? "Spot"
+    }
     @Published var sessionPicker = false
     @Published var sessionPickerPage: SessionPickerPage = .sessions
     @Published var sessionPickerDraft = ""

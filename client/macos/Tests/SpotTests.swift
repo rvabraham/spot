@@ -2137,6 +2137,12 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testPaletteRenamesSessionTabAndPaneOnPrivateServer() throws {
         let workspace = Workspace(bundle: try appBundle())
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: WorkspaceView(workspace: workspace))
+        window.orderBack(nil)
+        defer { window.close() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2145,7 +2151,6 @@ final class SpotTests: XCTestCase {
             XCTAssertNil(workspace.failure)
             XCTAssertTrue(predicate())
         }
-        workspace.start()
         waitFor { workspace.activePane != nil }
         let session = try XCTUnwrap(workspace.currentSession)
         waitFor { workspace.sessions.contains { $0.id == session } }
@@ -2178,11 +2183,13 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.sessions.first { $0.id == session }?.label, "Build session")
         XCTAssertEqual(workspace.tab?.title, "Build tab")
         XCTAssertEqual(workspace.activePane?.title, "Build pane")
+        waitFor { window.title == "Build tab - Build session" }
         let tab = try XCTUnwrap(workspace.tab)
         workspace.beginTabRename(tab, inline: true)
         XCTAssertTrue(workspace.rename?.inline == true && workspace.rename?.editsTab(tab.id) == true)
         workspace.submitRename(restoringDefault: true)
         waitFor { workspace.tab?.title == "zsh ~" }
+        waitFor { window.title == "zsh ~ - Build session" }
         creditPaletteEffects("session.rename", "client.tab.rename", "pane.rename")
     }
 
