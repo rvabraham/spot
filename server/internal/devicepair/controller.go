@@ -37,10 +37,10 @@ type Device struct {
 }
 
 type State struct {
-	Key     key.NodePrivate
-	PSK     tailcat.PresharedKey
-	Region  tailcfg.DERPRegionID
-	Devices []Device
+	Key         key.NodePrivate
+	PSK         tailcat.PresharedKey
+	RelayRegion *tailcfg.DERPRegion
+	Devices     []Device
 }
 
 type request struct {
@@ -110,7 +110,7 @@ func (c *Controller) startLocked() error {
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	tc := &tailcat.Server{
-		Key: c.state.Key, PresharedKey: c.state.PSK, RegionID: c.state.Region,
+		Key: c.state.Key, PresharedKey: c.state.PSK, Region: c.state.RelayRegion,
 		Logf: func(string, ...any) {},
 		AllowClient: func(peer key.NodePublic) bool {
 			c.mu.Lock()
@@ -129,11 +129,12 @@ func (c *Controller) startLocked() error {
 	}
 	info, err := tailcat.ParseAddr(tc.TailcatAddr())
 	if err == nil {
-		c.state.Region = info.RegionID
-		if c.state.Region <= 0 && len(info.Region) > 0 {
-			c.state.Region = info.Region[0].RegionID
+		if len(info.Region) == 0 {
+			err = errors.New("pairing transport did not provide a relay region")
+		} else {
+			c.state.RelayRegion = info.Region[0]
+			err = writePrivate(c.path, &c.state)
 		}
-		err = writePrivate(c.path, &c.state)
 	}
 	if err != nil {
 		cancel()
