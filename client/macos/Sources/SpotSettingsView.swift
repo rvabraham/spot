@@ -2902,7 +2902,8 @@ struct SpotSettingsView: View {
         let ringTint = Color(nsColor: SettingsTheme.color(dark ? 0x2b83ff : 0x0061f6))
         let promptAccent = themePreviewAccent(theme.previewPromptAccent)
         let isDefault = theme.id == (dark ? SettingsTheme.dark.first?.id : SettingsTheme.light.first?.id)
-        let cursorAccent = isDefault ? ringTint : themePreviewAccent(theme.previewCursorAccent)
+        let cursorAccent = isDefault && dark ? Color(nsColor: SettingsTheme.color(0x2580ff))
+            : isDefault ? ringTint : themePreviewAccent(theme.previewCursorAccent)
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 13) {
@@ -2920,8 +2921,8 @@ struct SpotSettingsView: View {
                             .fill(cursorAccent)
                             .frame(width: 12, height: 22)
                             .overlay(alignment: .bottom) {
-                                Capsule().fill(.white.opacity(0.8))
-                                    .frame(width: 6, height: 1).padding(.bottom, 3)
+                                Capsule().fill(dark && !isDefault ? background : .white.opacity(0.8))
+                                    .frame(width: 6, height: 1).padding(.bottom, 2.5)
                             }
                     }
                     .padding(.leading, 5).padding(.trailing, 9)
