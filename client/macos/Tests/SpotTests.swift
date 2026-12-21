@@ -227,19 +227,54 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.localServerStatus?.pid, oldPID)
         XCTAssertThrowsError(try versions.stageDownloaded(versions.bundledHelper))
         var starts = 0
-        let (value, error) = try versions.switchTo(staged, stop: {}, start: {
+        XCTAssertThrowsError(try versions.switchTo(staged, stop: {}, start: {
             starts += 1
-            if starts == 1 { throw SpotError.message("startup failed") }
-            return starts
-        })
-        XCTAssertEqual(value, 2)
-        XCTAssertEqual(error?.localizedDescription, "startup failed")
+            throw SpotError.message("startup failed")
+        })) {
+            XCTAssertEqual($0.localizedDescription, "startup failed")
+        }
+        XCTAssertEqual(starts, 1)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: current.path), staged)
         workspace.useBundledServer()
         waitFor { workspace.localServerStatus?.pid != oldPID }
         XCTAssertNotNil(workspace.localServerStatus)
         XCTAssertEqual(workspace.currentSession, session)
         XCTAssertEqual(workspace.activePane?.id, pane)
+    }
+
+    @MainActor
+    func testFailedServerStartupRetriesSelectionAndOnlyExplicitlyUsesBundledServer() throws {
+        let bundle = try appBundle()
+        let root = URL(fileURLWithPath: "/tmp/spot-upd-" + UUID().uuidString.prefix(8))
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let versions = ServerVersions(directory: root.appendingPathComponent("Versions"),
+                                     bundledHelper: ServerVersions.bundledHelper(in: bundle))
+        let bundled = try versions.stageBundled()
+        let selected = "download-1.1.0-preview.1"
+        let current = versions.directory.appendingPathComponent("Current")
+        try files.createSymbolicLink(atPath: current.path, withDestinationPath: selected)
+
+        let workspace = Workspace(bundle: bundle, serverRoot: root)
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.serverStartupFailure != nil }
+        XCTAssertNil(workspace.activePane)
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: current.path), selected)
+        workspace.retryServerStartup()
+        waitFor { workspace.serverStartupFailure != nil }
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: current.path), selected)
+
+        workspace.useBundledServer()
+        waitFor { workspace.activePane != nil }
+        XCTAssertNil(workspace.serverStartupFailure)
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: current.path), bundled)
     }
 
     @MainActor
