@@ -1005,6 +1005,11 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.perform("session.refresh"))
         waitFor { workspace.sessions.contains { $0.id == id && $0.label == "External session" } }
         creditPaletteEffects("session.refresh")
+
+        workspace.showSessionPicker()
+        workspace.newSession(label: "Picker session")
+        waitFor { workspace.sessions.contains { $0.id == workspace.currentSession && $0.label == "Picker session" } }
+        XCTAssertFalse(workspace.sessionPicker)
     }
 
     @MainActor
