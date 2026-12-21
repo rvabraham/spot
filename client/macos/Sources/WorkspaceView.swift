@@ -1000,6 +1000,7 @@ struct SessionPickerView: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
+    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
 
     static func panelFrame(in window: CGRect) -> CGRect {
         CGRect(x: window.minX + 82, y: window.maxY - 43 - 377, width: 194, height: 377)
@@ -1009,6 +1010,12 @@ struct SessionPickerView: View {
 
     private var matches: [WorkspaceSession] {
         workspace.sessions.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var panelFill: [Color] {
+        if scheme == .light { return [Color(white: 0.97)] }
+        let colors: [UInt32] = interfaceStyle.isGlass ? [0x202328, 0x17191e] : [0x1e2023]
+        return colors.map { Color(nsColor: SettingsTheme.color($0)) }
     }
 
     var body: some View {
@@ -1031,7 +1038,8 @@ struct SessionPickerView: View {
         .font(.system(size: 12))
         .padding(5)
         .frame(width: 194, height: 377)
-        .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.97), in: RoundedRectangle(cornerRadius: 10))
+        .background(LinearGradient(colors: panelFill, startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
     }
 
