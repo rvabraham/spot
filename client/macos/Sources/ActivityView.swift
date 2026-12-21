@@ -14,6 +14,12 @@ struct TerminalActivity: Identifiable {
     let message: String?
 
     var id: String { "\(session)/\(block)/\(recordID)" }
+    func matches(_ filter: String) -> Bool {
+        filter.split(whereSeparator: \.isWhitespace).allSatisfy {
+            "\(title) \(state) \(message ?? "")".localizedCaseInsensitiveContains(String($0))
+        }
+    }
+
     var priority: Int {
         switch state {
         case "error", "blocked": 0
@@ -38,15 +44,18 @@ struct ActivityView: View {
     let activity: [TerminalActivity]
     let sessions: [WorkspaceSession]
     @Binding var grouping: ActivityGrouping
+    @State private var filter = ""
+    @FocusState private var filterFocused: Bool
+
+    private var filteredActivity: [TerminalActivity] { activity.filter { $0.matches(filter) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Activity").font(.headline).accessibilityAddTraits(.isHeader)
-            Picker("Group by", selection: $grouping) {
-                ForEach(ActivityGrouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            if activity.isEmpty {
-                Text("No Activity").foregroundStyle(.secondary)
+        VStack(spacing: 4) {
+            if filteredActivity.isEmpty {
+                Text(activity.isEmpty ? "No processes are reporting activity" : "No matching processes")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
@@ -64,21 +73,45 @@ struct ActivityView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                Menu {
+                    Picker("Group by", selection: $grouping) {
+                        ForEach(ActivityGrouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                }
+                .accessibilityLabel("Group by")
+                .menuIndicator(.hidden)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                TextField("Filter", text: $filter)
+                    .textFieldStyle(.plain)
+                    .focused($filterFocused)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .background(.primary.opacity(0.08), in: Capsule())
         }
-        .padding(10)
-        .frame(width: 220)
+        .padding(5)
+        .frame(width: 300, height: 141)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
+        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) }
+        .shadow(radius: 4, y: 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Activity")
+        .onAppear { filterFocused = true }
     }
 
     private var groups: [(key: String, title: String, items: [TerminalActivity])] {
         switch grouping {
         case .session:
-            let bySession = Dictionary(grouping: activity, by: \.session)
+            let bySession = Dictionary(grouping: filteredActivity, by: \.session)
             return bySession.keys.sorted().map { id in
                 (id, sessions.first { $0.id == id }?.title ?? "Session", bySession[id] ?? [])
             }
         case .priority:
-            let byState = Dictionary(grouping: activity, by: \.state)
+            let byState = Dictionary(grouping: filteredActivity, by: \.state)
             return byState.values.sorted { lhs, rhs in
                 (lhs[0].priority, lhs[0].state) < (rhs[0].priority, rhs[0].state)
             }.map { ($0[0].state, $0[0].state.capitalized, $0) }
