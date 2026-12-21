@@ -274,9 +274,9 @@ final class PlatformRenderView: NSView {
 
     private var font: NSFont { fontOptions.font(size: fontSize) }
     private func cellPixels(scale: CGFloat) -> CGSize {
-        let advance = TerminalFontOptions.cellAdvance(for: font)
-        let adjustment = characterSpacingUnit.adjustment(characterSpacing, advance: advance)
-        return CGSize(width: max(1, ((advance + adjustment) * scale).rounded()),
+        let width = TerminalFontOptions.cellWidth(advance: TerminalFontOptions.cellAdvance(for: font),
+                                                  spacing: characterSpacing, unit: characterSpacingUnit, scale: scale)
+        return CGSize(width: width,
                       height: (fontOptions.lineHeight(size: fontSize, percent: lineHeight) * scale).rounded())
     }
 

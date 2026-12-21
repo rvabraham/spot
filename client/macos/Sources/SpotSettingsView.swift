@@ -2790,8 +2790,9 @@ struct SpotSettingsView: View {
     private var terminalSample: some View {
         let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
         let font = options.font(size: fontSize)
-        let spacing = characterSpacingUnit.adjustment(CGFloat(Int(characterSpacing) ?? 0),
-                                                      advance: TerminalFontOptions.cellAdvance(for: font))
+        let advance = TerminalFontOptions.cellAdvance(for: font)
+        let spacing = TerminalFontOptions.cellWidth(advance: advance, spacing: CGFloat(Int(characterSpacing) ?? 0),
+                                                    unit: characterSpacingUnit, scale: 1) - advance
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
             (Text("~/app").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
@@ -2812,6 +2813,8 @@ struct SpotSettingsView: View {
         .padding(.vertical, 8).padding(.horizontal, 12)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 9))
         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.09)) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Typography preview: regular, bold, and italic terminal text.")
     }
 
     private var selectionPreview: some View {
@@ -2918,6 +2921,7 @@ struct SpotSettingsView: View {
                             .accessibilityHidden(true)
                             TextField(spacingLabel, value: spacing, format: .number)
                                 .labelsHidden().textFieldStyle(.plain).frame(width: 28)
+                                .offset(x: -1)
                                 .accessibilityLabel(spacingLabel)
                             Stepper(spacingLabel, value: spacing, in: characterSpacingUnit.range)
                                 .labelsHidden().controlSize(.mini)

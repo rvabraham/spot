@@ -1482,6 +1482,12 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertGreaterThan(options.lineHeight(size: 14, percent: 125), options.lineHeight(size: 14, percent: 100))
     }
 
+    func testTerminalCellWidthRoundsAfterApplyingCharacterSpacing() {
+        XCTAssertEqual(TerminalFontOptions.cellWidth(advance: 7.22, spacing: 0, unit: .pixels, scale: 1), 7)
+        XCTAssertEqual(TerminalFontOptions.cellWidth(advance: 7.22, spacing: 25, unit: .percent, scale: 2), 18)
+        XCTAssertEqual(TerminalFontOptions.cellWidth(advance: 7.22, spacing: -100, unit: .percent, scale: 1), 1)
+    }
+
     func testTerminalBoldUsesExplicitFaceAndDoesNotIncreaseBoldBase() throws {
         let face = try XCTUnwrap(NSFont(name: "Menlo-Bold", size: 14))
         XCTAssertEqual(TerminalFontOptions(fontName: "Menlo-Regular", boldFace: face.fontName)
