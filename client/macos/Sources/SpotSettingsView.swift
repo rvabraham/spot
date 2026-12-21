@@ -2081,12 +2081,23 @@ struct SpotSettingsView: View {
     @ViewBuilder private var tabsSettings: some View {
         section("Tab icons") {
             card {
-                HStack {
-                    Label("Feature work", systemImage: "terminal.fill").padding(6).background(.quaternary, in: Capsule())
-                    Label("Code review", systemImage: "terminal.fill")
+                HStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        tabIconPreview("Feature work", selected: true)
+                        tabIconPreview("Code review", selected: false)
+                    }
+                    .padding(2)
+                    .background(.primary.opacity(0.08), in: Capsule())
                     Spacer()
                 }
-                .font(.callout).padding(8).background(background, in: RoundedRectangle(cornerRadius: 8)).padding(.top, 6)
+                .padding(.horizontal, 12)
+                .frame(height: 54)
+                .background(background, in: RoundedRectangle(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.07)) }
+                .padding(.horizontal, -4)
+                .padding(.top, 6)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Tab icons preview")
                 row("Show tab icons") {
                     Slider(value: Binding(get: { Double(tabIconCount) }, set: { tabIconCount = Int($0) }), in: 0...5, step: 1) {
                         Text("Show tab icons")
@@ -2101,10 +2112,38 @@ struct SpotSettingsView: View {
         }
         section("Closing tabs") {
             card { menu("Closing last tab", $lastTabClose, [("Close session", ""), ("Keep session", "keepSession")]) }
-            Text("Applies when you close a session’s last tab and when the program in it exits.")
-                .font(.caption).foregroundStyle(.secondary).padding(.leading, 10)
+            Text("Applies when you close a session’s last tab and when the program in it exits. A kept session stays in the sidebar with no tabs until you open one.")
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
+                .fixedSize(horizontal: false, vertical: true)
         }
         section("Horizontal tab behavior") { card { toggleRow("Tabs fill available space", value: $fillTabs) } }
+    }
+
+    private func tabIconPreview(_ title: String, selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            if tabIconCount > 0 {
+                HStack(spacing: -2) {
+                    if tabIconCount > 2 {
+                        Circle().fill(tabIconColor == "never" ? Color.secondary : Color.orange)
+                    }
+                    if tabIconCount > 1 {
+                        Circle().fill(tabIconColor == "never" ? Color.gray : Color.cyan)
+                    }
+                    Image(systemName: "terminal.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(tabIconColor == "never" ? Color.secondary : Color.green)
+                        .padding(2)
+                        .background(.primary.opacity(0.12), in: Circle())
+                }
+                .frame(height: 15)
+                .accessibilityHidden(true)
+            }
+            Text(title).font(.system(size: 13, weight: .medium))
+                .foregroundStyle(selected ? .primary : .secondary)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 29)
+        .background(Color.primary.opacity(selected ? 0.09 : 0), in: Capsule())
     }
 
     private var integrationsSettings: some View {
