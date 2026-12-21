@@ -28,7 +28,7 @@ const Revision = 31
 const maxControlBytes = 1 << 20
 
 func isLocalControl(ctx context.Context) bool {
-	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok && p.Kind == "anonymous" {
+	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok && (p.Kind == "anonymous" || p.Kind == "tailscale") {
 		return false
 	}
 	addr, _ := ctx.Value(http.LocalAddrContextKey).(net.Addr)
@@ -397,8 +397,19 @@ func OpenControl(ctx context.Context, url string, headers http.Header) (*Control
 }
 
 func openControl(ctx context.Context, url string, options *websocket.DialOptions) (*ControlClient, error) {
-	conn, _, err := websocket.Dial(ctx, url, options)
+	conn, resp, err := websocket.Dial(ctx, url, options)
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusForbidden && resp.Header.Get("Content-Type") == "application/json" {
+				var refusal struct {
+					Error string `json:"error"`
+				}
+				if json.NewDecoder(resp.Body).Decode(&refusal) == nil && refusal.Error != "" {
+					return nil, &controlHandshakeRefusal{reason: refusal.Error, err: err}
+				}
+			}
+		}
 		return nil, err
 	}
 	ok := false

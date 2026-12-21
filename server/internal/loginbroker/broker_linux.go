@@ -2,6 +2,7 @@ package loginbroker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,6 +26,7 @@ import (
 )
 
 type peerKey struct{}
+type listenerModeKey struct{}
 
 func peerUID(conn net.Conn) (uint32, error) {
 	c, ok := conn.(*net.UnixConn)
@@ -71,16 +73,26 @@ func trustedPath(path string) error {
 type activeRequest struct {
 	name                  string
 	callerUID, accountUID int
+	identity              TailnetIdentity
 	cancel                context.CancelFunc
 }
 
+func (r *activeRequest) allowed(p policy) bool {
+	if r.identity.Listener != "" {
+		return p.allowsIdentified(r.name, r.accountUID, r.identity.selectors())
+	}
+	return p.allows(r.name, r.callerUID, r.accountUID)
+}
+
 type broker struct {
-	opts   Options
-	log    *slog.Logger
-	mu     sync.Mutex
-	policy policy
-	active map[*activeRequest]struct{}
-	start  sync.Mutex
+	opts       Options
+	log        *slog.Logger
+	mu         sync.Mutex
+	policy     policy
+	active     map[*activeRequest]struct{}
+	start      sync.Mutex
+	tailnet    *tailnet
+	tailStatus tailnetStatus
 }
 
 func listenRootUnix(endpoint localendpoint.Endpoint, activate bool) (net.Listener, error) {
@@ -145,8 +157,41 @@ func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if err := trustedPath(state); err != nil {
 		return err
 	}
-	listeners := make([]net.Listener, 0, 1+len(opts.ExtraListeners))
+	listeners := make(map[net.Listener]string, 1+len(opts.ExtraListeners))
+	b := &broker{opts: opts, log: log, policy: p, active: make(map[*activeRequest]struct{})}
 	for i, address := range append([]string{"unix://" + opts.Socket}, opts.ExtraListeners...) {
+		mode, target, _ := strings.Cut(address, "://")
+		if mode == "tailnet" || mode == "tailnet-serve" {
+			if b.tailnet == nil {
+				b.tailnet, b.tailStatus, err = openTailnet(ctx, opts.TailscaledSocket)
+				if err != nil {
+					return fmt.Errorf("binding listener %d: %w", i, err)
+				}
+				defer b.tailnet.client.CloseIdleConnections()
+			}
+			if mode == "tailnet" {
+				addrs, err := b.tailStatus.bindAddresses(target)
+				if err != nil {
+					return fmt.Errorf("invalid --extra-listen %q: %w", address, err)
+				}
+				for _, addr := range addrs {
+					ln, err := listenTailnet(ctx, addr)
+					if err != nil {
+						return fmt.Errorf("binding tailnet listener: %w", err)
+					}
+					defer ln.Close()
+					listeners[ln] = mode
+				}
+			} else {
+				ln, err := listenServeSocket(target, b.tailnet.uid)
+				if err != nil {
+					return fmt.Errorf("binding listener %d: %w", i, err)
+				}
+				defer ln.Close()
+				listeners[ln] = mode
+			}
+			continue
+		}
 		if host, ok := strings.CutPrefix(address, "http://"); ok && i > 0 {
 			if !opts.AllowAnonymous {
 				return errors.New("plain HTTP listeners require --allow-anonymous")
@@ -156,7 +201,7 @@ func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 				return err
 			}
 			defer ln.Close()
-			listeners = append(listeners, ln)
+			listeners[ln] = "http"
 			continue
 		}
 		endpoint, err := localendpoint.Parse(address)
@@ -168,11 +213,12 @@ func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 			return err
 		}
 		defer ln.Close()
-		listeners = append(listeners, ln)
+		listeners[ln] = "unix"
 	}
-	b := &broker{opts: opts, log: log, policy: p, active: make(map[*activeRequest]struct{})}
 	srv := &http.Server{Handler: b, ReadHeaderTimeout: 5 * time.Second,
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		BaseContext: func(ln net.Listener) context.Context {
+			return context.WithValue(ctx, listenerModeKey{}, listeners[ln])
+		},
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			if uid, err := peerUID(c); err == nil {
 				return context.WithValue(ctx, peerKey{}, int(uid))
@@ -188,7 +234,7 @@ func Run(ctx context.Context, opts Options, log *slog.Logger) error {
 	signal.Notify(hup, unix.SIGHUP)
 	defer signal.Stop(hup)
 	result := make(chan error, len(listeners))
-	for _, ln := range listeners {
+	for ln := range listeners {
 		go func() { result <- srv.Serve(ln) }()
 	}
 	if err := localendpoint.NotifyReady(); err != nil {
@@ -220,7 +266,7 @@ func (b *broker) reload() error {
 	defer b.mu.Unlock()
 	b.policy = next
 	for request := range b.active {
-		if !next.allows(request.name, request.callerUID, request.accountUID) {
+		if !request.allowed(next) {
 			request.cancel()
 		}
 	}
@@ -229,7 +275,19 @@ func (b *broker) reload() error {
 
 func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	uid, known := r.Context().Value(peerKey{}).(int)
-	if !known || uid != 0 && uid != -1 {
+	mode, _ := r.Context().Value(listenerModeKey{}).(string)
+	var identity TailnetIdentity
+	if mode == "tailnet" || mode == "tailnet-serve" {
+		if !known {
+			uid = -1
+		}
+		var err error
+		identity, err = b.tailnet.identify(r, b.tailStatus, mode, uid)
+		if err != nil {
+			refuseTailnet(w, err.Error(), "")
+			return
+		}
+	} else if !known || uid != 0 && uid != -1 {
 		http.Error(w, "login-server requires a root Unix peer", http.StatusForbidden)
 		return
 	}
@@ -237,7 +295,13 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	b.mu.Lock()
-	name, err := b.policy.selectAccount(requested, uid)
+	var name string
+	var err error
+	if identity.Listener != "" {
+		name, err = b.policy.selectByPrincipal(requested, identity.selectors())
+	} else {
+		name, err = b.policy.selectAccount(requested, uid)
+	}
 	var account *user.User
 	accountUID := -1
 	if err == nil {
@@ -246,16 +310,18 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		accountUID, err = strconv.Atoi(account.Uid)
 	}
-	if err != nil || accountUID < 0 || account.Username != name || !b.policy.allows(name, uid, accountUID) {
+	request := &activeRequest{name: name, callerUID: uid, accountUID: accountUID, identity: identity, cancel: cancel}
+	if err != nil || accountUID < 0 || account.Username != name || !request.allowed(b.policy) {
 		b.mu.Unlock()
-		if uid < 0 {
+		if identity.Listener != "" {
+			refuseTailnet(w, identity.display()+" is not in the account policy", "account_not_listed")
+		} else if uid < 0 {
 			refuse(w, r, "anonymous callers are not in the account policy")
 		} else {
 			refuse(w, r, fmt.Sprintf("uid %d is not in the account policy", uid))
 		}
 		return
 	}
-	request := &activeRequest{name, uid, accountUID, cancel}
 	b.active[request] = struct{}{}
 	b.mu.Unlock()
 	defer func() {
@@ -291,7 +357,11 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.SetURL(backend)
 		req.Out.Header.Del("Authorization")
 		req.Out.Header.Del(AnonymousRemoteHeader)
-		if uid < 0 {
+		req.Out.Header.Del(TailnetIdentityHeader)
+		if identity.Listener != "" {
+			encoded, _ := json.Marshal(identity)
+			req.Out.Header.Set(TailnetIdentityHeader, string(encoded))
+		} else if uid < 0 {
 			req.Out.Header.Set(AnonymousRemoteHeader, r.RemoteAddr)
 		}
 	}}
@@ -307,6 +377,15 @@ func refuse(w http.ResponseWriter, r *http.Request, reason string) {
 		return
 	}
 	http.Error(w, reason, http.StatusForbidden)
+}
+
+func refuseTailnet(w http.ResponseWriter, reason, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(struct {
+		Error string `json:"error"`
+		Code  string `json:"code,omitempty"`
+	}{reason, code})
 }
 
 func (b *broker) ensureAccount(ctx context.Context, account *user.User, uid int) (string, error) {

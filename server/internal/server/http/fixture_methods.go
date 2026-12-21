@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -43,6 +44,10 @@ type fixturePrincipal struct {
 	GID       *int     `json:"gid,omitempty"`
 	PID       *int     `json:"pid,omitempty"`
 	SID       string   `json:"sid,omitempty"`
+	UserID    string   `json:"user_id,omitempty"`
+	LoginName string   `json:"login_name,omitempty"`
+	Node      string   `json:"node,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 	Remote    string   `json:"remote_addr,omitempty"`
 	Path      []string `json:"path,omitempty"`
 }
@@ -82,6 +87,20 @@ func WithBrokerPrincipal(r *http.Request) *http.Request {
 	}
 	p := principalFor(r.Context())
 	if p.UID != nil && *p.UID == 0 && p.Transport == "unix" {
+		var id loginbroker.TailnetIdentity
+		if raw := r.Header.Get(loginbroker.TailnetIdentityHeader); raw != "" && json.Unmarshal([]byte(raw), &id) == nil {
+			display := id.LoginName
+			if len(id.Tags) > 0 {
+				display = id.Tags[0]
+			}
+			p := fixturePrincipal{Kind: "tailscale", Transport: "tailscale", Display: display,
+				LoginName: id.LoginName, Node: id.Node, Tags: id.Tags,
+				Remote: id.Remote, Path: []string{id.Listener}}
+			if id.UserID != 0 {
+				p.UserID = fmt.Sprintf("userid:%d", id.UserID)
+			}
+			return r.WithContext(context.WithValue(r.Context(), fixturePrincipalKey{}, p))
+		}
 		if remote := r.Header.Get(loginbroker.AnonymousRemoteHeader); remote != "" {
 			p := localPrincipal
 			p.Remote = remote
@@ -236,7 +255,7 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 		p := principalFor(ctx)
 		out := map[string]any{"principal": p}
 		if account := loginbroker.SessionAccount(ctx); account != "" {
-			p.Path = []string{"login-server"}
+			p.Path = append(p.Path, "login-server")
 			out["principal"] = p
 			out["account"] = account
 		} else if p.UID != nil {

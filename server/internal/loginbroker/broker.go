@@ -27,9 +27,35 @@ type Options struct {
 	DisablePAM                              bool
 	AllowAnonymous                          bool
 	ExtraListeners                          []string
+	TailscaledSocket                        string
 }
 
 const AnonymousRemoteHeader = "X-Spot-Login-Anonymous-Remote"
+const TailnetIdentityHeader = "X-Spot-Login-Tailnet-Identity"
+
+type TailnetIdentity struct {
+	LoginName, Node, Remote, Listener string
+	UserID                            int64
+	Tags                              []string
+}
+
+func (id TailnetIdentity) selectors() []string {
+	if len(id.Tags) == 0 {
+		return []string{"tailscale:" + id.LoginName, "identified"}
+	}
+	selectors := make([]string, 0, len(id.Tags)+1)
+	for _, tag := range id.Tags {
+		selectors = append(selectors, "tailscale:"+tag)
+	}
+	return append(selectors, "identified")
+}
+
+func (id TailnetIdentity) display() string {
+	if len(id.Tags) > 0 {
+		return id.Tags[0]
+	}
+	return id.LoginName
+}
 
 type accountRule struct {
 	Principals []string `json:"principals"`
@@ -64,21 +90,29 @@ func (p policy) allows(name string, callerUID, accountUID int) bool {
 	if callerUID < 0 {
 		return accountUID != 0 && name != "root" && slices.Contains(p.Accounts[name].Principals, "anonymous")
 	}
-	peer := fmt.Sprintf("peer:%d", callerUID)
+	return p.allowsIdentified(name, accountUID, []string{fmt.Sprintf("peer:%d", callerUID), "identified"})
+}
+
+func (p policy) allowsIdentified(name string, accountUID int, selectors []string) bool {
 	match := func(rule accountRule) bool {
-		return slices.Contains(rule.Principals, peer) || slices.Contains(rule.Principals, "identified")
+		return slices.ContainsFunc(selectors, func(selector string) bool { return slices.Contains(rule.Principals, selector) })
 	}
 	return match(p.Accounts[name]) || accountUID >= 1000 && name != "root" && match(p.Accounts["*"])
 }
 
 func (p policy) selectAccount(name string, uid int) (string, error) {
-	if name == "" && uid < 0 {
-		name = p.Defaults["anonymous"]
-	} else if name == "" {
-		name = p.Defaults[fmt.Sprintf("peer:%d", uid)]
+	if uid < 0 {
+		return p.selectByPrincipal(name, []string{"anonymous"})
 	}
-	if name == "" && uid >= 0 {
-		name = p.Defaults["identified"]
+	return p.selectByPrincipal(name, []string{fmt.Sprintf("peer:%d", uid), "identified"})
+}
+
+func (p policy) selectByPrincipal(name string, selectors []string) (string, error) {
+	for _, selector := range selectors {
+		if name != "" {
+			break
+		}
+		name = p.Defaults[selector]
 	}
 	if name == "" || name == "*" {
 		return "", errors.New("caller is not allowed to use the selected account")

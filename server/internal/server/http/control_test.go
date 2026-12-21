@@ -51,6 +51,19 @@ func TestControlHandshakeRefusal(t *testing.T) {
 	}
 }
 
+func TestControlHTTPRefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":"birch is not in the account policy","code":"account_not_listed"}`)
+	}))
+	defer srv.Close()
+	_, err := OpenControl(context.Background(), srv.URL, nil)
+	if err == nil || err.Error() != "Error: server refused the connection: birch is not in the account policy" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestControlRejectsInvalidFrames(t *testing.T) {
 	srv := httptest.NewServer(Control{Authorize: func(*http.Request) bool { return true }})
 	defer srv.Close()

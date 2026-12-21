@@ -37,9 +37,6 @@ func newLoginServerCommand() *cobra.Command {
 			}
 			socket = path
 		}
-		if opts.tailscaledSocket != "" {
-			return errors.New("login-server does not support a tailscaled LocalAPI socket")
-		}
 		policy := opts.accounts
 		if policy == "" {
 			policy = "/etc/spot/accounts.jsonc"
@@ -48,11 +45,12 @@ func newLoginServerCommand() *cobra.Command {
 		return loginbroker.Run(cmd.Context(), loginbroker.Options{
 			Socket: socket, RuntimeRoot: root, Policy: policy, PAMService: opts.pamService,
 			DisablePAM: !opts.pam, ExtraListeners: opts.extraEndpoints, AllowAnonymous: opts.allowAnonymous,
+			TailscaledSocket: opts.tailscaledSocket,
 		}, logger)
 	}}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.listen, "listen", "", "listen on the root-only Unix endpoint")
-	flags.StringArrayVar(&opts.extraEndpoints, "extra-listen", nil, "listen on additional endpoints")
+	flags.StringArrayVar(&opts.extraEndpoints, "extra-listen", nil, "also listen on unix, http, tailnet, or tailnet-serve endpoints")
 	flags.BoolVar(&opts.allowAnonymous, "allow-anonymous", false, "admit anonymous callers")
 	flags.StringVar(&opts.tailscaledSocket, "tailscaled-socket", "", "use the tailscaled LocalAPI socket")
 	flags.StringVar(&opts.accounts, "accounts", "", "read the accounts policy")
