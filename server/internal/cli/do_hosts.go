@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"slices"
 	"strings"
 
@@ -67,10 +66,7 @@ func (h *scriptHosts) OpenServer(ctx context.Context, name string) (hostInvoker,
 		return hostInvoker{}, fmt.Errorf("no verified endpoint for host %q", name)
 	}
 	target := h.base
-	target.server = status.Endpoint
-	if _, _, err := net.SplitHostPort(target.server); err == nil {
-		target.server = "http://" + target.server
-	}
+	target.server = hostControlEndpoint(status.Endpoint)
 	client, err := target.connect(ctx)
 	if err != nil {
 		return hostInvoker{}, err

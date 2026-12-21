@@ -373,12 +373,7 @@ func (t *endpoint) checkHost(ctx context.Context, host hostRecord) hostsCheckJSO
 	// ? The fixture tries each stored endpoint in order and does not persist address preference.
 	for _, address := range endpoints {
 		probe := *t
-		probe.server = address
-		if filepath.IsAbs(address) {
-			probe.server = "unix://" + address
-		} else if _, _, err := net.SplitHostPort(address); err == nil {
-			probe.server = "http://" + address
-		}
+		probe.server = hostControlEndpoint(address)
 		raw, err := probe.invokeAPI(ctx, "", "server.status", nil)
 		var status statusReport
 		if err == nil {
@@ -402,6 +397,18 @@ func (t *endpoint) checkHost(ctx context.Context, host hostRecord) hostsCheckJSO
 		}
 	}
 	return report
+}
+
+func hostControlEndpoint(address string) string {
+	if filepath.IsAbs(address) {
+		return "unix://" + address
+	}
+	if !strings.Contains(address, "://") {
+		if _, _, err := net.SplitHostPort(address); err == nil {
+			return "http://" + address
+		}
+	}
+	return address
 }
 
 func renderHostsCheck(out io.Writer, checks []hostsCheckJSONHost) error {

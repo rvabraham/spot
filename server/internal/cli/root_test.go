@@ -908,6 +908,18 @@ func TestWaitChildExitStatus(t *testing.T) {
 	}
 }
 
+func TestHostControlEndpoint(t *testing.T) {
+	for address, want := range map[string]string{
+		"pair://abc":      "pair://abc",
+		"127.0.0.1:7297":  "http://127.0.0.1:7297",
+		"/path/spot.sock": "unix:///path/spot.sock",
+	} {
+		if got := hostControlEndpoint(address); got != want {
+			t.Errorf("%q: got %q, want %q", address, got, want)
+		}
+	}
+}
+
 func TestHostCommandsOverFixture(t *testing.T) {
 	store, h, err := control.NewSessionControl(func(*http.Request) bool { return true })
 	if err != nil {
