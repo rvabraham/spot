@@ -148,11 +148,17 @@ func (c *connectionScope) receives(ev server.Event) bool {
 		return c.apiRevision == PreviewRevision && c.eventScope != ""
 	}
 	if ev.Kind == "session_event" {
-		var target sessionTarget
+		var target struct {
+			sessionTarget
+			Event struct {
+				Type string `json:"type"`
+			} `json:"event"`
+		}
 		if json.Unmarshal(ev.Payload, &target) != nil {
 			return false
 		}
-		return c.eventScope != "" || c.attached[target.SessionID] != nil
+		return c.attached[target.SessionID] != nil || c.eventScope == "all" ||
+			(c.eventScope == "session" && target.Event.Type != "block_event")
 	}
 	if strings.HasPrefix(ev.Kind, "client_") {
 		return c.eventScope == "all"

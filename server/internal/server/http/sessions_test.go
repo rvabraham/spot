@@ -584,6 +584,7 @@ func TestBootstrapAndLiveEvents(t *testing.T) {
 		}
 	}
 	store.mu.RLock()
+	first := store.sessions[0].ID()
 	preferred := store.sessions[1].ID().String()
 	store.mu.RUnlock()
 	client, err := OpenControl(ctx, url, nil)
@@ -594,6 +595,12 @@ func TestBootstrapAndLiveEvents(t *testing.T) {
 	raw, err := client.Call(ctx, "session.bootstrap", json.RawMessage(`{"event_scope":"session","preferred_session_id":"`+preferred+`"}`))
 	if err != nil || !strings.Contains(string(raw), `"selected_session":{"session":{"session_id":"`+preferred) {
 		t.Fatal(string(raw), err)
+	}
+	if _, err := store.events.Publish("session_event", map[string]any{
+		"session_id": first,
+		"event":      map[string]any{"type": "block_event"},
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := CallWithPayload(ctx, url, "session.create", json.RawMessage(`{"label":"later"}`), nil); err != nil {
 		t.Fatal(err)
