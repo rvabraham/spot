@@ -849,20 +849,27 @@ struct SpotSettingsView: View {
                             Image(systemName: "ipad.and.iphone").font(.system(size: 24)).foregroundStyle(.secondary)
                             Text("Use on iOS and iPadOS").font(.system(size: 13, weight: .semibold))
                             Button("Set Up…") {}.buttonBorderShape(.capsule).disabled(true)
-                            Text("Device pairing is unavailable.").font(.caption).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         Divider().frame(height: 98)
                         VStack(spacing: 10) {
                             Image(systemName: "server.rack").font(.system(size: 24)).foregroundStyle(.secondary)
                             Text("Set up a new server").font(.system(size: 13, weight: .semibold))
-                            Link("Installation Guide",
-                                 destination: URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
-                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            Button("Installation Guide") {
+                                NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
+                            }
+                            .buttonBorderShape(.capsule)
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .frame(minHeight: 130)
+                    .overlay(alignment: .bottomLeading) {
+                        Text("Device pairing is unavailable.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 5)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             section("SSH") {
