@@ -959,28 +959,6 @@ struct SpotSettingsView: View {
                     settingsLink("Customize tabs", to: .customizeTabs)
                 }
             }
-            section("Animation") {
-                card {
-                    row("Animation Style") {
-                        Picker("Animation Style", selection: Binding(
-                            get: { animationStyle.effective(reduceMotion: reduceMotion) },
-                            set: { animationStyle = $0 }
-                        )) {
-                            ForEach(WorkspaceAnimationStyle.allCases, id: \.self) { style in
-                                Text(style.rawValue.capitalized).tag(style)
-                            }
-                        }
-                        .labelsHidden().frame(width: 152)
-                        .disabled(reduceMotion)
-                    }
-                    if reduceMotion {
-                        Text("Animations are off because Reduce Motion is enabled in System Settings.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, 8)
-                    }
-                }
-            }
             section("Panes") {
                 card {
                     row("Pane style") {
@@ -992,6 +970,28 @@ struct SpotSettingsView: View {
                     }
                     rule
                     settingsLink("Customize panes", to: .customizePanes)
+                }
+            }
+            section("Animation") {
+                card {
+                    row("Animation Style") {
+                        Picker("Animation Style", selection: Binding(
+                            get: { animationStyle.effective(reduceMotion: reduceMotion) },
+                            set: { animationStyle = $0 }
+                        )) {
+                            ForEach(WorkspaceAnimationStyle.allCases, id: \.self) { style in
+                                Text(style.rawValue.capitalized).tag(style)
+                            }
+                        }
+                        .labelsHidden().pickerStyle(.segmented).frame(width: 163)
+                        .disabled(reduceMotion)
+                    }
+                    if reduceMotion {
+                        Text("Animations are off because Reduce Motion is enabled in System Settings.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 8)
+                    }
                 }
             }
             section("Quick Terminal") {
