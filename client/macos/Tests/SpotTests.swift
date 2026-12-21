@@ -227,6 +227,70 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(ShortcutPreferences.chord(for: shortcut, defaults: defaults), shortcut.chord)
     }
 
+    func testTabNavigationActionsFollowVisitsAndToolbarActionsSetPlacement() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.selection != nil }
+        let first = try XCTUnwrap(workspace.selection)
+        XCTAssertFalse(workspace.supports("client.navigate.back"))
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        let second = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.navigate.back", chord: "alt+cmd+["))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(workspace.perform("client.navigate.forward", chord: "alt+cmd+]"))
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertFalse(workspace.supports("client.navigate.forward"))
+
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for placement in [WorkspaceToolbarPlacement.right, .below] {
+            let action = try XCTUnwrap(ActionCatalog.actions.first { $0.id == placement.actionID })
+            XCTAssertTrue(workspace.perform(action.id, preferences: defaults))
+            XCTAssertEqual(defaults.string(forKey: WorkspacePreference.toolbarPlacement), placement.rawValue)
+        }
+    }
+
+    func testPalettePagingAndShortcutRecording() throws {
+        XCTAssertEqual(ActionPalette.moveSelection(from: 0, chord: "pagedown", count: 37), 15)
+        XCTAssertEqual(ActionPalette.moveSelection(from: 30, chord: "pagedown", count: 37), 36)
+        XCTAssertEqual(ActionPalette.moveSelection(from: 15, chord: "pageup", count: 37), 0)
+        XCTAssertEqual(ActionPalette.moveSelection(from: 15, chord: "cmd+down", count: 37), 36)
+        XCTAssertEqual(ActionCatalog.chord(keyCode: 36, flags: .command, characters: "\r", shiftedCharacters: nil), "cmd+enter")
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let binding = ShortcutPreferences.editableBinding(for: "session.switch")
+        XCTAssertTrue(ShortcutPreferences.record("ctrl+shift+9", for: binding, defaults: defaults))
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).map(\.action), ["session.switch"])
+        XCTAssertTrue(ShortcutPreferences.record(binding.chord, for: binding, defaults: defaults))
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).isEmpty)
+
+        let action = "client.sidebar.activity.by_priority"
+        for chord in ["pageup", "pagedown", "home", "end", "ctrl+j", "ctrl+k"] {
+            XCTAssertTrue(ShortcutPreferences.add(chord, for: action, defaults: defaults))
+            XCTAssertEqual(ShortcutPreferences.bindings(for: chord, defaults: defaults).map(\.action), [action])
+        }
+        let removed = try XCTUnwrap(ShortcutPreferences.bindings(for: "ctrl+k", defaults: defaults).first)
+        XCTAssertTrue(ShortcutPreferences.record("", for: removed, defaults: defaults))
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+k", defaults: defaults).isEmpty)
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+j", defaults: defaults).map(\.action), [action])
+        ShortcutPreferences.reset(action, defaults: defaults)
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "pageup", defaults: defaults).isEmpty)
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+j", defaults: defaults).isEmpty)
+        let padding = try XCTUnwrap(ActionCatalog.actions.first { $0.id == "client.setting.interface.pane_padding.vertical" })
+        XCTAssertTrue(padding.matches("Change Vertical Padding".split(separator: " ")))
+    }
+
     func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {
         XCTAssertNil(try SSHAgentChoice.system.customSocket("/unused/agent.sock"))
         XCTAssertEqual(try SSHAgentChoice.custom.customSocket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
@@ -857,7 +921,10 @@ final class SpotTests: XCTestCase {
     func testSessionPickerReopensSplitSession() throws {
         let root = URL(fileURLWithPath: "/tmp/spot-sessions-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = Workspace(bundle: try appBundle(), serverRoot: root)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace(bundle: try appBundle(), serverRoot: root, sidebarPreferences: defaults)
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -899,9 +966,22 @@ final class SpotTests: XCTestCase {
         XCTAssertNil(WorkspaceSessionLink.sessionID(from: try XCTUnwrap(URL(string: link.absoluteString + "?host=remote"))))
         workspace.moveSession(other, by: -1)
         waitFor { workspace.sessions.first?.id == other }
+        workspace.moveSession(other, to: 1)
+        waitFor { workspace.sessions.last?.id == other }
+        workspace.moveSession(other, to: 0)
+        waitFor { workspace.sessions.first?.id == other }
         workspace.newTab(in: other)
         waitFor { workspace.currentSession == other && workspace.tabs.count == 2 }
+        let lastOtherTab = try XCTUnwrap(workspace.tabs.last?.id)
         workspace.switchSession(first)
+        waitFor { workspace.currentSession == first }
+        defaults.set(WorkspaceToolbarPlacement.above.rawValue, forKey: WorkspacePreference.toolbarPlacement)
+        XCTAssertTrue(workspace.perform("client.tab.previous", preferences: defaults))
+        XCTAssertEqual(workspace.currentSession, first)
+        defaults.set(WorkspaceToolbarPlacement.left.rawValue, forKey: WorkspacePreference.toolbarPlacement)
+        XCTAssertTrue(workspace.perform("client.tab.previous", preferences: defaults))
+        waitFor { workspace.currentSession == other && workspace.selection == lastOtherTab }
+        XCTAssertTrue(workspace.perform("client.tab.next", preferences: defaults))
         waitFor { workspace.currentSession == first }
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         XCTAssertTrue(workspace.perform("session.collapse"))
@@ -910,6 +990,8 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         XCTAssertTrue(workspace.perform("session.collapse_others"))
         XCTAssertEqual(workspace.collapsedSessions, [other])
+        let reopened = Workspace(bundle: try appBundle(), sidebarPreferences: defaults)
+        XCTAssertEqual(reopened.collapsedSessions, [other])
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         creditPaletteEffects("session.collapse", "session.expand", "session.collapse_others")
         XCTAssertTrue(workspace.perform("session.next"))
@@ -1412,6 +1494,91 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(quick.activePane === pane)
     }
 
+    @MainActor
+    func testStartupCommandRunsInFreshTabSplitAndQuickTerminal() throws {
+        let key = ShellStartupCommand.preferenceKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        let primary = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertTrue(predicate(), primary.failure ?? "")
+        }
+        func showsStartup(_ pane: TerminalPane?) -> Bool {
+            var output = ""
+            pane?.surface?.forEachCell { _, _, text, _, _, _, _ in output += text }
+            return output.contains("STARTUP grouped argument")
+        }
+        primary.start()
+        waitFor { primary.activePane?.surface != nil }
+        let original = try XCTUnwrap(primary.activePane)
+        XCTAssertTrue(primary.perform("client.setting.terminal.shell.command",
+            value: #"/bin/sh -c 'echo STARTUP "$1"; exec /bin/sh' spot "grouped argument""#))
+        XCTAssertFalse(primary.perform("client.setting.terminal.shell.command", value: "/bin/sh 'invalid"))
+        XCTAssertTrue(primary.perform("client.tab.new"))
+        waitFor { primary.tabs.count == 2 && showsStartup(primary.activePane) }
+        XCTAssertFalse(showsStartup(original))
+        XCTAssertTrue(primary.perform("pane.split.right"))
+        waitFor { primary.tab?.panes.count == 2 && showsStartup(primary.activePane) }
+
+        let quickTerminal = QuickTerminal()
+        var quick: Workspace?
+        quickTerminal.toggle(primary: primary) { quick = $0 }
+        defer { if quick?.window?.isVisible == true { quickTerminal.toggle(primary: primary) { _ in } } }
+        waitFor { showsStartup(quick?.activePane) }
+    }
+
+    func testNewTabAndSplitInheritTheSourceWorkingDirectory() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            _ = try XCTUnwrap(predicate() ? true : nil)
+        }
+        func hasOutput(_ text: String, in pane: TerminalPane) -> Bool {
+            var output = ""
+            pane.surface?.forEachCell { _, _, cell, _, _, _, _ in output += cell }
+            return output.contains(text)
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        workspace.start()
+        try waitFor { workspace.activePane != nil }
+        let original = try XCTUnwrap(workspace.activePane)
+        workspace.terminal("write", pane: original.id, args: [
+            "data": "cd '\(directory.path)' && printf 'SOURCE_%s\\n' \"${PWD##*/}\"\r"
+        ])
+        try waitFor { hasOutput("SOURCE_" + directory.lastPathComponent, in: original) }
+        var source = original
+        for action in ["client.tab.new", "pane.split.right"] {
+            XCTAssertTrue(workspace.perform(action))
+            try waitFor { workspace.activePane?.id != source.id }
+            let pane = try XCTUnwrap(workspace.activePane)
+            workspace.terminal("write", pane: pane.id, args: [
+                "data": "printf 'INHERITED_%s\\n' \"${PWD##*/}\"\r"
+            ])
+            try waitFor { hasOutput("INHERITED_" + directory.lastPathComponent, in: pane) }
+            source = pane
+        }
+    }
+
+    func testShellStartupCommandParsesArgumentsWithoutShellExpansion() {
+        XCTAssertEqual(ShellStartupCommand.arguments(#" /bin/zsh -l 'a b' "" c\ d '$HOME' "#),
+                       ["/bin/zsh", "-l", "a b", "", "c d", "$HOME"])
+        XCTAssertEqual(ShellStartupCommand.arguments(" \n "), [])
+        XCTAssertNil(ShellStartupCommand.arguments("'' foo"))
+        XCTAssertNil(ShellStartupCommand.arguments("echo \\"))
+    }
+
     func testQuickTerminalShortcutPersistsPhysicalKeyAndPinUsesVisibleScreenBounds() throws {
         XCTAssertNil(QuickTerminalShortcut(keyCode: 17, flags: [.shift], chord: "shift+t"))
         let shortcut = try XCTUnwrap(QuickTerminalShortcut(keyCode: 17, flags: [.control, .option, .shift],
@@ -1507,6 +1674,61 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.tab?.panes.count == 2 }
         XCTAssertFalse(workspace.zoom)
         XCTAssertNotEqual(workspace.activePane?.id, right.id)
+    }
+
+    func testUndoCloseRestoresPaneTabAndSession() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        let action = try XCTUnwrap(ActionCatalog.actions.first { $0.id == "session.undo_close" })
+        for query in ["Undo Close", "reopen last pane", "reopen last tab"] {
+            XCTAssertTrue(action.matches(query.split(separator: " ")))
+            XCTAssertTrue("\(action.title) \(action.searchAliases)".localizedCaseInsensitiveContains(query))
+        }
+        XCTAssertTrue(ActionCatalog.byAction[action.id]?.contains { $0.chord == "cmd+shift+t" } == true)
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let original = try XCTUnwrap(workspace.activePane)
+        XCTAssertTrue(workspace.perform("pane.split.right"))
+        waitFor { workspace.tab?.panes.count == 2 }
+        let split = try XCTUnwrap(workspace.activePane?.id)
+        workspace.terminal("write", pane: split, args: ["data": "export SPOT_UNDO_MARKER=keptalive\r"])
+        XCTAssertTrue(workspace.perform("pane.close"))
+        XCTAssertTrue(workspace.perform(action.id, chord: "cmd+shift+t"))
+        waitFor { workspace.tab?.panes.contains { $0.id == split } == true }
+        XCTAssertTrue(workspace.tab?.panes.contains { $0 === original } == true)
+        workspace.terminal("write", pane: split, args: ["data": "printf 'UNDO_%s\\n' \"$SPOT_UNDO_MARKER\"\r"])
+        waitFor {
+            var output = ""
+            workspace.tab?.panes.first { $0.id == split }?.surface?.forEachCell { _, _, cell, _, _, _, _ in
+                output += cell
+            }
+            return output.contains("UNDO_keptalive")
+        }
+
+        XCTAssertTrue(workspace.perform("client.tab.new"))
+        waitFor { workspace.tabs.count == 2 }
+        let tab = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.tab.close"))
+        XCTAssertTrue(workspace.perform(action.id))
+        waitFor { workspace.selection == tab && workspace.tabs.count == 2 }
+
+        XCTAssertTrue(workspace.perform("session.close"))
+        waitFor { workspace.currentSession != nil && workspace.currentSession != session }
+        XCTAssertTrue(workspace.perform(action.id))
+        waitFor { workspace.currentSession == session && workspace.tabs.count == 2 }
+
+        XCTAssertTrue(workspace.perform(action.id))
+        waitFor { workspace.terminalNotice?.title == "End of undo history" }
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.tabs.count, 2)
     }
 
     func testPaletteTabOrderPaneFocusAndZoom() throws {
@@ -1866,6 +2088,12 @@ final class SpotTests: XCTestCase {
             XCTAssertTrue(workspace.perform(action))
             XCTAssertEqual(workspace.rename?.label, original)
             workspace.rename?.label = label
+            if action == "session.rename" {
+                XCTAssertEqual(workspace.rename?.sessionResultTitle, "Rename to Build session")
+                workspace.rename?.label.insert("X", at: label.index(after: label.startIndex))
+                XCTAssertEqual(workspace.rename?.sessionResultTitle, "Rename to BXuild session")
+                workspace.rename?.label = label
+            }
             workspace.submitRename()
             switch action {
             case "session.rename": waitFor { workspace.sessions.first { $0.id == session }?.label == label }
@@ -1880,6 +2108,11 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.sessions.first { $0.id == session }?.label, "Build session")
         XCTAssertEqual(workspace.tab?.title, "Build tab")
         XCTAssertEqual(workspace.activePane?.title, "Build pane")
+        let tab = try XCTUnwrap(workspace.tab)
+        workspace.beginTabRename(tab, inline: true)
+        XCTAssertTrue(workspace.rename?.inline == true && workspace.rename?.editsTab(tab.id) == true)
+        workspace.submitRename(restoringDefault: true)
+        waitFor { workspace.tab?.title == "zsh ~" }
         creditPaletteEffects("session.rename", "client.tab.rename", "pane.rename")
     }
 
@@ -2118,20 +2351,72 @@ final class SpotTests: XCTestCase {
         }
         workspace.start()
         waitFor { workspace.activePane != nil }
+        let reportingTab = try XCTUnwrap(workspace.selection)
+        workspace.split(.right)
+        waitFor { workspace.tab?.panes.count == 2 }
         let pane = try XCTUnwrap(workspace.activePane?.id)
-        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working\\007'\r"])
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working:title=UzIzIFdvcmtpbmc=:progress=41\\007'\r"])
         waitFor { workspace.activity.first?.state == "working" }
         XCTAssertEqual(workspace.activity.first?.block, pane)
         XCTAssertTrue(try XCTUnwrap(workspace.activity.first).matches("WORKING"))
+        XCTAssertEqual(workspace.activity.first?.tabStatus, "S23 Working · 41%")
         XCTAssertFalse(try XCTUnwrap(workspace.activity.first).matches("working missing"))
         XCTAssertTrue(workspace.perform("client.sidebar.activity.by_priority"))
         XCTAssertEqual(workspace.activityGrouping, .priority)
         XCTAssertTrue(workspace.activityVisible)
         let renderer = ImageRenderer(content: ActivityView(activity: workspace.activity, sessions: workspace.sessions,
-                                                           grouping: .constant(.priority)).frame(height: 240))
+                                                           grouping: .constant(.priority), activate: workspace.openActivity).frame(height: 240))
         XCTAssertNotNil(renderer.cgImage)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        XCTAssertNotEqual(workspace.selection, reportingTab)
+        workspace.showSessionPicker(page: .activity)
+        XCTAssertTrue(workspace.sessionPicker)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
+        XCTAssertNotNil(ImageRenderer(content: SessionPickerView(workspace: workspace)).cgImage)
+        workspace.openActivity(try XCTUnwrap(workspace.activity.first))
+        XCTAssertEqual(workspace.selection, reportingTab)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+        XCTAssertFalse(workspace.activityVisible)
+        XCTAssertFalse(workspace.sessionPicker)
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=blocked:kind=question\\007'\r"])
+        waitFor { workspace.activity.first?.state == "blocked" }
+        XCTAssertEqual(workspace.activity.first?.tabStatus, "Waiting for you")
+        workspace.closeTab(reportingTab)
+        XCTAssertEqual(workspace.blockedTabClose?.block, pane)
+        workspace.resolveBlockedTabClose(false)
+        XCTAssertNil(workspace.blockedTabClose)
+        XCTAssertEqual(workspace.tabs.count, 2)
+        workspace.closeTab(reportingTab)
+        workspace.resolveBlockedTabClose(false, goToPane: true)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=done\\007'\r"])
+        waitFor { workspace.activity.first?.state == "done" }
+        XCTAssertEqual(workspace.activity.first?.tabStatus, "Done")
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=clear\\007'\r"])
         waitFor { workspace.activity.isEmpty }
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=blocked:kind=question\\007'\r"])
+        waitFor { workspace.activity.first?.state == "blocked" }
+        workspace.closeTab(reportingTab)
+        workspace.resolveBlockedTabClose(true)
+        XCTAssertEqual(workspace.tabs.count, 1)
+        XCTAssertNotEqual(workspace.selection, reportingTab)
+    }
+
+    func testActivityMovementKeysNavigateVisibleRows() throws {
+        for (key, code, flags, delta) in [
+            ("\u{f701}", UInt16(125), NSEvent.ModifierFlags(), 1),
+            ("\u{f700}", 126, [], -1),
+            ("j", 38, .control, 1), ("k", 40, .control, -1),
+            ("n", 45, .control, 1), ("p", 35, .control, -1)
+        ] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                       timestamp: 0, windowNumber: 0, context: nil, characters: key,
+                                                       charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+            XCTAssertEqual(ActivityView.movement(for: event), delta)
+            XCTAssertEqual(ActivityView.move("working", by: delta, in: ["blocked", "working", "done"]),
+                           delta < 0 ? "blocked" : "done")
+        }
     }
 
     @MainActor

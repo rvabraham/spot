@@ -4,14 +4,29 @@ struct ClientAction: Decodable, Identifiable {
     let id: String
     let title: String
     let group: String
+
+    var searchAliases: String {
+        switch id {
+        case "session.undo_close": "reopen last pane reopen last tab"
+        case "client.setting.interface.pane_padding.vertical": "change vertical padding"
+        case "client.setting.interface.pane_padding.horizontal": "change horizontal padding"
+        default: ""
+        }
+    }
+
+    func matches(_ terms: [Substring]) -> Bool {
+        let haystack = "\(title) \(group) \(id) \(searchAliases)"
+        return terms.allSatisfy { haystack.localizedCaseInsensitiveContains(String($0)) }
+    }
 }
 
 struct DefaultShortcut: Decodable {
     let chord: String
     let action: String
     let evidence: String
+    var slot: Int? = nil
 
-    var preferenceID: String { "\(action):\(chord)" }
+    var preferenceID: String { "\(action):\(slot.map { "#\($0)" } ?? chord)" }
 }
 
 enum ShortcutPreferences {
@@ -27,6 +42,30 @@ enum ShortcutPreferences {
         return first.flatMap { bindings[$0.id] ?? [] } + recordable.filter { !firstIDs.contains($0.action) }
     }()
 
+    static func editableBinding(for action: String) -> DefaultShortcut {
+        recordable.first { $0.action == action } ?? DefaultShortcut(chord: "", action: action, evidence: "Palette")
+    }
+
+    static func editorBindings(for action: String, overrides: [String: String]) -> [DefaultShortcut] {
+        let standard = recordable.filter { $0.action == action }
+        let prefix = "\(action):#"
+        let slots = overrides.keys.filter { $0.hasPrefix(prefix) }.compactMap { Int($0.dropFirst(prefix.count)) }.sorted()
+        let legacy = standard.isEmpty && overrides["\(action):"] != nil ? [editableBinding(for: action)] : []
+        return standard + legacy + slots.map { DefaultShortcut(chord: "", action: action, evidence: "Palette", slot: $0) }
+    }
+
+    static func add(_ chord: String, for action: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !chord.isEmpty else { return false }
+        let existing = editorBindings(for: action, overrides: overrides(from: defaults.data(forKey: key)))
+        let slot = (existing.compactMap(\.slot).max() ?? 0) + 1
+        return record(chord, for: DefaultShortcut(chord: "", action: action, evidence: "Palette", slot: slot), defaults: defaults)
+    }
+
+    static func reset(_ action: String, defaults: UserDefaults = .standard) {
+        let values = overrides(from: defaults.data(forKey: key)).filter { !$0.key.hasPrefix("\(action):") }
+        defaults.set(try? JSONEncoder().encode(values), forKey: key)
+    }
+
     static func overrides(from data: Data?) -> [String: String] {
         guard let data else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
@@ -37,9 +76,9 @@ enum ShortcutPreferences {
     }
 
     static func record(_ chord: String, for shortcut: DefaultShortcut, defaults: UserDefaults = .standard) -> Bool {
-        guard !recordable.contains(where: {
-            $0.preferenceID != shortcut.preferenceID && self.chord(for: $0, defaults: defaults) == chord
-        }) || chord == shortcut.chord else { return false }
+        guard chord == shortcut.chord ||
+                !bindings(for: chord, defaults: defaults).contains(where: { $0.preferenceID != shortcut.preferenceID })
+        else { return false }
         var overrides = overrides(from: defaults.data(forKey: key))
         overrides[shortcut.preferenceID] = chord == shortcut.chord ? nil : chord
         guard let data = try? JSONEncoder().encode(overrides) else { return false }
@@ -50,13 +89,26 @@ enum ShortcutPreferences {
     static func bindings(for chord: String, defaults: UserDefaults = .standard) -> [DefaultShortcut] {
         let overrides = overrides(from: defaults.data(forKey: key))
         guard !chord.isEmpty else { return [] }
-        return recordable.filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
+        let defaultsMatching = recordable.filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
+        let custom = overrides.compactMap { key, value -> DefaultShortcut? in
+            guard value == chord, let separator = key.lastIndex(of: ":") else { return nil }
+            let action = String(key[..<separator])
+            let suffix = key[key.index(after: separator)...]
+            if let first = suffix.first, first == "#", let slot = Int(suffix.dropFirst()) {
+                return DefaultShortcut(chord: "", action: action, evidence: "Palette", slot: slot)
+            }
+            if suffix.isEmpty, !recordable.contains(where: { $0.action == action }) { return editableBinding(for: action) }
+            return nil
+        }
+        return defaultsMatching + custom
     }
 }
 
 enum ActionCatalog {
     private final class ResourceBundleToken {}
-    static let actions = read("actions", as: [ClientAction].self)
+    static let actions = read("actions", as: [ClientAction].self) + WorkspaceToolbarPlacement.allCases.map {
+        ClientAction(id: $0.actionID, title: $0.actionTitle, group: "View")
+    }
     static let shortcuts = read("default-shortcuts", as: [DefaultShortcut].self)
     static let byAction = Dictionary(grouping: shortcuts, by: \.action)
 
@@ -105,6 +157,7 @@ enum ActionCatalog {
 
     static func display(_ chord: String) -> String {
         let symbols = ["alt": "⌥", "cmd": "⌘", "ctrl": "⌃", "shift": "⇧", "enter": "↩",
+                       "pageup": "⇞", "pagedown": "⇟", "home": "↖", "end": "↘",
                        "left": "←", "right": "→", "up": "↑", "down": "↓", "tab": "⇥", "backspace": "⌫"]
         return chord.split(separator: "+").map { symbols[String($0)] ?? $0.uppercased() }.joined()
     }
@@ -112,6 +165,7 @@ enum ActionCatalog {
 
 extension Workspace {
     func supports(_ action: String, chord: String? = nil) -> Bool {
+        if WorkspaceToolbarPlacement.allCases.contains(where: { $0.actionID == action }) { return true }
         if action == "client.setting.interface.animation.style" {
             return !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         }
@@ -132,6 +186,10 @@ extension Workspace {
             return currentSession != nil
         case "session.close":
             return canCloseSession
+        case "session.undo_close":
+            return canCloseSession
+        case "client.navigate.back", "client.navigate.forward":
+            return canNavigateTab(forward: action == "client.navigate.forward")
         case "client.tab.rename", "client.tab.mute", "client.tab.unread":
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.reset":
@@ -167,6 +225,12 @@ extension Workspace {
             return openNewWindow != nil && currentSession != nil
         case "client.quick_terminal.toggle":
             return toggleQuickTerminal != nil
+        case "client.update.check":
+            return appUpdates?.canCheck == true
+        case "client.update.status":
+            return appUpdates != nil
+        case "client.update.accept", "client.update.accept_when_idle", "client.update.install":
+            return appUpdates?.canInstall == true
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
              "client.debug.copy",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
@@ -190,6 +254,11 @@ extension Workspace {
     func perform(_ action: String, chord: String? = nil, value: String? = nil, pasteboard: NSPasteboard = .general,
                  preferences: UserDefaults = .standard) -> Bool {
         guard supports(action, chord: chord) else { return false }
+        if let placement = WorkspaceToolbarPlacement.allCases.first(where: { $0.actionID == action }) {
+            preferences.set(placement.rawValue, forKey: WorkspacePreference.toolbarPlacement)
+            palette = false
+            return true
+        }
         if let input = PaletteInput.actions[action] {
             let argument = value ?? (action == "client.tab.goto" ? chord?.split(separator: "+").last.map(String.init) : nil)
             guard let argument, let apply = input.operation(argument, self) else { return false }
@@ -209,6 +278,17 @@ extension Workspace {
         }
         switch action {
         case "client.quick_terminal.toggle": toggleQuickTerminal?()
+        case "client.update.check":
+            guard appUpdates?.check(quiet: true) == true else { return false }
+        case "client.update.status":
+            guard let appUpdates,
+                  let data = try? JSONSerialization.data(withJSONObject: appUpdates.status, options: [.prettyPrinted, .sortedKeys]),
+                  copyActionText(String(decoding: data, as: UTF8.self), to: pasteboard) else { return false }
+            showAppUpdateResult(appUpdates.state)
+        case "client.update.accept", "client.update.install":
+            guard appUpdates?.install() == true else { return false }
+        case "client.update.accept_when_idle":
+            guard appUpdates?.install(whenIdle: true) == true else { return false }
         case "client.notice.dismiss":
             if sshChallengeNotice {
                 dismissSSHChallengeNotice()
@@ -232,10 +312,13 @@ extension Workspace {
         case "session.switch", "session.select": showSessionPicker()
         case "session.new": newSession()
         case "session.close": closeSession()
+        case "session.undo_close": undoClose()
+        case "client.navigate.back", "client.navigate.forward":
+            navigateTab(forward: action == "client.navigate.forward")
         case "session.refresh": refreshSessions()
         case "session.rename":
             if let id = currentSession {
-                rename = .init(target: .session(id), label: sessions.first { $0.id == id }?.label ?? "")
+                renameSession(sessions.first { $0.id == id } ?? WorkspaceSession(id: id, label: ""))
             }
         case "client.tab.rename":
             if let tab { rename = .init(target: .tab(tab.id), label: tab.label) }
@@ -291,8 +374,10 @@ extension Workspace {
         case "client.tab.close_others": closeOtherTabs()
         case "pane.close", "client.close": closePane()
         case "pane.close_others": closeOtherPanes()
-        case "client.tab.next": cycleTab(1)
-        case "client.tab.previous": cycleTab(-1)
+        case "client.tab.next", "client.tab.previous":
+            let placement = preferences.string(forKey: WorkspacePreference.toolbarPlacement)
+                .flatMap(WorkspaceToolbarPlacement.init(rawValue:))
+            cycleTab(action == "client.tab.next" ? 1 : -1, acrossSessions: placement == .left || placement == .right)
         case "client.tab.move.backward": moveTab(-1)
         case "client.tab.move.forward": moveTab(1)
         case "pane.split.right": split(.right)
@@ -335,6 +420,20 @@ extension Workspace {
         let prefix = "pane.move."
         guard action.hasPrefix(prefix) else { return nil }
         return SplitDirection(rawValue: String(action.dropFirst(prefix.count)))
+    }
+
+    func showAppUpdateResult(_ state: AppUpdates.State) {
+        guard terminalNotice == nil else { return }
+        let detail: String
+        switch state {
+        case .failed(let message): detail = message
+        default: detail = ""
+        }
+        let notice = TerminalNotice(title: state.title, body: detail, open: { [weak self] in self?.openSettings?(.general) })
+        terminalNotice = notice
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+            if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
+        }
     }
 }
 
@@ -396,6 +495,15 @@ struct PaletteInput {
     }
 
     static let actions: [String: Self] = [
+        "client.setting.terminal.shell.command": setting(ShellStartupCommand.preferenceKey, prompt: "Executable and arguments") {
+            ShellStartupCommand.arguments($0) == nil ? nil : $0
+        },
+        "client.update.set_automation": command(prompt: "notify, download, or install",
+            available: { $0.appUpdates != nil }, parse: { value, _ in AppUpdates.Automation(rawValue: value) },
+            run: { $0.appUpdates?.setAutomation($1) }),
+        "client.update.set_channel": command(prompt: "stable, preview, or snapshot",
+            available: { $0.appUpdates?.canChangeChannel == true }, parse: { value, _ in AppUpdates.Channel(rawValue: value) },
+            run: { $0.appUpdates?.setChannel($1) }),
         "pane.go_to_directory": terminalPath(prompt: "Enter a directory path", changeDirectory: true),
         "pane.insert_path": terminalPath(prompt: "Enter a path to insert", changeDirectory: false),
         "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),

@@ -93,6 +93,7 @@ struct SpotApp: App {
     @StateObject private var workspace = Workspace(serverRoot: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/spot/Server"))
     @StateObject private var quickTerminal = QuickTerminal()
+    @StateObject private var appUpdates = AppUpdates()
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
     @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
@@ -153,6 +154,7 @@ struct SpotApp: App {
                     .onChange(of: workspace.currentSession) { _, _ in openPendingSessionLink() }
                     .onChange(of: workspace.sessions.map(\.id)) { _, _ in openPendingSessionLink() }
                     .onAppear {
+                        appUpdates.start()
                         quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
                         quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
                         if !didOpenWorkspace && !showWindowAtLaunch {
@@ -169,6 +171,15 @@ struct SpotApp: App {
                 Button("About Spot") {
                     aboutWorkspaceFrame = activeWorkspace.window?.frame
                     openWindow(id: "about")
+                }
+                Button("Check for Updates…") {
+                    let target = activeWorkspace
+                    appUpdates.check(quiet: false) { [weak target] in target?.showAppUpdateResult($0) }
+                }
+                .disabled(!appUpdates.canCheck)
+                if appUpdates.canInstall {
+                    menuAction("Install Update", "client.update.accept", shortcut: "cmd+shift+u")
+                    menuAction("Relaunch when Idle", "client.update.accept_when_idle", shortcut: "alt+cmd+shift+u")
                 }
             }
             CommandGroup(replacing: .appSettings) {
@@ -202,6 +213,7 @@ struct SpotApp: App {
                 menuAction("Close", "client.close")
                 menuAction("Close Tab", "client.tab.close", shortcut: "alt+cmd+w")
                 menuAction("Close Session", "session.close")
+                menuAction("Undo Close", "session.undo_close", shortcut: "cmd+shift+t")
                 menuAction("Close Window", "client.window.close", shortcut: "cmd+shift+w")
             }
             CommandGroup(after: .toolbar) {
@@ -232,7 +244,15 @@ struct SpotApp: App {
                     menuAction("Move Pane Up", "pane.move.up")
                     menuAction("Move Pane Down", "pane.move.down")
                 }
-                Button("Customize View") { showSettings(.appearance) }
+                Menu("Customize View") {
+                    Menu("Toolbar Layout") {
+                        ForEach(WorkspaceToolbarPlacement.allCases, id: \.self) { placement in
+                            menuAction(placement.rawValue.capitalized, placement.actionID)
+                        }
+                    }
+                }
+                menuAction("Navigate Back", "client.navigate.back", shortcut: "alt+cmd+[")
+                menuAction("Navigate Forward", "client.navigate.forward", shortcut: "alt+cmd+]")
                 Divider()
                 menuAction("Reset Font Size", "client.font.reset", shortcut: "cmd+0")
                 menuAction("Increase Font Size", "client.font.increase", shortcut: "cmd+=")
@@ -243,6 +263,10 @@ struct SpotApp: App {
                 menuAction("Focus Tab Filter", "client.sidebar.filter.focus", shortcut: "alt+cmd+f")
                 menuAction("Reveal Toolbar", "client.toolbar.reveal", shortcut: "alt+cmd+t")
                 menuAction("Reveal Pane Header", "client.pane_header.reveal", shortcut: "alt+cmd+shift+t")
+            }
+            CommandGroup(after: .windowArrangement) {
+                menuAction("Show Previous Tab", "client.tab.previous", shortcut: "cmd+shift+[")
+                menuAction("Show Next Tab", "client.tab.next", shortcut: "cmd+shift+]")
             }
         }
 
@@ -276,7 +300,7 @@ struct SpotApp: App {
                              stopServer: workspace.canStopLocalServer ? workspace.stopLocalServer : nil,
                              startServer: workspace.serverStopped ? workspace.startStoppedServer : nil,
                              setClientLabel: workspace.currentSession != nil ? workspace.setClientLabel : nil,
-                             copyVersionInfo: { workspace.perform("client.version.copy") })
+                             copyVersionInfo: { workspace.perform("client.version.copy") }, appUpdates: appUpdates)
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
@@ -329,6 +353,7 @@ struct SpotApp: App {
                 notifications.reopenWorkspace = { openWindow(id: "workspace") }
                 target.fontSize = fontSize
                 target.openSettings = showSettings
+                target.appUpdates = appUpdates
                 target.openOnboarding = { openWindow(id: "onboarding") }
                 target.toggleQuickTerminal = toggleQuickTerminal
                 target.openNewWindow = { [weak target] in
@@ -350,6 +375,7 @@ struct SpotApp: App {
         quickTerminal.toggle(primary: workspace) { target in
             target.fontSize = fontSize
             target.openSettings = showSettings
+            target.appUpdates = appUpdates
             target.openOnboarding = { openWindow(id: "onboarding") }
             target.toggleQuickTerminal = toggleQuickTerminal
             target.deliverTerminalNotification = notifications.deliver

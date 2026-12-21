@@ -182,9 +182,27 @@ struct WorkspaceRename {
 
     let target: Target
     var label: String
+    var inline = false
+
+    var sessionResultTitle: String? {
+        guard case .session = target else { return nil }
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : "Rename to \(name)"
+    }
+
+    var isSession: Bool {
+        if case .session = target { return true }
+        return false
+    }
+
+    func editsTab(_ id: String) -> Bool {
+        guard case .tab(let targetID) = target else { return false }
+        return targetID == id
+    }
 }
 
 final class Workspace: ObservableObject {
+    private static let collapsedSessionsKey = "Workspace.collapsedSessions"
     static func remoteRetryDelay(after failures: Int) -> TimeInterval {
         let delays: [TimeInterval] = [1, 2, 4, 8, 16]
         return failures < delays.count ? delays[failures] : 30
@@ -192,6 +210,8 @@ final class Workspace: ObservableObject {
 
     @Published private(set) var tabs: [WorkspaceTab] = []
     @Published private(set) var selection: String?
+    private var tabBack: [String: [String]] = [:]
+    private var tabForward: [String: [String]] = [:]
     @Published private(set) var mutedTabs = Set<String>()
     @Published private(set) var unreadTabs = Set<String>()
     @Published var failure: String?
@@ -201,6 +221,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var toolbarRevealed = false
     @Published private(set) var revealedPaneHeader: String?
     @Published private(set) var collapsedSessions = Set<String>()
+    private let sidebarPreferences: UserDefaults
     @Published private(set) var showFind = false
     @Published private(set) var findCount = ""
     private weak var findPane: TerminalPane?
@@ -210,10 +231,12 @@ final class Workspace: ObservableObject {
     @Published private(set) var sessions: [WorkspaceSession] = []
     @Published private(set) var currentSession: String?
     @Published var sessionPicker = false
+    @Published var sessionPickerPage: SessionPickerPage = .sessions
     @Published var activityVisible = false
     @Published var activityGrouping = ActivityGrouping.session
     @Published var activityPane: String?
     @Published private(set) var activity: [TerminalActivity] = []
+    @Published private(set) var blockedTabClose: TerminalActivity?
     @Published var rename: WorkspaceRename?
     @Published var remoteHostEditor: RemoteHosts.Draft?
     @Published var remoteSignIn: RemoteSignIn?
@@ -234,6 +257,7 @@ final class Workspace: ObservableObject {
     var openOnboarding: (() -> Void)?
     var openNewWindow: (() -> Void)?
     var toggleQuickTerminal: (() -> Void)?
+    var appUpdates: AppUpdates?
     var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
     var deliverActivityEffects: ((ActivityNotificationEvent) -> Void)?
     @Published var terminalNotice: TerminalNotice?
@@ -275,16 +299,22 @@ final class Workspace: ObservableObject {
         tabFilterFocus &+= 1
     }
 
-    func setSessionCollapsed(_ collapsed: Bool) {
-        guard let currentSession else { return }
-        if collapsed { collapsedSessions.insert(currentSession) }
-        else { collapsedSessions.remove(currentSession) }
+    func setSessionCollapsed(_ collapsed: Bool, id: String? = nil) {
+        guard let id = id ?? currentSession else { return }
+        if collapsed { collapsedSessions.insert(id) }
+        else { collapsedSessions.remove(id) }
+        saveCollapsedSessions()
     }
 
     func collapseOtherSessions() {
         guard let currentSession else { return }
         collapsedSessions.formUnion(sessions.lazy.map(\.id).filter { $0 != currentSession })
         collapsedSessions.remove(currentSession)
+        saveCollapsedSessions()
+    }
+
+    private func saveCollapsedSessions() {
+        sidebarPreferences.set(collapsedSessions.sorted(), forKey: Self.collapsedSessionsKey)
     }
 
     func openFind() {
@@ -319,9 +349,12 @@ final class Workspace: ObservableObject {
     }
     var showsFullReconnect: Bool { reconnectingHost != nil && reconnectFailures >= 6 }
 
-    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil, serverRoot: URL? = nil) {
+    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil, serverRoot: URL? = nil,
+         sidebarPreferences: UserDefaults = .standard) {
         self.remoteHosts = remoteHosts
         self.sshKnownHosts = sshKnownHosts
+        self.sidebarPreferences = sidebarPreferences
+        collapsedSessions = Set(sidebarPreferences.stringArray(forKey: Self.collapsedSessionsKey) ?? [])
         runtime = Runtime(bundle: bundle, serverRoot: serverRoot)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in
@@ -467,6 +500,22 @@ final class Workspace: ObservableObject {
             self.modifying = true
             self.update(taking: { try $0.openAfterClosingSession() },
                         finish: { [weak self] in self?.show($0) })
+        })
+    }
+
+    func undoClose() {
+        guard canCloseSession else { return }
+        let panes = Dictionary(uniqueKeysWithValues: tabs.flatMap(\.panes).map { ($0.id, $0) })
+        modifying = true
+        update(taking: { try $0.undoClose(reusing: panes) }, finish: { [weak self] opened in
+            guard let self else { return }
+            if let opened {
+                self.show(opened)
+            } else {
+                self.showTransientNotice(TerminalNotice(title: "End of undo history", body: "", open: { [weak self] in
+                    self?.terminalNotice = nil
+                }))
+            }
         })
     }
 
@@ -698,9 +747,33 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func showSessionPicker() {
+    func showSessionPicker(page: SessionPickerPage = .sessions) {
+        sessionPickerPage = page
+        activityVisible = false
         sessionPicker = true
         refreshSessions()
+    }
+
+    func openActivity(_ item: TerminalActivity) {
+        guard !modifying else { return }
+        if item.session == currentSession {
+            focusActivity(item)
+        } else {
+            modifying = true
+            update(taking: { try $0.attach(item.session) }, finish: { [weak self] opened in
+                self?.show(opened)
+                self?.focusActivity(item)
+            })
+        }
+    }
+
+    private func focusActivity(_ item: TerminalActivity) {
+        guard let tab = tabs.first(where: { $0.visiblePanes.contains { $0.id == item.block } }) else { return }
+        select(tab.id)
+        zoom = false
+        focus(item.block)
+        activityVisible = false
+        sessionPicker = false
     }
 
     func revealToolbar() {
@@ -743,15 +816,21 @@ final class Workspace: ObservableObject {
     }
 
     func moveSession(_ id: String, by delta: Int) {
-        guard currentSession != nil, !modifying, delta == -1 || delta == 1 else { return }
+        guard delta == -1 || delta == 1, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        moveSession(id, to: index + delta)
+    }
+
+    func moveSession(_ id: String, to index: Int) {
+        guard currentSession != nil, !modifying, sessions.indices.contains(index),
+              let source = sessions.firstIndex(where: { $0.id == id }), source != index else { return }
+        var order = sessions
+        let moving = order.remove(at: source)
+        order.insert(moving, at: index)
+        let before = index + 1 < order.count ? order[index + 1].id : nil
         modifying = true
         update(taking: { runtime in
-            var order = try runtime.listSessions().map(\.id)
-            guard let index = order.firstIndex(of: id), order.indices.contains(index + delta) else { return }
-            order.remove(at: index)
-            let target = index + delta
             var arguments: [String: Any] = [:]
-            if order.indices.contains(target) { arguments["before_session_id"] = order[target] }
+            if let before { arguments["before_session_id"] = before }
             _ = try runtime.request("session.move", arguments, sessionID: id)
         }, finish: { [weak self] _ in self?.refreshSessions() })
     }
@@ -761,11 +840,15 @@ final class Workspace: ObservableObject {
         rename = .init(target: .session(session.id), label: session.label)
     }
 
-    func submitRename() {
+    func beginTabRename(_ tab: WorkspaceTab, inline: Bool) {
+        rename = .init(target: .tab(tab.id), label: tab.label, inline: inline)
+    }
+
+    func submitRename(restoringDefault: Bool = false) {
         guard let rename, !modifying else { return }
         modifying = true
         self.rename = nil
-        let label = rename.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = restoringDefault ? "" : rename.label.trimmingCharacters(in: .whitespacesAndNewlines)
         update(taking: { runtime in
             switch rename.target {
             case let .session(id):
@@ -803,6 +886,13 @@ final class Workspace: ObservableObject {
         refreshSessions()
     }
 
+    private func showTransientNotice(_ notice: TerminalNotice) {
+        terminalNotice = notice
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
+        }
+    }
+
     private func receiveActivity(_ envelope: ControlConnection.Object) {
         guard envelope["type"] as? String == "session_event",
               let session = envelope["payload"] as? ControlConnection.Object,
@@ -833,10 +923,7 @@ final class Workspace: ObservableObject {
                   let title = payload["title"] as? String else { return }
             let body = payload["body"] as? String ?? ""
             let notice = makeTerminalNotice(title, body.isEmpty ? tab.title : body, session: sessionID, tab: tab)
-            terminalNotice = notice
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
-            }
+            showTransientNotice(notice)
             if UserDefaults.standard.object(forKey: NotificationPreference.terminalAlerts) as? Bool ?? true {
                 deliverTerminalNotification?(notice.title, notice.body, notice.open)
             }
@@ -880,9 +967,11 @@ final class Workspace: ObservableObject {
 
     func newTab() {
         guard selection != nil, !modifying else { return }
+        let source = activePane?.id
         modifying = true
         update(taking: { runtime in
-            try runtime.openWindow(runtime.request("session.new_window", ["layout": Self.shell]))
+            let layout = runtime.shellLayout(inheritingFrom: source)
+            return try runtime.openWindow(runtime.request("session.new_window", ["layout": layout]))
         }, finish: { [weak self] opened in self?.add(opened) })
     }
 
@@ -895,7 +984,7 @@ final class Workspace: ObservableObject {
         guard currentSession != nil, !modifying else { return }
         modifying = true
         update(taking: { runtime in
-            _ = try runtime.request("session.new_window", ["layout": Self.shell], sessionID: id)
+            _ = try runtime.request("session.new_window", ["layout": runtime.shellLayout()], sessionID: id)
             return try runtime.attach(id)
         }, finish: { [weak self] opened in self?.show(opened) })
     }
@@ -908,7 +997,8 @@ final class Workspace: ObservableObject {
             let result = try runtime.request("session.new_split", [
                 "anchor_id": anchor,
                 "direction": direction.horizontal ? "horizontal" : "vertical",
-                "side": direction.before ? "before" : "after", "focus": true, "layout": Self.shell
+                "side": direction.before ? "before" : "after", "focus": true,
+                "layout": runtime.shellLayout(inheritingFrom: anchor)
             ])
             return try runtime.openPane(result)
         }, finish: { [weak self] opened in
@@ -928,10 +1018,43 @@ final class Workspace: ObservableObject {
         })
     }
 
-    func select(_ id: String) {
+    func canNavigateTab(forward: Bool) -> Bool {
+        navigationTarget(forward: forward) != nil
+    }
+
+    private func navigationTarget(forward: Bool) -> String? {
+        guard let session = currentSession else { return nil }
+        let history = (forward ? tabForward[session] : tabBack[session]) ?? []
+        return history.last { id in id != selection && tabs.contains { $0.id == id } }
+    }
+
+    func navigateTab(forward: Bool) {
+        guard let session = currentSession, let current = selection,
+              let target = navigationTarget(forward: forward) else { return }
+        var history = (forward ? tabForward[session] : tabBack[session]) ?? []
+        guard let index = history.lastIndex(of: target) else { return }
+        history.removeSubrange(index...)
+        if forward {
+            tabForward[session] = history
+            tabBack[session, default: []].append(current)
+        } else {
+            tabBack[session] = history
+            tabForward[session, default: []].append(current)
+        }
+        select(target, recordingVisit: false)
+    }
+
+    private func recordTabVisit() {
+        guard let session = currentSession, let selection else { return }
+        tabBack[session, default: []].append(selection)
+        tabForward[session] = nil
+    }
+
+    func select(_ id: String, recordingVisit: Bool = true) {
         guard tabs.contains(where: { $0.id == id }) else { return }
         unreadTabs.remove(id)
         guard selection != id else { return }
+        if recordingVisit { recordTabVisit() }
         dismissFind()
         selection = id
         zoom = false
@@ -959,9 +1082,21 @@ final class Workspace: ObservableObject {
         send("session.focus_block", ["block_id": id])
     }
 
-    func cycleTab(_ delta: Int) {
-        guard let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
-        select(tabs[(index + delta + tabs.count) % tabs.count].id)
+    func cycleTab(_ delta: Int, acrossSessions: Bool) {
+        guard !modifying, let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
+        let target = index + delta
+        if acrossSessions, !tabs.indices.contains(target), sessions.count > 1,
+           let current = sessions.firstIndex(where: { $0.id == currentSession }) {
+            let adjacent = sessions[(current + delta + sessions.count) % sessions.count].id
+            modifying = true
+            update(taking: { try $0.attach(adjacent) }, finish: { [weak self] opened in
+                guard let self else { return }
+                self.show(opened)
+                if let edge = delta < 0 ? opened.tabs.last : opened.tabs.first { self.select(edge.id) }
+            })
+        } else {
+            select(tabs[(target + tabs.count) % tabs.count].id)
+        }
     }
 
     func cyclePane(_ delta: Int) {
@@ -1084,23 +1219,46 @@ final class Workspace: ObservableObject {
             closeTab()
             return
         }
-        send("block.close", ["block_id": tab.focus])
+        send("block.close", ["block_id": tab.focus, "undoable": true])
         tabs[index].removePane(tab.focus)
         tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
     }
 
-    func closeTab() {
-        guard let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
+    func closeTab(_ id: String? = nil) {
+        guard let tab = tabs.first(where: { $0.id == (id ?? selection) }) else { return }
+        if let blocked = activity.first(where: { item in
+            item.session == currentSession && item.state == "blocked" && tab.panes.contains { $0.id == item.block }
+        }) {
+            blockedTabClose = blocked
+            return
+        }
+        closeTabImmediately(tab.id)
+    }
+
+    func resolveBlockedTabClose(_ close: Bool, goToPane: Bool = false) {
+        guard let item = blockedTabClose else { return }
+        blockedTabClose = nil
+        guard item.session == currentSession else { return }
+        if goToPane {
+            openActivity(item)
+        } else if close, let tab = tabs.first(where: { $0.panes.contains { $0.id == item.block } }) {
+            closeTabImmediately(tab.id)
+        }
+    }
+
+    private func closeTabImmediately(_ id: String) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         dismissFind()
         guard tabs.count > 1 else { window?.performClose(nil); return }
-        let id = tabs[index].id
-        send("session.close_window", ["window_id": id])
+        send("session.close_window", ["window_id": id, "undoable": true])
         tabs.remove(at: index)
         mutedTabs.remove(id)
         unreadTabs.remove(id)
-        selection = tabs[min(index, tabs.count - 1)].id
-        unreadTabs.remove(tabs[min(index, tabs.count - 1)].id)
-        zoom = false
+        if selection == id {
+            selection = tabs[min(index, tabs.count - 1)].id
+            unreadTabs.remove(tabs[min(index, tabs.count - 1)].id)
+            zoom = false
+        }
     }
 
     func closeOtherTabs() {
@@ -1141,12 +1299,11 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private static let shell = ["block": ["flavor": "com.superlogical.terminal.shell"]]
-
     private func add(_ opened: Runtime.OpenedWindow) {
         dismissFind()
         let pane = TerminalPane(opened.pane.id, stream: opened.pane.stream)
         tabs.append(.init(id: opened.id, tree: .terminal(pane), focus: pane.id))
+        recordTabVisit()
         selection = opened.id
         zoom = false
     }
@@ -1296,9 +1453,31 @@ final class Workspace: ObservableObject {
             }
         }
 
+        func shellLayout(inheritingFrom source: String? = nil) -> [String: Any] {
+            var block: [String: Any] = ["flavor": "com.superlogical.terminal.shell"]
+            var options: [String: Any] = [:]
+            if control === localControl,
+               let input = UserDefaults.standard.string(forKey: ShellStartupCommand.preferenceKey),
+               let command = ShellStartupCommand.arguments(input), !command.isEmpty {
+                options["shell"] = "none"
+                options["command"] = command
+            }
+            if let source, let process = try? request("com.superlogical.terminal.process", ["block_id": source, "args": [:]]) {
+                for key in ["foreground", "child"] {
+                    let info = process[key] as? [String: Any]
+                    if let directory = info?["cwd"] as? String, directory.hasPrefix("/") {
+                        options["cwd"] = directory
+                        break
+                    }
+                }
+            }
+            if !options.isEmpty { block["options"] = options }
+            return ["block": block]
+        }
+
         private func createSession(label: String? = nil) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
-            var arguments: [String: Any] = ["initial_windows": [["layout": Workspace.shell]]]
+            var arguments: [String: Any] = ["initial_windows": [["layout": shellLayout()]]]
             if let label { arguments["label"] = label }
             let result = try control.request("session.create", arguments)
             guard let id = result["session_id"] as? String else { throw SpotError.message("Missing session ID") }
@@ -1370,7 +1549,21 @@ final class Workspace: ObservableObject {
             }
         }
 
-        func attach(_ id: String) throws -> OpenedSession {
+        func undoClose(reusing panes: [String: TerminalPane]) throws -> OpenedSession? {
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            let reopened: [String: Any]
+            do {
+                reopened = try control.request("client.undo_close")
+            } catch SpotError.message(let message) where message == "nothing to undo" || message == "not_found: nothing to undo" {
+                return nil
+            }
+            guard let id = reopened["session_id"] as? String else {
+                throw SpotError.message("Missing restored session ID")
+            }
+            return try attach(id, reusing: id == session ? panes : [:])
+        }
+
+        func attach(_ id: String, reusing panes: [String: TerminalPane] = [:]) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
             if let label = UserDefaults.standard.string(forKey: WorkspacePreference.clientLabel), !label.isEmpty {
                 try? setClientLabel(label)
@@ -1389,7 +1582,7 @@ final class Workspace: ObservableObject {
                         if let blockID = block["block_id"] as? String { labels[blockID] = block["label"] as? String }
                     }
                     let tree = try (tiled["layout"] as? [String: Any]).map {
-                        try openTree($0, control: control, session: id, labels: labels)
+                        try openTree($0, control: control, session: id, labels: labels, reusing: panes)
                     } ?? .empty
                     let floating = try layers.filter { $0["kind"] as? String == "floating" }.map { layer in
                         guard let layerID = layer["layer_id"] as? String, let bounds = layer["bounds"] as? [Double],
@@ -1398,7 +1591,7 @@ final class Workspace: ObservableObject {
                         }
                         return FloatingPaneLayer(id: layerID, bounds: CGRect(x: bounds[0], y: bounds[1],
                                                                               width: bounds[2], height: bounds[3]),
-                                                 tree: try openTree(layout, control: control, session: id, labels: labels),
+                                                 tree: try openTree(layout, control: control, session: id, labels: labels, reusing: panes),
                                                  minimized: layer["state"] as? String == "minimized")
                     }
                     let focused = window["focused_block_id"] as? String
@@ -1424,16 +1617,17 @@ final class Workspace: ObservableObject {
         }
 
         private func openTree(_ node: [String: Any], control: ControlConnection, session: String,
-                              labels: [String: String]) throws -> PaneTree {
+                              labels: [String: String], reusing panes: [String: TerminalPane]) throws -> PaneTree {
             if let block = node["block_id"] as? String {
+                if let pane = panes[block] { return .terminal(pane) }
                 return .terminal(TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block),
                                               label: labels[block] ?? ""))
             }
             if let split = node["split"] as? [String: Any],
                let first = split["before"] as? [String: Any], let second = split["after"] as? [String: Any] {
                 return try .split(split["direction"] as? String == "horizontal",
-                                  openTree(first, control: control, session: session, labels: labels),
-                                  openTree(second, control: control, session: session, labels: labels))
+                                  openTree(first, control: control, session: session, labels: labels, reusing: panes),
+                                  openTree(second, control: control, session: session, labels: labels, reusing: panes))
             }
             throw SpotError.message("Invalid terminal layout")
         }

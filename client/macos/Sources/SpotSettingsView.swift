@@ -290,6 +290,16 @@ enum WorkspaceAnimationStyle: String, CaseIterable {
 enum WorkspaceToolbarPlacement: String, CaseIterable {
     case above, left, right, below
 
+    var actionID: String { "client.setting.interface.toolbar.layout.\(rawValue)" }
+    var actionTitle: String {
+        switch self {
+        case .above: "Tabs Above"
+        case .left: "Tabs on the Left"
+        case .right: "Tabs on the Right"
+        case .below: "Tabs Below"
+        }
+    }
+
     var vertical: Bool { self == .left || self == .right }
     var precedesContent: Bool { self == .above || self == .left }
     var alignment: Alignment {
@@ -341,6 +351,8 @@ struct SpotSettingsView: View {
     var startServer: (() -> Void)? = nil
     var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
     var copyVersionInfo: (() -> Void)? = nil
+    var appUpdates: AppUpdates? = nil
+    @State private var appUpdateAutomationVisible = false
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginItemMessage: String?
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
@@ -372,6 +384,7 @@ struct SpotSettingsView: View {
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.terminalFontName) private var terminalFontName = TerminalFontOptions.defaultFace
+    @AppStorage(ShellStartupCommand.preferenceKey) private var shellStartupCommand = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
     @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
@@ -835,6 +848,7 @@ struct SpotSettingsView: View {
                 }
                 .padding(.bottom, 6)
             }
+            if let appUpdates { appUpdateSettings(appUpdates) }
             section("Startup") {
                 card {
                     toggleRow("Open Spot at login", value: Binding(get: { loginItemEnabled }, set: setLoginItem))
@@ -1210,6 +1224,21 @@ struct SpotSettingsView: View {
                     }
                 }
             }
+            section("Shell") {
+                card {
+                    Text("Startup command")
+                    TextEditor(text: $shellStartupCommand)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 48)
+                        .accessibilityLabel("Startup command")
+                    Text("Executable and arguments. Use quotes to group arguments. Applies to new terminals on this Mac. Remote hosts use their own default shell. New tabs and splits use the source terminal’s working directory when available. Otherwise, they use the server’s default directory.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if ShellStartupCommand.arguments(shellStartupCommand) == nil {
+                        Text("Enter a valid executable and arguments. Until then, new terminals use the default shell.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
         case .advancedFont: advancedFontSettings
         case .customizePanes: panesSettings
         case .customizeQuickTerminal: quickTerminalSettings
@@ -1376,6 +1405,75 @@ struct SpotSettingsView: View {
         }
     }
 
+    private func appUpdateSettings(_ updates: AppUpdates) -> some View {
+        card {
+            row(updates.state.title) {
+                switch updates.state {
+                case .checking, .installing:
+                    ProgressView().controlSize(.small)
+                case .downloading:
+                    if let progress = updates.progress {
+                        ProgressView(value: progress).frame(width: 92)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                case .available:
+                    Button("Download") { updates.install(download: true) }
+                    Button("Install and Relaunch") { updates.install() }
+                case .ready:
+                    Button(updates.idleInstallRequested ? "Waiting for Idle…" : "Relaunch when Idle") {
+                        updates.install(whenIdle: true)
+                    }
+                    .disabled(updates.idleInstallRequested)
+                    Button("Install and Relaunch") { updates.install() }
+                default:
+                    Button("Check Now") { updates.check(quiet: false) }
+                        .disabled(!updates.canCheck)
+                }
+            }
+            if !updates.configured {
+                Text("App updates are not configured for this build.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if case .failed(let error) = updates.state {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            } else if let date = updates.lastCheck {
+                Text("Last checked \(date.formatted(.relative(presentation: .named)))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            rule
+            row("Update Channel") {
+                Picker("Update Channel", selection: Binding(get: { updates.channel }, set: { _ = updates.setChannel($0) })) {
+                    ForEach(AppUpdates.Channel.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden().disabled(!updates.canChangeChannel)
+            }
+            Text(updates.channel.detail).font(.caption).foregroundStyle(.secondary)
+            rule
+            row("Automatic Updates") {
+                Button("Automatic Updates") { appUpdateAutomationVisible = true }
+                    .sheet(isPresented: $appUpdateAutomationVisible) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Toggle("Download new updates when available", isOn: Binding(
+                                get: { updates.automation != .notify },
+                                set: { updates.setAutomation($0 ? .download : .notify) }
+                            ))
+                            Text("Downloads updates in the background and asks to install.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Toggle("Install updates automatically", isOn: Binding(
+                                get: { updates.automation == .install },
+                                set: { updates.setAutomation($0 ? .install : .download) }
+                            ))
+                            Text("Relaunches when Spot’s windows are out of sight.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Button("Done") { appUpdateAutomationVisible = false }
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .padding()
+                    }
+            }
+        }
+    }
+
     private func colorSchemeOption(_ option: SpotAppearance) -> some View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
         let symbol = option == .system ? "circle.lefthalf.filled" : option == .light ? "sun.max" : "moon.stars"
@@ -1447,7 +1545,8 @@ struct SpotSettingsView: View {
         for shortcut in ShortcutPreferences.settingsOrder {
             guard let action = actions[shortcut.action],
                   shortcutSearch.isEmpty ||
-                  "\(action.title) \(ShortcutPreferences.chord(for: shortcut))".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
+                  "\(action.title) \(ShortcutPreferences.chord(for: shortcut)) \(action.searchAliases)"
+                    .localizedCaseInsensitiveContains(shortcutSearch) else { continue }
             if groups[action.group] == nil { names.append(action.group) }
             groups[action.group, default: []].append((action.title, shortcut))
         }

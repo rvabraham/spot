@@ -15,6 +15,7 @@ CODE_SIGN_IDENTITY = -
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 GHOSTTY_PREFIX = $(SRCROOT)/../../../ghostty-rex-vt
 GO_BINARY = go
+SPOT_SPARKLE_PUBLIC_KEY =
 HEADER_SEARCH_PATHS = $(inherited) "$(GHOSTTY_PREFIX)/include"
 LIBRARY_SEARCH_PATHS = $(inherited) "$(GHOSTTY_PREFIX)/lib"
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks

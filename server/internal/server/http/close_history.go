@@ -39,14 +39,7 @@ func holdClose(scope *connectionScope, sess *session.Session, block apitypes.Blo
 		return id, rev, err
 	}
 	for _, id := range held.IDs() {
-		_ = sess.WithBlockImplementation(id, func(impl session.BlockImplementation) error {
-			if term, ok := impl.(*terminalBlock); ok {
-				term.mu.Lock()
-				term.outputMux().CancelLeases()
-				term.mu.Unlock()
-			}
-			return nil
-		})
+		cancelHeldTerminalStreams(sess, id)
 	}
 	scope.undo.Add(sess.ID(), held.Release, func() (closePlace, error) {
 		place, err := held.Restore()
@@ -61,8 +54,22 @@ func holdClose(scope *connectionScope, sess *session.Session, block apitypes.Blo
 	return id, rev, nil
 }
 
+func cancelHeldTerminalStreams(sess *session.Session, id apitypes.BlockID) {
+	_ = sess.WithBlockImplementation(id, func(impl session.BlockImplementation) error {
+		if term, ok := impl.(*terminalBlock); ok {
+			term.mu.Lock()
+			term.outputMux().CancelLeases()
+			term.mu.Unlock()
+		}
+		return nil
+	})
+}
+
 func (s *SessionControl) holdSession(scope *connectionScope, sess *session.Session, index int) {
 	id := sess.ID()
+	for block := range sess.Blocks() {
+		cancelHeldTerminalStreams(sess, block.ID())
+	}
 	for client := range sess.Clients() {
 		sess.DisconnectClient(client.ID, false)
 	}
