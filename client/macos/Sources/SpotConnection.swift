@@ -108,6 +108,7 @@ final class LocalSpotServer {
     private let path: String
     private let directory: URL
     private let process: Process
+    private let exited = DispatchSemaphore(value: 0)
     private let ephemeral: Bool
     var pid: Int { Int(process.processIdentifier) }
 
@@ -152,6 +153,7 @@ final class LocalSpotServer {
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.standardError
+        process.terminationHandler = { [exited] _ in exited.signal() }
         self.process = process
         do {
             if !ephemeral {
@@ -180,10 +182,13 @@ final class LocalSpotServer {
         return try ControlConnection(path: path, expectedPeerPID: process.processIdentifier, onEvent: onEvent)
     }
 
-    func stop() {
+    func stop(gracePeriod: TimeInterval = 12) {
         guard process.isRunning else { return }
         process.terminate()
-        process.waitUntilExit()
+        if exited.wait(timeout: .now() + gracePeriod) == .timedOut, process.isRunning {
+            Darwin.kill(process.processIdentifier, SIGKILL)
+            process.waitUntilExit()
+        }
     }
 
     deinit {

@@ -102,6 +102,27 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(PlatformRenderView.glassTint(scheme: .light, style: .glass, focused: false), 0)
     }
 
+    func testLocalServerStopEscalatesWhenHelperIgnoresTermination() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let script = root.appendingPathComponent("helper")
+        try "#!/bin/sh\ntrap '' TERM\n: > \"$SPOT_RUNTIME_DIR/ready\"\nexec /bin/sleep 60\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let run = root.appendingPathComponent("run")
+        let server = try LocalSpotServer(executable: script, runtimeDirectory: run)
+        let ready = run.appendingPathComponent("ready").path
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        while !FileManager.default.fileExists(atPath: ready), ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ready))
+        server.stop(gracePeriod: 0.1)
+        XCTAssertEqual(Darwin.kill(pid_t(server.pid), 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
     func testOnlyDarkClassicPaletteUsesAnOpaqueFill() {
         XCTAssertNotNil(ActionPalette.classicDarkFill(scheme: .dark, style: .classic))
         XCTAssertNil(ActionPalette.classicDarkFill(scheme: .dark, style: .glass))
