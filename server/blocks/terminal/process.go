@@ -379,7 +379,9 @@ func invokedPath(argv0, cwd, executable string) string {
 		return ""
 	}
 	if !filepath.IsAbs(argv0) {
-		if cwd == "" || !strings.ContainsRune(argv0, filepath.Separator) {
+		if cwd == "" || strings.IndexFunc(argv0, func(r rune) bool {
+			return r <= 255 && os.IsPathSeparator(byte(r))
+		}) < 0 {
 			return ""
 		}
 		argv0 = filepath.Join(cwd, argv0)

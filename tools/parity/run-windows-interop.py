@@ -114,6 +114,12 @@ class Fixture:
         self.calls = []
         self.env = os.environ.copy()
         self.env.update(REX_AUTOSTART="0", SPOT_AUTOSTART="0")
+        self.env.update(EDITOR="parity-editor.cmd", VISUAL="parity-visual.cmd",
+                        WINDOWS_PARITY_MARKER="parity-inherited")
+        bin_dir = path / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "parity-editor.cmd").write_text("@echo parity-editor-on-path\n", encoding="ascii")
+        self.env["PATH"] = str(bin_dir) + os.pathsep + self.env.get("PATH", "")
         for brand in ("REX", "SPOT"):
             self.env.pop(f"{brand}_SERVER", None)
             self.env[f"{brand}_RUNTIME_DIR"] = str(path)
@@ -196,6 +202,11 @@ def exercise(f):
         result = f.cli("capture", "-s", "portable", "-b", label)
         return result.returncode == 0 and marker in result.stdout
 
+    def cli_matches(args, code, *phrases):
+        result = f.cli(*args, binary=f.binary)
+        output = (result.stdout + result.stderr).lower()
+        return (result.returncode == 0) == (code == 0) and all(p.lower() in output for p in phrases)
+
     row("wire.status", lambda: wire("server.status", lambda p: any(
         entry["transport"] == "named_pipe" and entry["primary"] for entry in p["listeners"])))
     row("wire.whoami", lambda: wire("server.whoami", lambda p: (
@@ -214,6 +225,31 @@ def exercise(f):
     row("shell.wsl", lambda: run("wsl", "none", "wsl.exe", "-d", "Ubuntu", "--exec", "/bin/echo", "native-wsl")
         and capture("wsl", "native-wsl"))
     row("shell.config-reload", lambda: f.cli("config", "reload").returncode == 0)
+    row("shell.inherited-environment", lambda: run("inherited", "none", "cmd.exe", "/d", "/c",
+        "echo %WINDOWS_PARITY_MARKER%") and capture("inherited", "parity-inherited"))
+    row("shell.editor-on-path", lambda: run("editor", "none", "cmd.exe", "/d", "/c",
+        "%EDITOR%") and capture("editor", "parity-editor-on-path"))
+    row("shell.visual-inheritance", lambda: run("visual", "none", "cmd.exe", "/d", "/c",
+        "echo %VISUAL%") and capture("visual", "parity-visual.cmd"))
+    row("shell.config-edit-unknown", lambda: cli_matches(("config", "edit"), 1, 'unknown command "edit"'))
+    row("shell.install-validates-before-registration", lambda: cli_matches(
+        ("server", "install", "--user", "--", "--not-a-server-option"), 1, "unknown flag", "not-a-server-option"))
+    row("shell.service-install-help", lambda: cli_matches(("server", "install", "--help"), 0,
+        "windows service", "administrator", "password"))
+    row("shell.elevation-help", lambda: cli_matches(("server", "start", "--help"), 0,
+        "--elevated", "administrator"))
+    for name, args, phrases in (
+        ("config-help", ("config", "--help"), ("check", "reload")),
+        ("run-help", ("run", "--help"), ("--wait", "--shell", "--keep-open")),
+        ("capture-help", ("capture", "--help"), ("--block", "--session")),
+        ("server-help", ("server", "--help"), ("install", "logs", "run", "start", "status", "stop")),
+        ("block-help", ("block", "--help"), ("close", "list", "send-key")),
+        ("window-help", ("window", "--help"), ("close", "list")),
+        ("api-help", ("api", "--help"), ("call", "describe", "list")),
+        ("unknown-subcommand", ("server", "no-such-command"), ('unknown command "no-such-command"',)),
+        ("unknown-flag", ("config", "check", "--no-such-flag"), ("unknown flag", "no-such-flag")),
+    ):
+        row("shell." + name, lambda: cli_matches(args, 1 if name.startswith("unknown-") else 0, *phrases))
     row("shell.ctrl-break-validation", lambda: (r := f.cli("send-key", "ctrl+break")).returncode != 0
         and "unknown key" in r.stderr)
     row("shell.kill", lambda: f.cli("kill", "portable").returncode == 0)

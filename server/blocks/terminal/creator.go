@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -181,10 +182,10 @@ func (c *Creator) exposeRexExecutable(env []string) []string {
 	}
 	dir := filepath.Dir(c.RexExecutable)
 	env = setEnv(env, "SPOT_BIN_DIR", EnvValue{Value: dir})
-	for _, entry := range env {
-		if path, ok := strings.CutPrefix(entry, "PATH="); ok && slices.Contains(filepath.SplitList(path), dir) {
-			return env
-		}
+	if slices.ContainsFunc(filepath.SplitList(terminalEnvValue(env, "PATH")), func(path string) bool {
+		return envNameEqual(runtime.GOOS == "windows")(path, dir)
+	}) {
+		return env
 	}
 	return prependPath(env, []string{dir})
 }
@@ -194,13 +195,8 @@ func prependPath(env, dirs []string) []string {
 		return env
 	}
 	path := strings.Join(dirs, string(os.PathListSeparator))
-	for i := len(env) - 1; i >= 0; i-- {
-		if current, ok := strings.CutPrefix(env[i], "PATH="); ok {
-			if current != "" {
-				path += string(os.PathListSeparator) + current
-			}
-			break
-		}
+	if current := terminalEnvValue(env, "PATH"); current != "" {
+		path += string(os.PathListSeparator) + current
 	}
 	return setEnv(env, "PATH", EnvValue{Value: path})
 }
@@ -241,15 +237,20 @@ func (o ShellOptions) child() ([]string, error) {
 }
 
 func ChildHome(env []string, fallback string) string {
-	for i := len(env) - 1; i >= 0; i-- {
-		if value, ok := strings.CutPrefix(env[i], "HOME="); ok {
-			if value != "" {
-				return value
-			}
-			break
-		}
+	if value := terminalEnvValue(env, "HOME"); value != "" {
+		return value
 	}
 	return fallback
+}
+
+func terminalEnvValue(env []string, name string) string {
+	equal := envNameEqual(runtime.GOOS == "windows")
+	for i := len(env) - 1; i >= 0; i-- {
+		if key, value, ok := strings.Cut(env[i], "="); ok && equal(key, name) {
+			return value
+		}
+	}
+	return ""
 }
 
 func (o ShellOptions) Validate() error {

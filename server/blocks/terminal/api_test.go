@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -207,6 +208,9 @@ func TestPortScanCompleteness(t *testing.T) {
 
 func TestWatchProcessExit(t *testing.T) {
 	cmd := exec.Command("sh", "-c", "read line")
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("powershell.exe", "-NoProfile", "-Command", "[Console]::ReadLine()")
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -431,13 +435,25 @@ func TestProcessPresentation(t *testing.T) {
 	}
 	dir := t.TempDir()
 	link := filepath.Join(dir, "cmd")
-	if err := os.Symlink("/bin/sh", link); err != nil {
+	target, other := "/bin/sh", "/bin/cat"
+	linkFile := os.Symlink
+	if runtime.GOOS == "windows" {
+		target = filepath.Join(dir, "target.exe")
+		other = filepath.Join(dir, "other.exe")
+		for _, path := range []string{target, other} {
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		linkFile = os.Link
+	}
+	if err := linkFile(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if got := invokedPath("./cmd", dir, "/bin/sh"); got != link {
+	if got := invokedPath("./cmd", dir, target); got != link {
 		t.Fatalf("invoked path = %q", got)
 	}
-	if got := invokedPath("./cmd", dir, "/bin/cat"); got != "" {
+	if got := invokedPath("./cmd", dir, other); got != "" {
 		t.Fatalf("unverified invoked path = %q", got)
 	}
 }

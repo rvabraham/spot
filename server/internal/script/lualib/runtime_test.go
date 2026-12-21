@@ -2,7 +2,10 @@ package lualib
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -58,10 +61,15 @@ func TestReloadDisablesResumeAfterInvalidConfiguration(t *testing.T) {
 	r := New(nil)
 	defer r.Close()
 	ctx := context.Background()
-	if err := r.Reload(ctx, `rex.set("resume.trust.cat", {command={"/bin/cat"}, dir={"/"}})`); err != nil {
+	dir := t.TempDir()
+	command, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, got := r.ResumePolicy().Check([]string{"cat"}, "/bin/cat", "/"); len(got) != 1 || got[0] != "/bin/cat" {
+	if err := r.Reload(ctx, fmt.Sprintf(`rex.set("resume.trust.cat", {command={%q}, dir={%q}})`, command, dir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := r.ResumePolicy().Check([]string{filepath.Base(command)}, command, dir); len(got) != 1 || got[0] != command {
 		t.Fatal("loaded rule did not accept the configured executable")
 	}
 	if err := r.Reload(ctx, `rex.set("resume.trust.cat", {command={"cat"}})`); err == nil || r.ResumePolicy().Enabled() {

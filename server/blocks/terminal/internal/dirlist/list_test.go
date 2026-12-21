@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestEncodedBudgetAndResolve(t *testing.T) {
 	dir := t.TempDir()
 	name := "&<file>"
+	if runtime.GOOS == "windows" {
+		name = "&file"
+	}
 	if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
 		t.Fatal(err)
 	}

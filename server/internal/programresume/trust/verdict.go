@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -64,7 +65,7 @@ func (p *Policy) check(command []string, executable, dir string, detect bool) (s
 			continue
 		}
 		want, err := os.Stat(name)
-		if err != nil || !want.Mode().IsRegular() || want.Mode().Perm()&0111 == 0 {
+		if err != nil || !executableFile(name, want) {
 			continue
 		}
 		have, err := os.Stat(executable)
@@ -93,12 +94,23 @@ func (p *Policy) checkSaved(name string, command []string, dir string, detected 
 	for _, rule := range p.rules {
 		if rule.Name == name && (!detected || rule.Detect) && slices.Equal(rule.Command, command) && rule.allowsDir(dir) {
 			info, err := os.Stat(rule.Command[0])
-			if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+			if err == nil && executableFile(rule.Command[0], info) {
 				return slices.Clone(rule.Command)
 			}
 		}
 	}
 	return nil
+}
+
+func executableFile(path string, info os.FileInfo) bool {
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		ext := filepath.Ext(path)
+		return strings.EqualFold(ext, ".exe") || strings.EqualFold(ext, ".com")
+	}
+	return info.Mode().Perm()&0111 != 0
 }
 
 func (r Rule) allowsDir(dir string) bool {

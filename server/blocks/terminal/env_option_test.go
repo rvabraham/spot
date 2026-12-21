@@ -2,14 +2,22 @@ package terminal
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
 
 func TestCreatorRestoreUsesSavedDimensionsWithoutReplayingInput(t *testing.T) {
-	raw := json.RawMessage(`{"shell":"none","command":["/bin/sh"],"size":{"columns":80,"rows":24},"initial_input":"exit\\n"}`)
+	raw, err := json.Marshal(ShellOptions{
+		Shell: "none", Command: testShellCommand(),
+		Size: &ResizeReq{Columns: 80, Rows: 24}, InitialInput: "exit\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	size := ResizeReq{Columns: 101, Rows: 35}
 	_, options, _, err := new(Creator).Restore(ShellFlavor, raw, size, nil)
 	if err != nil {
@@ -23,10 +31,13 @@ func TestCreatorRestoreUsesSavedDimensionsWithoutReplayingInput(t *testing.T) {
 func TestCreatorCommand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	}
 	t.Setenv("SPOT_TERM", "xterm-test")
 	creator := new(Creator)
 	raw, err := json.Marshal(ShellOptions{
-		Shell: "none", Command: []string{"/bin/sh", "-c", "exit"},
+		Shell: "none", Command: testShellCommand(),
 		CWD: filepath.Join(home, "missing"),
 		Env: EnvVars{"HOME": {Value: "/child/home"}, "TERM": {Value: "override"},
 			"TERM_PROGRAM": {Unset: true}, "PATH": {Value: "/custom"}, "PWD": {Value: "/wrong"}},
@@ -55,6 +66,24 @@ func TestCreatorCommand(t *testing.T) {
 		return ""
 	}); err == nil {
 		t.Fatal("accepted unsupported flavor")
+	}
+}
+
+func testShellCommand() []string {
+	if runtime.GOOS == "windows" {
+		return []string{os.Getenv("ComSpec"), "/d", "/c", "exit"}
+	}
+	return []string{"/bin/sh", "-c", "exit"}
+}
+
+func TestWindowsEnvironmentNames(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows environment names are case-insensitive")
+	}
+	env := prependPath([]string{`Path=C:\Windows`, `home=C:\Users\child`}, []string{`C:\first`})
+	if !slices.Contains(env, `PATH=C:\first;C:\Windows`) ||
+		slices.Contains(env, `Path=C:\Windows`) || ChildHome(env, "") != `C:\Users\child` {
+		t.Fatalf("unexpected environment: %v", env)
 	}
 }
 
