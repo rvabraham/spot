@@ -4689,6 +4689,44 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testDefaultNumberShortcutsSelectTabsAndRejectMissingTargets() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        let suite = "SpotTests.TabShortcuts.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func waitForTabs(_ count: Int) throws {
+            let deadline = Date().addingTimeInterval(8)
+            while (workspace.tabs.count != count || workspace.selection == nil), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertNotNil(workspace.selection)
+            _ = try XCTUnwrap(workspace.tabs.indices.contains(count - 1) && workspace.tabs.count == count ? workspace.tabs.last : nil)
+        }
+        func press(_ index: Int, code: UInt16) throws -> Bool {
+            let text = String(index)
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: defaults)
+        }
+        XCTAssertFalse(try press(1, code: 18))
+        workspace.start()
+        try waitForTabs(1)
+        XCTAssertFalse(try press(9, code: 25))
+        for count in 2...9 {
+            workspace.newTab()
+            try waitForTabs(count)
+        }
+        for (offset, code) in ([18, 19, 20, 21, 23, 22, 26, 28, 25] as [UInt16]).enumerated() {
+            let tab = try XCTUnwrap(workspace.tabs.indices.contains(offset) ? workspace.tabs[offset] : nil)
+            XCTAssertTrue(try press(offset + 1, code: code))
+            XCTAssertEqual(workspace.selection, tab.id)
+        }
+    }
+
+    @MainActor
     func testDefaultShortcutsChangeFontAndToggleSessionActivity() throws {
         let workspace = Workspace()
         let suite = "SpotTests.TerminalShortcuts.\(UUID())"
