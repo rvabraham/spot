@@ -83,8 +83,8 @@ sudo; the default sends it over stdin for a per-user install. Both methods
 then enable `spot.socket` in the remote user's systemd manager and verify
 that the server answers on `$XDG_RUNTIME_DIR/spot/server.sock`. The socket
 starts the personal server on the first connection. The installer requests
-lingering so the socket is available after logout and at boot; pass `--user`
-to skip that request. A working systemd user manager is required. With a
+lingering so the socket is available after logout and at boot, including
+when `--user` is passed. A working systemd user manager is required. With a
 mirror, set `SPOT_RELEASE_BASE_URL` to its root on the initiating machine;
 both machines must be able to reach it.
 

@@ -18,7 +18,7 @@ type serverInstallOptions struct {
 }
 
 func serverInstallFlags(cmd *cobra.Command, opts *serverInstallOptions) {
-	cmd.Flags().BoolVar(&opts.user, "user", false, "run the service only while signed in")
+	cmd.Flags().BoolVar(&opts.user, "user", false, "install the personal user service with lingering")
 	cmd.Flags().BoolVar(&opts.jsonOutput, "json", false, "output the result as JSON")
 	cmd.Flags().BoolVar(&opts.yes, "yes", false, "confirm the remote change")
 }
@@ -56,7 +56,7 @@ func (t *endpoint) serverInstall(cmd *cobra.Command, operands []string, opts ser
 		if runtime.GOOS != "linux" {
 			return &install.UnsupportedError{OS: runtime.GOOS}
 		}
-		report, err := install.InstallSystemdUser(cmd.Context(), opts.user)
+		report, err := install.InstallSystemdUser(cmd.Context())
 		if err != nil {
 			return err
 		}

@@ -89,7 +89,7 @@ func (t *endpoint) serverInstallSSH(cmd *cobra.Command, operand string, opts ser
 	if err != nil {
 		return err
 	}
-	runner := install.SSHRunner{Options: sshOptions, ReleaseBaseURL: install.ReleaseBaseOverride(), SessionOnly: opts.user}
+	runner := install.SSHRunner{Options: sshOptions, ReleaseBaseURL: install.ReleaseBaseOverride()}
 	result, err := install.ApplyRemote(cmd.Context(), runner, host, t.remoteInstallOptions(cmd, opts))
 	if err != nil {
 		return err

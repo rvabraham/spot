@@ -21,7 +21,6 @@ type SSHRunner struct {
 	SSHPath        string
 	Options        []string
 	ReleaseBaseURL string
-	SessionOnly    bool
 	Verify         func(context.Context, string, string, bool) (*RemoteServer, error)
 }
 
@@ -172,11 +171,7 @@ func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method,
 	if !path.IsAbs(executable) {
 		return "", nil, errors.New("installer did not return an absolute executable path")
 	}
-	args = []string{executable, "server", "install", "--json"}
-	if r.SessionOnly {
-		args = append(args, "--user")
-	}
-	report, err := r.run(ctx, host, nil, log, args...)
+	report, err := r.run(ctx, host, nil, log, executable, "server", "install", "--json")
 	return executable, report, err
 }
 
