@@ -966,6 +966,13 @@ private struct SessionPickerPresenter: NSViewRepresentable {
             panel.makeKeyAndOrderFront(nil)
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) {
                 [weak workspace, weak window, weak panel] event in
+                if event.type == .keyDown, event.window === panel, let workspace,
+                   workspace.sessionPickerPage == .sessions,
+                   let chord = ActionCatalog.chord(event),
+                   ShortcutPreferences.bindings(for: chord).contains(where: { $0.action == "session.new" }) {
+                    workspace.createSessionFromPicker()
+                    return nil
+                }
                 if event.type == .keyDown, event.window === panel,
                    event.keyCode == 53 || ActionCatalog.chord(event) == "cmd+k" {
                     workspace?.sessionPicker = false
@@ -1003,7 +1010,6 @@ enum SessionPickerPage: String, CaseIterable {
 
 struct SessionPickerView: View {
     @ObservedObject var workspace: Workspace
-    @State private var search = ""
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
@@ -1013,7 +1019,7 @@ struct SessionPickerView: View {
         CGRect(x: window.minX + 82, y: window.maxY - 43 - 377, width: 194, height: 377)
     }
 
-    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var query: String { workspace.sessionPickerQuery }
 
     private var matches: [WorkspaceSession] {
         workspace.sessions.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
@@ -1055,12 +1061,12 @@ struct SessionPickerView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     .frame(width: 17)
-                TextEditor(text: $search)
+                TextEditor(text: $workspace.sessionPickerDraft)
                     .scrollContentBackground(.hidden)
                     .contentMargins(0, for: .scrollContent)
                     .frame(height: 16)
                     .overlay(alignment: .leading) {
-                        if search.isEmpty {
+                        if workspace.sessionPickerDraft.isEmpty {
                             Text("Filter or create…").foregroundStyle(.secondary)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
@@ -1071,7 +1077,7 @@ struct SessionPickerView: View {
                     .focused($searchFocused)
                     .onKeyPress(.return) {
                         if let session = matches.first { workspace.switchSession(session.id) }
-                        else if !query.isEmpty { workspace.newSession(label: query) }
+                        else if !query.isEmpty { workspace.createSessionFromPicker() }
                         return .handled
                     }
             }
@@ -1091,7 +1097,7 @@ struct SessionPickerView: View {
                 }
             }
             Divider()
-            Button("New Session", systemImage: "rectangle.on.rectangle.badge.plus", action: workspace.newSession)
+            Button("New Session", systemImage: "rectangle.on.rectangle.badge.plus", action: workspace.createSessionFromPicker)
                 .buttonStyle(.plain)
                 .padding(.horizontal, 9)
                 .frame(height: 26)
