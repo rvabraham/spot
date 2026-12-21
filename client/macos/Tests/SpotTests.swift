@@ -102,6 +102,13 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(PlatformRenderView.glassTint(scheme: .light, style: .glass, focused: false), 0)
     }
 
+    func testOnlyDarkClassicPaletteUsesAnOpaqueFill() {
+        XCTAssertNotNil(ActionPalette.classicDarkFill(scheme: .dark, style: .classic))
+        XCTAssertNil(ActionPalette.classicDarkFill(scheme: .dark, style: .glass))
+        XCTAssertNil(ActionPalette.classicDarkFill(scheme: .dark, style: .untintedGlass))
+        XCTAssertNil(ActionPalette.classicDarkFill(scheme: .light, style: .classic))
+    }
+
     func testBundledCatalogIncludesAllObservedRegistrations() throws {
         let bundle = try appBundle()
         func read<T: Decodable>(_ name: String, as type: T.Type) throws -> T {

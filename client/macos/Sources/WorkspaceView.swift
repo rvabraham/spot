@@ -750,7 +750,12 @@ private struct TerminalFindBar: View {
     }
 }
 
-private struct ActionPalette: View {
+struct ActionPalette: View {
+    static func classicDarkFill(scheme: ColorScheme, style: SettingsInterfaceStyle) -> Color? {
+        guard scheme == .dark, !style.isGlass else { return nil }
+        return Color(red: 30.0 / 255, green: 32.0 / 255, blue: 35.0 / 255)
+    }
+
     @ObservedObject var workspace: Workspace
     @State private var query = ""
     @State private var index = 0
@@ -758,6 +763,7 @@ private struct ActionPalette: View {
     @State private var inputValue = ""
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
 
     private static let suggested = [
         "session.switch", "session.rename", "client.tab.rename", "client.host.add",
@@ -805,6 +811,9 @@ private struct ActionPalette: View {
                 RoundedRectangle(cornerRadius: 18)
                     .fill(Color(white: 0.975))
                     .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
+            } else if let fill = Self.classicDarkFill(scheme: scheme, style: interfaceStyle) {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(fill)
             } else {
                 RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
                     .overlay {
