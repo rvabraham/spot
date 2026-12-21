@@ -165,7 +165,7 @@ func (t *endpoint) openPairedControl(ctx context.Context) (*control.ControlClien
 		return nil, err
 	}
 	transport, closeTransport := peer.HTTPClient()
-	return control.OpenTransportControl(ctx, "ws://paired/api/control", transport, closeTransport)
+	return control.OpenTransportControl(ctx, "ws://rex/api/control", transport, closeTransport)
 }
 
 func (t *endpoint) newAPICommand() *cobra.Command {

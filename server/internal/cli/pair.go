@@ -77,7 +77,7 @@ func (t *endpoint) newPairCommand() *cobra.Command {
 }
 
 func validatePairArgs(cmd *cobra.Command, args []string) error {
-	if len(args) == 1 && !strings.HasPrefix(args[0], "spot://") {
+	if len(args) == 1 && !strings.HasPrefix(args[0], "rex://") {
 		return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
 	}
 	return cobra.MaximumNArgs(1)(cmd, args)
@@ -252,7 +252,7 @@ func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSO
 			if age > 0 {
 				paired = strings.TrimSuffix(age.String(), "0s") + " ago"
 			}
-			fmt.Fprintf(w, "%s\t%.12s\t%s\t%s\n", device.Name, device.ID, paired, connected)
+			fmt.Fprintf(w, "%s\t%.12s\t%s\t%s\n", device.Name, strings.TrimPrefix(device.ID, "nodekey:"), paired, connected)
 		}
 		return w.Flush()
 	}
@@ -281,11 +281,11 @@ func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSO
 	if device.ID != "" {
 		switch action {
 		case "confirm":
-			_, err = fmt.Fprintf(out, "Paired %q, ID %.12s.\n", device.Name, device.ID)
+			_, err = fmt.Fprintf(out, "Paired %q, ID %.12s.\n", device.Name, strings.TrimPrefix(device.ID, "nodekey:"))
 		case "reject":
 			_, err = fmt.Fprintf(out, "Turned away %q. The link still works for another device.\n", device.Name)
 		case "remove":
-			_, err = fmt.Fprintf(out, "Unpaired %q, ID %.12s.\n", device.Name, device.ID)
+			_, err = fmt.Fprintf(out, "Unpaired %q, ID %.12s.\n", device.Name, strings.TrimPrefix(device.ID, "nodekey:"))
 		}
 		return err
 	}
@@ -298,14 +298,14 @@ func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSO
 func pairingActionDevice(status server.ServerPairingStatus, action, selector string) server.ServerPairingDevice {
 	if action != "remove" {
 		request := status.Request
-		if selector == request.DeviceID || strings.ReplaceAll(selector, " ", "") == strings.ReplaceAll(request.Code, " ", "") {
+		if selector == request.DeviceID || selector != "" && strings.HasPrefix(strings.TrimPrefix(request.DeviceID, "nodekey:"), selector) || strings.ReplaceAll(selector, " ", "") == strings.ReplaceAll(request.Code, " ", "") {
 			return server.ServerPairingDevice{ID: request.DeviceID, Name: request.Name}
 		}
 		return server.ServerPairingDevice{}
 	}
 	var match server.ServerPairingDevice
 	for _, device := range status.Devices {
-		if !strings.HasPrefix(device.ID, selector) && device.Name != selector {
+		if !strings.HasPrefix(device.ID, selector) && !strings.HasPrefix(strings.TrimPrefix(device.ID, "nodekey:"), selector) && device.Name != selector {
 			continue
 		}
 		if match.ID != "" {

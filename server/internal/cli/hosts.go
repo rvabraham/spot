@@ -95,6 +95,9 @@ func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
 		record.set("endpoints", addresses)
 		record.set("source", "stored")
 		record.set("paired_here", true)
+		if host.AddedFrom != "" {
+			record.set("added_from", host.AddedFrom)
+		}
 		if host.Icon != "" {
 			record.set("icon", host.Icon)
 		}

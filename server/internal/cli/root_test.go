@@ -120,7 +120,7 @@ printf 'input:%s\n' "$invite"
 	}{
 		{[]string{"--json"}, "'pair' '--json'>\ninput:\n"},
 		{[]string{"confirm", "123", "456", "--json"}, "'pair' 'confirm' '--json' '--' '123' '456'>\ninput:\n"},
-		{[]string{"spot://pair?example", "--name", "a'b"}, "'pair' '--link-stdin' '--name=a'\"'\"'b'>\ninput:spot://pair?example\n"},
+		{[]string{"rex://pair?example", "--name", "a'b"}, "'pair' '--link-stdin' '--name=a'\"'\"'b'>\ninput:rex://pair?example\n"},
 	} {
 		var stdout bytes.Buffer
 		app := App{IO: IO{Stdin: strings.NewReader(""), Stdout: &stdout}}

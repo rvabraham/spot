@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tailscale/tailcat"
 	"tailscale.com/types/key"
 )
 
@@ -46,6 +47,36 @@ func TestPairedHostLifecycle(t *testing.T) {
 	}
 	if _, err := LookupEndpoint(root, hosts[0].Endpoint()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("removed endpoint: %v", err)
+	}
+}
+
+func TestRexPairingRecord(t *testing.T) {
+	root := t.TempDir()
+	keys := tailcat.NewPrivateKey()
+	a := pairAddress{info: keys.Public, relays: []uint16{1002}}
+	a.info.ServerDiscoPublic = tailcat.DiscoPublic{DiscoPublic: key.NewDisco().Public()}
+	node := a.info.ServerPublic.UntypedHexString()
+	record := pairingFile{Address: tailcat.Addr(a.encode()), DeviceKey: key.NewNode(), PairedAt: time.Now(), ServerName: "Studio"}
+	if err := writePrivate(pairingPath(root, node), record); err != nil {
+		t.Fatal(err)
+	}
+	saved := peerFile{Label: "Lab", Node: node, AddedFrom: "desk"}
+	if err := writePrivate(peerPath(root, saved.Label), saved); err != nil {
+		t.Fatal(err)
+	}
+	p, err := LookupEndpoint(root, saved.host().Endpoint())
+	if err != nil || p.key.Public() != record.DeviceKey.Public() || p.address != record.Address {
+		t.Fatal("could not load the pairing record by endpoint")
+	}
+	info, err := os.Stat(pairingPath(root, node))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("pairing record is not private")
+	}
+	if err := RemoveHost(root, saved.Label); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pairingPath(root, node)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pairing record not removed: %v", err)
 	}
 }
 
@@ -83,7 +114,8 @@ func TestPairingConfirmationAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := c.PairingStatus()
-	if first.Code != status.Request.Code || len(strings.ReplaceAll(first.Code, " ", "")) != 6 {
+	if res.Header.Get("Cache-Control") != "no-store" || first.State != "waiting" ||
+		first.Code != strings.ReplaceAll(status.Request.Code, " ", "") || len(first.Code) != 6 || status.Request.DeviceID != peer.String() {
 		t.Fatal("pairing codes did not match")
 	}
 	if _, err := c.PairingConfirm(ctx, "incorrect"); err == nil {
@@ -97,7 +129,12 @@ func TestPairingConfirmationAndRevocation(t *testing.T) {
 	if _, err := c.PairingConfirm(ctx, strings.ReplaceAll(first.Code, " ", "")); err != nil {
 		t.Fatal(err)
 	}
-	if err := decoder.Decode(&last); err != nil || last.Accepted == nil || !*last.Accepted {
+	res, err = s.Client().Get(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if err := json.NewDecoder(res.Body).Decode(&last); err != nil || last.State != "allowed" || !res.Close {
 		t.Fatalf("approval not sent: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(root, "pairing", "server.json"))

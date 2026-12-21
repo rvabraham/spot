@@ -4,14 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +27,7 @@ import (
 
 const (
 	window   = 5 * time.Minute
-	pairPath = "/spot/pair"
+	pairPath = "/pair"
 )
 
 type Device struct {
@@ -40,13 +39,18 @@ type State struct {
 	Key         key.NodePrivate
 	PSK         tailcat.PresharedKey
 	RelayRegion *tailcfg.DERPRegion
+	RelayID     uint16
 	Devices     []Device
 }
 
 type request struct {
 	status server.ServerPairingRequest
 	peer   key.NodePublic
-	answer chan bool
+}
+
+type decision struct {
+	result string
+	until  time.Time
 }
 
 type Controller struct {
@@ -63,12 +67,14 @@ type Controller struct {
 	invite, name string
 	until        time.Time
 	pending      *request
+	decisions    map[key.NodePublic]decision
 }
 
 func New(ctx context.Context, root string, handler http.Handler, allowed func() error) (*Controller, error) {
 	c := &Controller{
 		path: filepath.Join(root, "pairing", "server.json"), ctx: ctx, handler: handler, allowed: allowed,
 		connections: make(map[key.NodePublic]map[net.Conn]struct{}),
+		decisions:   make(map[key.NodePublic]decision),
 	}
 	if err := readPrivate(c.path, &c.state); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -87,7 +93,7 @@ func (c *Controller) Run() {
 	for c.ctx.Err() == nil {
 		c.mu.Lock()
 		c.expireLocked()
-		if c.allowed() != nil || c.invite == "" && len(c.state.Devices) == 0 {
+		if c.allowed() != nil || c.invite == "" && len(c.state.Devices) == 0 && len(c.decisions) == 0 {
 			c.stopLocked()
 		} else if c.transport == nil {
 			_ = c.startLocked()
@@ -115,12 +121,30 @@ func (c *Controller) startLocked() error {
 		AllowClient: func(peer key.NodePublic) bool {
 			c.mu.Lock()
 			defer c.mu.Unlock()
+			d, decided := c.decisions[peer]
 			return ctx.Err() == nil && c.allowed() == nil && (c.deviceLocked(peer) >= 0 ||
-				(c.invite != "" && time.Now().Before(c.until)))
+				(c.invite != "" && time.Now().Before(c.until)) || (decided && time.Now().Before(d.until)))
 		},
 	}
 	start, stop := context.WithTimeout(ctx, 8*time.Second)
 	defer stop()
+	if c.state.RelayID == 0 || tc.Region == nil {
+		relays, err := fetchRelays(start)
+		if err != nil {
+			cancel()
+			return err
+		}
+		for _, relay := range relays {
+			if relay.State == "active" {
+				tc.Region, c.state.RelayID = relay.region(), relay.ID
+				break
+			}
+		}
+		if tc.Region == nil || c.state.RelayID == 0 {
+			cancel()
+			return errors.New("no active pairing relay")
+		}
+	}
 	ln, err := tc.Listen(start, "tcp", ":80")
 	if err != nil {
 		cancel()
@@ -132,7 +156,7 @@ func (c *Controller) startLocked() error {
 		if len(info.Region) == 0 {
 			err = errors.New("pairing transport did not provide a relay region")
 		} else {
-			c.state.RelayRegion = info.Region[0]
+			c.state.RelayRegion = tc.Region
 			err = writePrivate(c.path, &c.state)
 		}
 	}
@@ -159,6 +183,7 @@ func (c *Controller) startLocked() error {
 
 func (c *Controller) stopLocked() {
 	c.closeInvitationLocked()
+	clear(c.decisions)
 	if c.transport == nil {
 		return
 	}
@@ -178,15 +203,21 @@ func (c *Controller) stopLocked() {
 }
 
 func (c *Controller) expireLocked() {
-	if c.invite != "" && !time.Now().Before(c.until) {
+	now := time.Now()
+	if c.invite != "" && !now.Before(c.until) {
 		c.closeInvitationLocked()
+	}
+	for peer, d := range c.decisions {
+		if !now.Before(d.until) {
+			delete(c.decisions, peer)
+		}
 	}
 }
 
 func (c *Controller) closeInvitationLocked() {
 	c.invite, c.name, c.until = "", "", time.Time{}
 	if c.pending != nil {
-		c.pending.answer <- false
+		c.recordDecisionLocked(c.pending.peer, "refused")
 		c.pending = nil
 	}
 }
@@ -235,16 +266,20 @@ func (c *Controller) PairingOpen(_ context.Context, name string) (server.ServerP
 		if !validLabel(name) {
 			return server.ServerPairingOpenOutput{}, errors.New("bad_request: invalid pairing name")
 		}
-		c.invite, c.name, c.until = randomHex(24), name, time.Now().UTC().Add(window)
+		var token [16]byte
+		rand.Read(token[:])
+		c.invite, c.name, c.until = base64.RawURLEncoding.EncodeToString(token[:]), name, time.Now().UTC().Add(window)
 	}
 	if err := c.startLocked(); err != nil {
 		c.closeInvitationLocked()
 		return server.ServerPairingOpenOutput{}, err
 	}
-	link := url.URL{Scheme: "spot", Host: "pair", RawQuery: url.Values{
-		"a": {string(c.transport.TailcatAddr())}, "n": {c.name}, "t": {c.invite},
-	}.Encode()}
-	return server.ServerPairingOpenOutput{Pairing: c.statusLocked(), Link: link.String()}, nil
+	info, err := tailcat.ParseAddr(c.transport.TailcatAddr())
+	if err != nil {
+		return server.ServerPairingOpenOutput{}, errors.New("could not encode the pairing address")
+	}
+	address := pairAddress{info: info, relays: []uint16{c.state.RelayID}}
+	return server.ServerPairingOpenOutput{Pairing: c.statusLocked(), Link: invitationLink(address.encode(), c.name, c.invite)}, nil
 }
 
 func (c *Controller) PairingClose(context.Context) (server.ServerPairingStatus, error) {
@@ -278,7 +313,7 @@ func (c *Controller) decide(selector string, accept bool) (server.ServerPairingS
 		return c.statusLocked(), errors.New("not_found: no device is waiting to pair")
 	}
 	code := strings.ReplaceAll(pending.status.Code, " ", "")
-	if selector != pending.status.DeviceID && strings.ReplaceAll(selector, " ", "") != code {
+	if !deviceMatches(pending.status.DeviceID, selector) && strings.ReplaceAll(selector, " ", "") != code {
 		return c.statusLocked(), errors.New("not_found: the device waiting to pair doesn't match that ID or code")
 	}
 	if accept && c.deviceLocked(pending.peer) < 0 {
@@ -294,9 +329,19 @@ func (c *Controller) decide(selector string, accept bool) (server.ServerPairingS
 	c.pending = nil
 	if accept {
 		c.closeInvitationLocked()
+		c.recordDecisionLocked(pending.peer, "allowed")
+	} else {
+		c.recordDecisionLocked(pending.peer, "refused")
 	}
-	pending.answer <- accept
 	return c.statusLocked(), nil
+}
+
+func (c *Controller) recordDecisionLocked(peer key.NodePublic, result string) {
+	c.decisions[peer] = decision{result, time.Now().Add(window)}
+}
+
+func deviceMatches(id, selector string) bool {
+	return selector != "" && (strings.HasPrefix(id, selector) || strings.HasPrefix(strings.TrimPrefix(id, "nodekey:"), selector))
 }
 
 func (c *Controller) PairingRemove(_ context.Context, selector string) (server.ServerPairingStatus, error) {
@@ -307,7 +352,7 @@ func (c *Controller) PairingRemove(_ context.Context, selector string) (server.S
 	}
 	index := -1
 	for i, device := range c.state.Devices {
-		if !strings.HasPrefix(device.Status.ID, selector) && device.Status.Name != selector {
+		if !deviceMatches(device.Status.ID, selector) && device.Status.Name != selector {
 			continue
 		}
 		if index >= 0 {
@@ -325,6 +370,7 @@ func (c *Controller) PairingRemove(_ context.Context, selector string) (server.S
 		return c.statusLocked(), err
 	}
 	c.state = next
+	delete(c.decisions, peer)
 	for conn := range c.connections[peer] {
 		_ = conn.Close()
 	}
@@ -358,7 +404,7 @@ func (c *Controller) serve(tc *tailcat.Server, w http.ResponseWriter, r *http.Re
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if r.URL.Path == pairPath && r.Method == http.MethodPost {
+	if r.URL.Path == pairPath {
 		c.join(w, r, peer)
 		return
 	}
@@ -383,13 +429,53 @@ func (c *Controller) serve(tc *tailcat.Server, w http.ResponseWriter, r *http.Re
 	c.handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, name)))
 }
 
-type joinInput struct{ Token, Name string }
+type joinInput struct {
+	Token string `json:"token"`
+	Name  string `json:"name"`
+}
+
 type joinResult struct {
-	Code     string
-	Accepted *bool
+	State string `json:"state"`
+	Code  string `json:"code,omitempty"`
 }
 
 func (c *Controller) join(w http.ResponseWriter, r *http.Request, peer key.NodePublic) {
+	w.Header().Set("Cache-Control", "no-store")
+	switch r.Method {
+	case http.MethodPost:
+		c.submit(w, r, peer)
+	case http.MethodGet, http.MethodDelete:
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.expireLocked()
+		if c.allowed() != nil {
+			http.Error(w, "pairing is disabled", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			if c.pending != nil && c.pending.peer == peer {
+				c.pending = nil
+			}
+			delete(c.decisions, peer)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if d, ok := c.decisions[peer]; ok {
+			writeJoinResult(w, joinResult{State: d.result})
+			return
+		}
+		if c.pending != nil && c.pending.peer == peer {
+			writeJoinResult(w, waiting(c.pending))
+			return
+		}
+		http.Error(w, "no request is waiting", http.StatusNotFound)
+	default:
+		w.Header().Set("Allow", "POST, GET, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (c *Controller) submit(w http.ResponseWriter, r *http.Request, peer key.NodePublic) {
 	var input joinInput
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil ||
 		strings.TrimSpace(input.Name) == "" || len(input.Name) > 255 || strings.ContainsFunc(input.Name, unicode.IsControl) {
@@ -397,53 +483,42 @@ func (c *Controller) join(w http.ResponseWriter, r *http.Request, peer key.NodeP
 		return
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.expireLocked()
 	if c.invite == "" || c.allowed() != nil || subtle.ConstantTimeCompare([]byte(input.Token), []byte(c.invite)) != 1 {
-		c.mu.Unlock()
 		http.Error(w, "the pairing link no longer works", http.StatusForbidden)
 		return
 	}
 	if c.pending != nil {
-		c.mu.Unlock()
+		if c.pending.peer == peer {
+			writeJoinResult(w, waiting(c.pending))
+			return
+		}
 		http.Error(w, "another device is waiting to pair", http.StatusConflict)
 		return
 	}
 	random, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
-		c.mu.Unlock()
 		http.Error(w, "could not generate a pairing code", http.StatusInternalServerError)
 		return
 	}
 	code := fmt.Sprintf("%06d", random.Int64())
-	p := &request{peer: peer, answer: make(chan bool, 1), status: server.ServerPairingRequest{
-		DeviceID: randomHex(16), Name: input.Name, Code: code[:3] + " " + code[3:], RequestedAt: time.Now().UTC(),
+	p := &request{peer: peer, status: server.ServerPairingRequest{
+		DeviceID: peer.String(), Name: input.Name, Code: code[:3] + " " + code[3:], RequestedAt: time.Now().UTC(),
 	}}
+	delete(c.decisions, peer)
 	c.pending = p
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.pending == p {
-			c.pending = nil
-		}
-	}()
-	w.Header().Set("Content-Type", "application/json")
-	encoder := json.NewEncoder(w)
-	if err := encoder.Encode(joinResult{Code: p.status.Code}); err != nil {
-		return
-	}
-	if err := http.NewResponseController(w).Flush(); err != nil {
-		return
-	}
-	select {
-	case <-r.Context().Done():
-	case accepted := <-p.answer:
-		_ = encoder.Encode(joinResult{Accepted: &accepted})
-	}
+	writeJoinResult(w, waiting(p))
 }
 
-func randomHex(size int) string {
-	b := make([]byte, size)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+func waiting(p *request) joinResult {
+	return joinResult{State: "waiting", Code: strings.ReplaceAll(p.status.Code, " ", "")}
+}
+
+func writeJoinResult(w http.ResponseWriter, result joinResult) {
+	w.Header().Set("Content-Type", "application/json")
+	if result.State == "allowed" {
+		w.Header().Set("Connection", "close")
+	}
+	_ = json.NewEncoder(w).Encode(result)
 }

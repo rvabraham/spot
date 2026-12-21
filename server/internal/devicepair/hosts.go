@@ -14,13 +14,20 @@ type Host struct {
 	ID        string
 	Icon      string
 	Endpoints []string
+	AddedFrom string
 }
 
 func (h Host) Endpoint() string { return "pair://" + h.ID }
 
 func (p peerFile) host() Host {
-	hash := sha256.Sum256([]byte(p.Key.Public().String()))
-	return Host{Label: p.Label, ID: hex.EncodeToString(hash[:16]), Icon: p.Icon, Endpoints: p.Endpoints}
+	node, err := hex.DecodeString(p.Node)
+	var hash [sha256.Size]byte
+	if err == nil && len(node) == 32 {
+		hash = sha256.Sum256(append([]byte("rex paired server id\x00"), node...))
+	} else {
+		hash = sha256.Sum256([]byte(p.Key.Public().String()))
+	}
+	return Host{Label: p.Label, ID: hex.EncodeToString(hash[:16]), Icon: p.Icon, Endpoints: p.Endpoints, AddedFrom: p.AddedFrom}
 }
 
 func ListHosts(root string) ([]Host, error) {
@@ -45,7 +52,7 @@ func ListHosts(root string) ([]Host, error) {
 			}
 			return nil, err
 		}
-		if validLabel(saved.Label) && peerPath(root, saved.Label) == path && !saved.Key.IsZero() {
+		if validLabel(saved.Label) && peerPath(root, saved.Label) == path && (saved.Node != "" || !saved.Key.IsZero()) {
 			hosts = append(hosts, saved.host())
 		}
 	}
@@ -112,5 +119,29 @@ func RemoveHost(root, label string) error {
 	if !validLabel(label) {
 		return errors.New("invalid host label")
 	}
-	return os.Remove(peerPath(root, label))
+	path := peerPath(root, label)
+	var saved peerFile
+	if err := readPrivate(path, &saved); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil || saved.Node == "" {
+		return err
+	}
+	node, err := hex.DecodeString(saved.Node)
+	if err != nil || len(node) != 32 {
+		return errors.New("invalid paired server key")
+	}
+	hosts, err := ListHosts(root)
+	if err != nil {
+		return err
+	}
+	for _, host := range hosts {
+		if host.ID == saved.host().ID {
+			return nil
+		}
+	}
+	if err := os.Remove(pairingPath(root, saved.Node)); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
