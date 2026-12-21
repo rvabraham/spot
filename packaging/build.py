@@ -35,20 +35,21 @@ def add_text(archive, name, value):
     archive.addfile(member, io.BytesIO(data))
 
 
-def add_binary(archive, binary, name):
+def add_binary(archive, binary, name, group="root"):
     member = archive.gettarinfo(str(binary), name)
     member.uid = member.gid = 0
-    member.uname = member.gname = "root"
+    member.uname, member.gname = "root", group
     member.mode = 0o755
     with binary.open("rb") as stream:
         archive.addfile(member, stream)
 
 
-def add_alias(archive, dirname):
+def add_alias(archive, dirname, group="root"):
     member = tarfile.TarInfo(dirname + "/spot-open")
     member.type = tarfile.SYMTYPE
     member.linkname = "spot"
     member.mode = 0o777
+    member.uname, member.gname = "root", group
     archive.addfile(member)
 
 
@@ -58,7 +59,7 @@ def deb(out, binary, arch, version, stage):
     (root / "usr/bin").mkdir(parents=True)
     (root / "DEBIAN/control").write_text(
         f"Package: spot\nVersion: {version}\nArchitecture: {arch}\n"
-        f"Maintainer: Spot maintainers <{HOST}/issues>\nHomepage: {HOST}\nDescription: {DESCRIPTION}\n"
+        f"Maintainer: Spot maintainers\nHomepage: {HOST}\nDescription: {DESCRIPTION}\n"
     )
     shutil.copy2(binary, root / "usr/bin/spot")
     (root / "usr/bin/spot-open").symlink_to("spot")
@@ -90,20 +91,25 @@ def archpkg(out, binary, arch, version, stage):
 
 
 def freebsd(out, binary, arch, version, stage):
-    cpu = {"amd64": "x86:64", "arm64": "aarch64:64"}[arch]
+    abi, cpu = {"amd64": ("amd64", "x86:64"), "arm64": ("aarch64", "aarch64:64")}[arch]
     manifest = dict(
         name="spot", origin="sysutils/spot", version=version, comment=DESCRIPTION,
         desc=DESCRIPTION, maintainer=HOST + "/issues", www=HOST, prefix="/usr/local",
-        abi=f"FreeBSD:1[4-9]:{arch}", arch=f"freebsd:1[4-9]:{cpu}",
+        abi=f"FreeBSD:1[4-9]:{abi}", arch=f"freebsd:1[4-9]:{cpu}",
         flatsize=binary.stat().st_size, categories=["sysutils"],
     )
     package = stage / "freebsd.tar"
     with tarfile.open(package, "w", format=tarfile.PAX_FORMAT) as archive:
         add_text(archive, "+COMPACT_MANIFEST", json.dumps(manifest))
-        manifest["files"] = {"/usr/local/bin/spot": digest(binary), "/usr/local/bin/spot-open": "-"}
+        owner = dict(uname="root", gname="wheel")
+        manifest["files"] = {
+            "/usr/local/bin/spot": dict(**owner, perm="0755", sum="1$" + digest(binary)),
+            "/usr/local/bin/spot-open": dict(**owner, perm="0777", symlink_target="spot",
+                                            sum="1$" + hashlib.sha256(b"spot").hexdigest()),
+        }
         add_text(archive, "+MANIFEST", json.dumps(manifest))
-        add_binary(archive, binary, "usr/local/bin/spot")
-        add_alias(archive, "usr/local/bin")
+        add_binary(archive, binary, "usr/local/bin/spot", group="wheel")
+        add_alias(archive, "usr/local/bin", group="wheel")
     run("zstd", "-q", "-f", package, "-o", out)
 
 
@@ -129,7 +135,7 @@ def build(args):
                 archive.write(binary, "spot-open.exe")
             run(
                 "wix", "build", "-arch", {"amd64": "x64", "arm64": "arm64"}[args.arch],
-                "-d", f"Binary={binary}", "-d", f"Version={version.split('-')[0]}",
+                "-d", f"Binary={binary}", "-d", f"Version={msi_version(version)}",
                 "-d", f"Channel={channel_for(version)}", "-o", out / (name + ".msi"),
                 ROOT / "packaging/spot.wxs", cwd=stage,
             )
@@ -147,6 +153,15 @@ def build(args):
 
 def channel_for(version):
     return version.partition("-")[2].partition(".")[0] or "stable"
+
+
+def msi_version(version):
+    release, _, prerelease = version.partition("-")
+    major, minor, patch = map(int, release.split("."))
+    build = int(prerelease.split(".")[1]) if prerelease else patch
+    if major > 255 or minor > 255 or build > 65535:
+        raise ValueError(f"{version} cannot fit in an MSI ProductVersion")
+    return f"{major}.{minor}.{build}"
 
 
 def index(args):

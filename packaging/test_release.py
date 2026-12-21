@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from appcast import SPARKLE, appcast, verify
-from build import index
+from build import index, msi_version
 from manifests import manifests
 
 
@@ -47,13 +47,30 @@ class ReleaseTest(unittest.TestCase):
             installed = home / ".local/bin/spot"
             for channel, version in (("stable", "1.0.0"), ("preview", "1.1.0-preview.1"), ("stable", "1.0.0")):
                 result = subprocess.run([*command, "--channel", channel], env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(subprocess.check_output([installed], text=True).strip(), version)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(subprocess.check_output([installed], text=True).strip(), version)
             (root / "v1.1.0-preview.1/spot-linux-amd64.tar.gz").write_text("tampered")
             result = subprocess.run([*command, "--channel", "preview"], env=env, capture_output=True, text=True)
             self.assertIn("SHA-256 mismatch", result.stderr)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(subprocess.check_output([installed], text=True).strip(), "1.0.0")
+
+    def test_windows_manifests_include_both_architectures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            release = dict(channel="preview", version="1.2.3-preview.14", artifacts=[
+                dict(os="windows", arch=arch, format=kind, sha256="a" * 64,
+                     downloadUrl=f"https://example.test/spot-windows-{arch}.{kind}")
+                for arch in ("amd64", "arm64") for kind in ("msi", "zip")
+            ])
+            manifests(release, output)
+            scoop = json.loads((output / "bucket/spot.preview.json").read_text())
+            self.assertEqual(set(scoop["architecture"]), {"64bit", "arm64"})
+            self.assertIn("license", scoop)
+            installer, = output.glob("winget/**/*.installer.yaml")
+            for arch in ("x64", "arm64"):
+                self.assertIn(f"Architecture: {arch}\n", installer.read_text())
+            self.assertEqual(msi_version(release["version"]), "1.2.14")
 
     def test_appcast_signature(self):
         with tempfile.TemporaryDirectory() as tmp:

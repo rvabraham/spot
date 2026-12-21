@@ -74,7 +74,9 @@ fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
+selection=pinned
 if [ -z "$version" ]; then
+    selection=$channel
     get "${base%/}/channel-$channel/version.txt" "$stage/version" || die "cannot resolve $channel"
     version=$(cat "$stage/version")
 fi
@@ -122,5 +124,5 @@ case "$kind" in
         install -m 0755 "$stage/spot" "$tmp"
         mv -f -- "$tmp" "$dest/spot"
         ln -sf spot "$dest/spot-open"
-        printf 'Installed Spot %s (%s) at %s/spot\n' "$version" "$channel" "$dest" ;;
+        printf 'Installed Spot %s (%s) at %s/spot\n' "$version" "$selection" "$dest" ;;
 esac

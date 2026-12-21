@@ -45,7 +45,6 @@ python3.12 -B tools/parity/run-clean-wire-interop.py \
 Check the output counters: **497/497 Stable**, **510/510 Preview**, and
 **28 Wire pass, 0 fail**. The scripts may exit successfully even with comparison
 failures. These gates cover private headless interoperability, not macOS GUI,
-accessibility, performance, or runtime parity on Linux or Windows. The Windows
-build is blocked by Unix-specific Kitty transfers and SSH tunnel helpers. No
-Spot package distribution is included. Remote installation requires a
-`SPOT_PACKAGE_HOST` serving `/spot/install.sh`.
+accessibility, performance, or runtime parity on Linux or Windows.
+See [Building and installing releases](releases.md) for distribution and SSH
+installation.

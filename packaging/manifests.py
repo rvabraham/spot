@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import shutil
 import tarfile
 from pathlib import Path
 
@@ -24,7 +25,7 @@ end
 
 FLAKE = '''{
   description = "Spot terminal multiplexer server and CLI";
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/b6018f87da91d19d0ab4cf979885689b469cdd41";
   outputs = { self, nixpkgs }:
     let
       assets = builtins.fromJSON (builtins.readFile ./sources.json);
@@ -76,6 +77,7 @@ def manifests(release, output):
         nix = output / "nix"
         write(nix / "flake.nix", FLAKE)
         write(nix / "sources.json", json.dumps(sources, indent=2) + "\n")
+        shutil.copyfile(Path(__file__).with_name("flake.lock"), nix / "flake.lock")
         with tarfile.open(output / "spot-nix.tar.gz", "w:gz") as archive:
             archive.add(nix, arcname="spot")
 
@@ -85,7 +87,7 @@ def manifests(release, output):
         write(output / "aur/PKGBUILD", (
             f"pkgname=spot-bin\npkgver={version.replace('-', '.')}\npkgrel=1\n"
             f"pkgdesc='{DESCRIPTION}'\nurl='{HOST}'\nlicense=('custom')\n"
-            "arch=('x86_64' 'aarch64')\nprovides=('spot')\nconflicts=('spot')\n"
+            "arch=('x86_64' 'aarch64')\nprovides=('spot')\nconflicts=('spot')\noptions=('!debug' '!strip')\n"
             f"source_x86_64=('{sources[0]}')\nsha256sums_x86_64=('{linux[0]['sha256']}')\n"
             f"source_aarch64=('{sources[1]}')\nsha256sums_aarch64=('{linux[1]['sha256']}')\n"
             'package() {\n  install -Dm755 "$srcdir/spot" "$pkgdir/usr/bin/spot"\n'
@@ -103,22 +105,27 @@ def manifests(release, output):
             installers.append((winget_arch, asset))
     suffix = "" if channel == "stable" else "." + channel.capitalize()
     if scoop:
-        manifest = dict(version=version, description=DESCRIPTION, homepage=HOST,
+        manifest = dict(version=version, description=DESCRIPTION, homepage=HOST, license="Unspecified",
                         architecture=scoop, bin=["spot.exe", "spot-open.exe"])
         write(output / ("bucket/spot" + suffix.lower() + ".json"), json.dumps(manifest, indent=2) + "\n")
     if installers:
         package = "Rvabraham.SpotServer" + suffix
-        data = (
-            f"PackageIdentifier: {package}\nPackageVersion: {version}\n"
-            "PackageLocale: en-US\nPublisher: Spot\n"
+        output = output / "winget" / package / version
+        header = f"PackageIdentifier: {package}\nPackageVersion: {version}\n"
+        manifest_version = "ManifestVersion: 1.6.0\n"
+        write(output / f"{package}.yaml",
+              header + "DefaultLocale: en-US\nManifestType: version\n" + manifest_version)
+        locale = (
+            header + "PackageLocale: en-US\nPublisher: Spot\n"
             f"PackageName: Spot Server{(' ' + channel.capitalize()) if suffix else ''}\n"
             f"License: Unspecified\nShortDescription: {DESCRIPTION}\n"
-            "InstallerType: wix\nScope: machine\nInstallers:\n"
         )
+        write(output / f"{package}.locale.en-US.yaml", locale + "ManifestType: defaultLocale\n" + manifest_version)
+        data = header + "InstallerType: wix\nScope: machine\nInstallers:\n"
         for arch, asset in installers:
             data += (f"- Architecture: {arch}\n  InstallerUrl: {asset['downloadUrl']}\n"
                      f"  InstallerSha256: {asset['sha256'].upper()}\n")
-        write(output / f"winget/{package}.yaml", data + "ManifestType: singleton\nManifestVersion: 1.6.0\n")
+        write(output / f"{package}.installer.yaml", data + "ManifestType: installer\n" + manifest_version)
 
 
 if __name__ == "__main__":

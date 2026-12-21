@@ -71,7 +71,10 @@ if __name__ == "__main__":
     parser.add_argument("--public-key", required=True, help="the application's SUPublicEDKey")
     parser.add_argument("--notes")
     parser.add_argument("--minimum")
+    parser.add_argument("--sign-update", help="path to Sparkle's sign_update tool; signs the generated XML")
     args = parser.parse_args()
     verify(args.archive, args.signature, args.public_key)
     appcast(args.archive, args.url, args.version, args.build, args.channel, args.signature,
             args.notes, args.minimum).write(args.output, encoding="utf-8", xml_declaration=True)
+    if args.sign_update:
+        run(args.sign_update, args.output)
