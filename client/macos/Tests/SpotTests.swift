@@ -531,6 +531,17 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: false), 28)
     }
 
+    func testRightGlassUsesBrighterBackdropTint() {
+        let right = WorkspaceView.glassBackdropTint(scheme: .light, placement: .right)
+        let left = WorkspaceView.glassBackdropTint(scheme: .light, placement: .left)
+        XCTAssertGreaterThan(right.theme, left.theme)
+        XCTAssertLessThan(right.black, left.black)
+        let darkRight = WorkspaceView.glassBackdropTint(scheme: .dark, placement: .right)
+        let darkLeft = WorkspaceView.glassBackdropTint(scheme: .dark, placement: .left)
+        XCTAssertLessThan(darkRight.theme, darkLeft.theme)
+        XCTAssertEqual(darkRight.black, darkLeft.black)
+    }
+
     func testRightLayoutReservesTrafficLightSpaceForTheLeadingOrZoomedPane() {
         XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: false, zoomed: false, leadingPane: true), 94)
         XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: false, zoomed: false, leadingPane: false), 14)

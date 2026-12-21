@@ -67,8 +67,9 @@ struct WorkspaceView: View {
                 if customQuickTerminalStyle {
                     Color(nsColor: TerminalColors.background).opacity(1 - Double(quickTerminalTransparency) / 100)
                 } else if interfaceStyle == .glass {
-                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
-                    Color.black.opacity(scheme == .dark ? 0.26 : 0.04)
+                    let tint = Self.glassBackdropTint(scheme: scheme, placement: toolbarPlacement)
+                    Color(nsColor: TerminalColors.background).opacity(tint.theme)
+                    Color.black.opacity(tint.black)
                 } else if !interfaceStyle.isGlass {
                     chrome
                 }
@@ -313,6 +314,11 @@ struct WorkspaceView: View {
 
     static func trafficLightInset(placement: WorkspaceToolbarPlacement) -> CGPoint {
         placement.vertical ? CGPoint(x: 18, y: 18) : CGPoint(x: 16, y: 16)
+    }
+
+    static func glassBackdropTint(scheme: ColorScheme, placement: WorkspaceToolbarPlacement) -> (theme: Double, black: Double) {
+        if scheme == .dark { return (placement == .right ? 0.31 : 0.52, 0.26) }
+        return placement == .right ? (0.74, 0.016) : (0.55, 0.04)
     }
 
     static func keyboardShortcut(_ chord: String) -> KeyboardShortcut? {
