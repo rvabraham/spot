@@ -1229,14 +1229,14 @@ struct SpotSettingsView: View {
                 card {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Color scheme").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                            settingsControlHeading("Color scheme")
                             HStack(alignment: .top, spacing: 13) {
                                 ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
                             }
                         }
-                        Divider().frame(height: 106)
+                        Divider().frame(height: 106).padding(.leading, 2)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Interface style").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                            settingsControlHeading("Interface style")
                             HStack(alignment: .top, spacing: 13) {
                                 appearanceOption("Classic", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
@@ -1256,8 +1256,8 @@ struct SpotSettingsView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 5)
-                    .padding(.top, 13)
-                    .padding(.bottom, 6)
+                    .padding(.top, 11)
+                    .padding(.bottom, 8)
                     rule
                     row("Tint with theme") {
                         Toggle("Tint with theme", isOn: Binding(
@@ -1271,7 +1271,7 @@ struct SpotSettingsView: View {
             }
             section("Toolbar") {
                 card {
-                    row("Toolbar layout") {
+                    row("Toolbar layout", minHeight: 44) {
                         settingsSegments("Toolbar layout", selection: $toolbarPlacement,
                                          options: WorkspaceToolbarPlacement.allCases) {
                             Label($0.rawValue.capitalized, systemImage: toolbarPlacementSymbol($0))
@@ -1286,7 +1286,7 @@ struct SpotSettingsView: View {
             }
             section("Panes") {
                 card {
-                    row("Pane style") {
+                    row("Pane style", minHeight: 44) {
                         settingsSegments("Pane style", selection: $paneDensity, options: ["comfortable", "compact"]) {
                             Label($0.capitalized, systemImage: $0 == "compact" ? "rectangle.split.2x2" : "rectangle.grid.2x2")
                         }
@@ -1392,7 +1392,7 @@ struct SpotSettingsView: View {
                 card {
                     row("Terminal font") {
                         Text(TerminalFontOptions(fontName: terminalFontName).font(size: fontSize).familyName ?? "")
-                            .monospaced()
+                            .font(.system(size: 12, design: .monospaced))
                         Menu("Choose…") {
                             ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
                                 Button(family) {
@@ -1533,7 +1533,7 @@ struct SpotSettingsView: View {
                 .padding(.horizontal, 10).padding(.top, -14).padding(.bottom, -2)
             let globalTitles = GlobalShortcutSettings.titles(matching: shortcutSearch)
             if !globalTitles.isEmpty {
-                section("Global") {
+                section("Global", titleWeight: .bold) {
                     VStack(alignment: .leading, spacing: 8) {
                         card {
                             ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
@@ -1564,7 +1564,7 @@ struct SpotSettingsView: View {
                 }
             }
             ForEach(shortcutGroups, id: \.name) { group in
-                section(group.name) {
+                section(group.name, titleWeight: .bold) {
                     card {
                         ForEach(Array(group.rows.enumerated()), id: \.offset) { index, entry in
                             if index > 0 {
@@ -1746,9 +1746,7 @@ struct SpotSettingsView: View {
     }
 
     private func appIconHeading(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.secondary)
+        settingsControlHeading(title)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -2303,10 +2301,14 @@ struct SpotSettingsView: View {
 
     private func typographyControl<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            settingsControlHeading(title)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func settingsControlHeading(_ title: String) -> some View {
+        Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(settingsSecondaryLabelColor)
     }
 
     private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
@@ -2473,7 +2475,8 @@ struct SpotSettingsView: View {
                     ), range: 0...40, symbol: "arrow.up.and.down", compact: true)
                 }
                 rule
-                row("Fill with program colors", subtitle: "Extends background colors into the padding area.") {
+                row("Fill with program colors", subtitle: "Extends background colors into the padding area.",
+                    prominentSubtitle: true) {
                     PanePaddingColorPicker(extendsColors: Binding(
                         get: { paddingColor == "extend-always" },
                         set: { paddingColor = $0 ? "extend-always" : "" }
@@ -2486,7 +2489,8 @@ struct SpotSettingsView: View {
                 }
                 rule
                 toggleRow("Include pane header", value: $tintPaneHeader,
-                          subtitle: "Extends the background color into the pane headers.", controlSize: .mini)
+                          subtitle: "Extends the background color into the pane headers.",
+                          controlSize: .mini, prominentSubtitle: true)
             }
         }
         section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder, controlSize: .mini) } }
@@ -2541,7 +2545,8 @@ struct SpotSettingsView: View {
                      roundIndicator: true)
                 rule
                 row("Hide during screen sharing",
-                    subtitle: "Leave the quick terminal out of screen sharing, recordings, and screenshots.") {
+                    subtitle: "Leave the quick terminal out of screen sharing, recordings, and screenshots.",
+                    subtitleSpacing: 4) {
                     Toggle("Hide during screen sharing", isOn: $quickHideSharing)
                         .labelsHidden().toggleStyle(.switch).controlSize(.mini)
                 }
@@ -2564,7 +2569,7 @@ struct SpotSettingsView: View {
             card {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], roundIndicator: true)
                 rule
-                row("Pane style", minHeight: 40) {
+                row("Pane style") {
                     HStack(spacing: 1) {
                         quickDensityOption("Comfortable", icon: "rectangle.grid.2x2", value: "", width: 116)
                         quickDensityOption("Compact", icon: "rectangle.split.2x2", value: "compact", width: 95)
@@ -2649,7 +2654,7 @@ struct SpotSettingsView: View {
             card { menu("Closing last tab", $lastTabClose, [("Close session", ""), ("Keep session", "keepSession")],
                         borderless: true, roundIndicator: scheme == .light) }
             Text("Applies when you close a session’s last tab and when the program in it exits. A kept session stays in the sidebar with no tabs until you open one.")
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
+                .font(.caption).foregroundStyle(settingsFootnoteColor).padding(.horizontal, 10)
                 .fixedSize(horizontal: false, vertical: true)
         }
         section("Horizontal tab behavior") {
@@ -2810,10 +2815,15 @@ struct SpotSettingsView: View {
         .frame(height: 51)
     }
 
-    private func section<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+    private var settingsFootnoteColor: Color { scheme == .light ? .primary.opacity(0.51) : .secondary }
+
+    private var settingsSecondaryLabelColor: Color { scheme == .light ? .primary.opacity(0.66) : .secondary }
+
+    private func section<Content: View>(_ title: String, subtitle: String? = nil,
+                                        titleWeight: Font.Weight = .semibold, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(title).font(.system(size: 13, weight: titleWeight))
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -2834,12 +2844,14 @@ struct SpotSettingsView: View {
     private var rule: some View { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
 
     private func row<Content: View>(_ title: String, subtitle: String? = nil, minHeight: CGFloat? = nil,
+                                    prominentSubtitle: Bool = false, subtitleSpacing: CGFloat = 2,
                                     @ViewBuilder content: () -> Content) -> some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: subtitleSpacing) {
                 Text(title)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(subtitle).font(prominentSubtitle ? .system(size: 11) : .caption)
+                        .foregroundStyle(prominentSubtitle ? settingsSecondaryLabelColor : settingsFootnoteColor)
                 }
             }
             Spacer(minLength: 12)
@@ -2850,8 +2862,10 @@ struct SpotSettingsView: View {
     }
 
     private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
-                           controlSize: ControlSize = .small) -> some View {
-        row(title, subtitle: subtitle) { Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize) }
+                           controlSize: ControlSize = .small, prominentSubtitle: Bool = false) -> some View {
+        row(title, subtitle: subtitle, prominentSubtitle: prominentSubtitle) {
+            Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize)
+        }
     }
 
     private func iconColor(_ page: SettingsDestination) -> Color {
