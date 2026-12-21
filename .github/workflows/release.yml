@@ -9,6 +9,7 @@ on:
       - packaging/build-macos-ghostty.sh
       - packaging/check-helper-catalog.sh
       - packaging/pages.py
+      - server/**
   workflow_dispatch:
     inputs:
       version:
