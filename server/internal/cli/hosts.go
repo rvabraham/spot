@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/rvabraham/spot/server/internal/devicepair"
+	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/spf13/cobra"
 )
 
@@ -84,7 +85,11 @@ func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
 		record := hostRecord{}
 		record.set("id", host.ID)
 		record.set("label", host.Label)
-		record.set("endpoints", []string{host.Endpoint()})
+		addresses := host.Endpoints
+		if len(addresses) == 0 {
+			addresses = []string{host.Endpoint()}
+		}
+		record.set("endpoints", addresses)
 		record.set("source", "stored")
 		record.set("paired_here", true)
 		if host.Icon != "" {
@@ -176,7 +181,7 @@ func (t *endpoint) hostsEdit(cmd *cobra.Command, selector, label, icon string, e
 		if !cmd.Flags().Changed("label") {
 			label = host.field("label")
 		}
-		if !cmd.Flags().Changed("endpoint") || slices.Equal(endpoints, []string{address}) {
+		if !cmd.Flags().Changed("endpoint") || slices.Contains(endpoints, address) {
 			if label != host.field("label") {
 				existing, err := t.readHosts(cmd)
 				if err != nil {
@@ -192,10 +197,19 @@ func (t *endpoint) hostsEdit(cmd *cobra.Command, selector, label, icon string, e
 			if cmd.Flags().Changed("icon") {
 				newIcon = &icon
 			}
-			return devicepair.EditHost(root, host.field("label"), label, newIcon)
-		}
-		if slices.Contains(endpoints, address) {
-			return errors.New("additional endpoints for a paired host are not supported")
+			var replacement []string
+			if cmd.Flags().Changed("endpoint") {
+				replacement = make([]string, 0, len(endpoints))
+				for _, value := range endpoints {
+					if value != address && !control.ValidHostEndpoint(value) {
+						return fmt.Errorf("invalid host endpoint %q", value)
+					}
+					if !slices.Contains(replacement, value) {
+						replacement = append(replacement, value)
+					}
+				}
+			}
+			return devicepair.EditHost(root, host.field("label"), label, newIcon, replacement)
 		}
 		if !cmd.Flags().Changed("icon") {
 			icon = host.field("icon")
@@ -269,8 +283,12 @@ func removeClientPairing(cmd *cobra.Command, root, label string, removed bool) e
 
 func pairedHostAddress(host hostRecord) string {
 	var endpoints []string
-	if string(host["paired_here"]) == "true" && json.Unmarshal(host["endpoints"], &endpoints) == nil && len(endpoints) == 1 && strings.HasPrefix(endpoints[0], "pair://") {
-		return endpoints[0]
+	if string(host["paired_here"]) == "true" && json.Unmarshal(host["endpoints"], &endpoints) == nil {
+		for _, endpoint := range endpoints {
+			if strings.HasPrefix(endpoint, "pair://") {
+				return endpoint
+			}
+		}
 	}
 	return ""
 }

@@ -51,7 +51,7 @@ func (t *endpoint) callAPIMethod(cmd *cobra.Command, session, method string, pay
 
 func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
 	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
-		client, err := t.openPairedControl(ctx)
+		client, err := t.openHostControl(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +89,7 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 
 func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, error) {
 	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
-		return t.openPairedControl(ctx)
+		return t.openHostControl(ctx)
 	}
 	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
 		if !filepath.IsAbs(socket) {
@@ -106,6 +106,42 @@ func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, err
 
 func (t *endpoint) isHostLabel() bool {
 	return t.server != "" && !strings.ContainsAny(t.server, ":/\\")
+}
+
+func (t *endpoint) openHostControl(ctx context.Context) (*control.ControlClient, error) {
+	if t.isHostLabel() {
+		root, err := serverStateRoot("")
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := devicepair.HostEndpoints(root, t.server)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if len(addresses) > 0 {
+			var last error
+			for _, address := range addresses {
+				target := *t
+				target.server = hostControlEndpoint(address)
+				if target.isHostLabel() {
+					continue
+				}
+				var client *control.ControlClient
+				if strings.HasPrefix(address, "pair://") {
+					client, last = t.openPairedControl(ctx)
+				} else {
+					client, last = target.openControl(ctx)
+				}
+				if last == nil {
+					return client, nil
+				}
+			}
+			if last != nil {
+				return nil, last
+			}
+		}
+	}
+	return t.openPairedControl(ctx)
 }
 
 func (t *endpoint) openPairedControl(ctx context.Context) (*control.ControlClient, error) {

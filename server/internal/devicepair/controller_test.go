@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,7 +28,8 @@ func TestPairedHostLifecycle(t *testing.T) {
 		t.Fatalf("hosts: %v, %v", hosts, err)
 	}
 	icon := "star"
-	if err := EditHost(root, "studio", "Lab", &icon); err != nil {
+	addresses := []string{"https://demo.example", hosts[0].Endpoint()}
+	if err := EditHost(root, "studio", "Lab", &icon, addresses); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Lookup(root, "Studio"); !errors.Is(err, os.ErrNotExist) {
@@ -36,7 +38,7 @@ func TestPairedHostLifecycle(t *testing.T) {
 	if peer, err := LookupEndpoint(root, hosts[0].Endpoint()); err != nil || peer.Label != "Lab" || peer.key.Public() != saved.Key.Public() {
 		t.Fatalf("lookup after rename: %v, %v", peer.Label, err)
 	}
-	if all, err := ListHosts(root); err != nil || len(all) != 1 || all[0].Icon != icon {
+	if all, err := ListHosts(root); err != nil || len(all) != 1 || all[0].Icon != icon || !slices.Equal(all[0].Endpoints, addresses) {
 		t.Fatalf("hosts after edit: %v, %v", all, err)
 	}
 	if err := RemoveHost(root, "lab"); err != nil {

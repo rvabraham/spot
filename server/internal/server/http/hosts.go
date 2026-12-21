@@ -38,7 +38,7 @@ func hostHash(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-func hostEndpointValid(endpoint string) bool {
+func ValidHostEndpoint(endpoint string) bool {
 	if endpoint == "" || strings.ContainsFunc(endpoint, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return false
 	}
@@ -70,7 +70,7 @@ func (s *SessionControl) putHost(_ context.Context, args struct {
 		return nil, errors.New("bad_request: invalid host label")
 	}
 	var endpoints []string
-	if json.Unmarshal(host["endpoints"], &endpoints) != nil || len(endpoints) == 0 || slices.ContainsFunc(endpoints, func(e string) bool { return !hostEndpointValid(e) }) {
+	if json.Unmarshal(host["endpoints"], &endpoints) != nil || len(endpoints) == 0 || slices.ContainsFunc(endpoints, func(e string) bool { return !ValidHostEndpoint(e) }) {
 		return nil, errors.New("bad_request: invalid host endpoints")
 	}
 	for _, key := range []string{"icon", "host_id", "added_from"} {

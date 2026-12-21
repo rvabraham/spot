@@ -10,16 +10,17 @@ import (
 )
 
 type Host struct {
-	Label string
-	ID    string
-	Icon  string
+	Label     string
+	ID        string
+	Icon      string
+	Endpoints []string
 }
 
 func (h Host) Endpoint() string { return "pair://" + h.ID }
 
 func (p peerFile) host() Host {
 	hash := sha256.Sum256([]byte(p.Key.Public().String()))
-	return Host{Label: p.Label, ID: hex.EncodeToString(hash[:16]), Icon: p.Icon}
+	return Host{Label: p.Label, ID: hex.EncodeToString(hash[:16]), Icon: p.Icon, Endpoints: p.Endpoints}
 }
 
 func ListHosts(root string) ([]Host, error) {
@@ -64,7 +65,18 @@ func LookupEndpoint(root, endpoint string) (Peer, error) {
 	return Peer{}, os.ErrNotExist
 }
 
-func EditHost(root, selector, label string, icon *string) error {
+func HostEndpoints(root, label string) ([]string, error) {
+	if !validLabel(label) {
+		return nil, os.ErrNotExist
+	}
+	var saved peerFile
+	if err := readPrivate(peerPath(root, label), &saved); err != nil {
+		return nil, err
+	}
+	return saved.Endpoints, nil
+}
+
+func EditHost(root, selector, label string, icon *string, endpoints []string) error {
 	if !validLabel(selector) || !validLabel(label) {
 		return errors.New("invalid host label")
 	}
@@ -83,6 +95,9 @@ func EditHost(root, selector, label string, icon *string) error {
 	saved.Label = label
 	if icon != nil {
 		saved.Icon = *icon
+	}
+	if endpoints != nil {
+		saved.Endpoints = endpoints
 	}
 	if err := writePrivate(next, &saved); err != nil {
 		return err
