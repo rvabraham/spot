@@ -9,9 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from appcast import SPARKLE, appcast, verify
-from build import arch_hooks, index, msi_version, systemd_files
+from build import arch_hooks, freebsd, index, msi_version, systemd_files
 from manifests import manifests
 
 
@@ -82,6 +83,18 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("try-restart spot.socket", hooks)
         self.assertNotIn("systemctl --user", hooks)
         subprocess.run(["sh", "-n"], input=hooks, text=True, check=True)
+
+    def test_freebsd_payload_paths_match_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            binary = stage / "spot"
+            binary.write_bytes(b"fixture")
+            with patch("build.run"):
+                freebsd(stage / "spot.pkg", binary, "amd64", "1.0.0", stage)
+            with tarfile.open(stage / "freebsd.tar") as archive:
+                manifest = json.load(archive.extractfile("+MANIFEST"))
+                self.assertEqual(archive.getnames()[2:], list(manifest["files"]))
+                self.assertEqual(archive.getmember("/usr/local/bin/spot-open").linkname, "spot")
 
     def test_appcast_signature(self):
         with tempfile.TemporaryDirectory() as tmp:

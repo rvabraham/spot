@@ -39,6 +39,7 @@ def add_text(archive, name, value):
 
 def add_binary(archive, binary, name, group="root"):
     member = archive.gettarinfo(str(binary), name)
+    member.name = name
     member.uid = member.gid = 0
     member.uname, member.gname = "root", group
     member.mode = 0o755
@@ -169,9 +170,9 @@ def freebsd(out, binary, arch, version, stage):
             for hook in ("pre-install", "post-install", "pre-deinstall")
         }
         add_text(archive, "+MANIFEST", json.dumps(manifest))
-        add_binary(archive, binary, "usr/local/bin/spot", group="wheel")
-        add_alias(archive, "usr/local/bin", group="wheel")
-        add_binary(archive, rc, "usr/local/etc/rc.d/spot", group="wheel")
+        add_binary(archive, binary, "/usr/local/bin/spot", group="wheel")
+        add_alias(archive, "/usr/local/bin", group="wheel")
+        add_binary(archive, rc, "/usr/local/etc/rc.d/spot", group="wheel")
     run("zstd", "-q", "-f", package, "-o", out)
 
 
