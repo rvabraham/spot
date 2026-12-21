@@ -1371,6 +1371,91 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(quick.activePane === pane)
     }
 
+    @MainActor
+    func testStartupCommandRunsInFreshTabSplitAndQuickTerminal() throws {
+        let key = ShellStartupCommand.preferenceKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        let primary = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertTrue(predicate(), primary.failure ?? "")
+        }
+        func showsStartup(_ pane: TerminalPane?) -> Bool {
+            var output = ""
+            pane?.surface?.forEachCell { _, _, text, _, _, _, _ in output += text }
+            return output.contains("STARTUP grouped argument")
+        }
+        primary.start()
+        waitFor { primary.activePane?.surface != nil }
+        let original = try XCTUnwrap(primary.activePane)
+        XCTAssertTrue(primary.perform("client.setting.terminal.shell.command",
+            value: #"/bin/sh -c 'echo STARTUP "$1"; exec /bin/sh' spot "grouped argument""#))
+        XCTAssertFalse(primary.perform("client.setting.terminal.shell.command", value: "/bin/sh 'invalid"))
+        XCTAssertTrue(primary.perform("client.tab.new"))
+        waitFor { primary.tabs.count == 2 && showsStartup(primary.activePane) }
+        XCTAssertFalse(showsStartup(original))
+        XCTAssertTrue(primary.perform("pane.split.right"))
+        waitFor { primary.tab?.panes.count == 2 && showsStartup(primary.activePane) }
+
+        let quickTerminal = QuickTerminal()
+        var quick: Workspace?
+        quickTerminal.toggle(primary: primary) { quick = $0 }
+        defer { if quick?.window?.isVisible == true { quickTerminal.toggle(primary: primary) { _ in } } }
+        waitFor { showsStartup(quick?.activePane) }
+    }
+
+    func testNewTabAndSplitInheritTheSourceWorkingDirectory() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) throws {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            _ = try XCTUnwrap(predicate() ? true : nil)
+        }
+        func hasOutput(_ text: String, in pane: TerminalPane) -> Bool {
+            var output = ""
+            pane.surface?.forEachCell { _, _, cell, _, _, _, _ in output += cell }
+            return output.contains(text)
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        workspace.start()
+        try waitFor { workspace.activePane != nil }
+        let original = try XCTUnwrap(workspace.activePane)
+        workspace.terminal("write", pane: original.id, args: [
+            "data": "cd '\(directory.path)' && printf 'SOURCE_%s\\n' \"${PWD##*/}\"\r"
+        ])
+        try waitFor { hasOutput("SOURCE_" + directory.lastPathComponent, in: original) }
+        var source = original
+        for action in ["client.tab.new", "pane.split.right"] {
+            XCTAssertTrue(workspace.perform(action))
+            try waitFor { workspace.activePane?.id != source.id }
+            let pane = try XCTUnwrap(workspace.activePane)
+            workspace.terminal("write", pane: pane.id, args: [
+                "data": "printf 'INHERITED_%s\\n' \"${PWD##*/}\"\r"
+            ])
+            try waitFor { hasOutput("INHERITED_" + directory.lastPathComponent, in: pane) }
+            source = pane
+        }
+    }
+
+    func testShellStartupCommandParsesArgumentsWithoutShellExpansion() {
+        XCTAssertEqual(ShellStartupCommand.arguments(#" /bin/zsh -l 'a b' "" c\ d '$HOME' "#),
+                       ["/bin/zsh", "-l", "a b", "", "c d", "$HOME"])
+        XCTAssertEqual(ShellStartupCommand.arguments(" \n "), [])
+        XCTAssertNil(ShellStartupCommand.arguments("'' foo"))
+        XCTAssertNil(ShellStartupCommand.arguments("echo \\"))
+    }
+
     func testQuickTerminalShortcutPersistsPhysicalKeyAndPinUsesVisibleScreenBounds() throws {
         XCTAssertNil(QuickTerminalShortcut(keyCode: 17, flags: [.shift], chord: "shift+t"))
         let shortcut = try XCTUnwrap(QuickTerminalShortcut(keyCode: 17, flags: [.control, .option, .shift],

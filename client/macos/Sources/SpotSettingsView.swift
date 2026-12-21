@@ -371,6 +371,7 @@ struct SpotSettingsView: View {
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.terminalFontName) private var terminalFontName = TerminalFontOptions.defaultFace
+    @AppStorage(ShellStartupCommand.preferenceKey) private var shellStartupCommand = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
     @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
@@ -1163,6 +1164,21 @@ struct SpotSettingsView: View {
                             Text("Comet").tag("comet")
                         }
                         .labelsHidden().frame(width: 120)
+                    }
+                }
+            }
+            section("Shell") {
+                card {
+                    Text("Startup command")
+                    TextEditor(text: $shellStartupCommand)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 48)
+                        .accessibilityLabel("Startup command")
+                    Text("Executable and arguments. Use quotes to group arguments. Applies to new terminals on this Mac. Remote hosts use their own default shell. New tabs and splits use the source terminal’s working directory when available. Otherwise, they use the server’s default directory.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if ShellStartupCommand.arguments(shellStartupCommand) == nil {
+                        Text("Enter a valid executable and arguments. Until then, new terminals use the default shell.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

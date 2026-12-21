@@ -417,6 +417,9 @@ struct PaletteInput {
     }
 
     static let actions: [String: Self] = [
+        "client.setting.terminal.shell.command": setting(ShellStartupCommand.preferenceKey, prompt: "Executable and arguments") {
+            ShellStartupCommand.arguments($0) == nil ? nil : $0
+        },
         "client.update.set_automation": command(prompt: "notify, download, or install",
             available: { $0.appUpdates != nil }, parse: { value, _ in AppUpdates.Automation(rawValue: value) },
             run: { $0.appUpdates?.setAutomation($1) }),

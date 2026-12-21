@@ -828,9 +828,11 @@ final class Workspace: ObservableObject {
 
     func newTab() {
         guard selection != nil, !modifying else { return }
+        let source = activePane?.id
         modifying = true
         update(taking: { runtime in
-            try runtime.openWindow(runtime.request("session.new_window", ["layout": Self.shell]))
+            let layout = runtime.shellLayout(inheritingFrom: source)
+            return try runtime.openWindow(runtime.request("session.new_window", ["layout": layout]))
         }, finish: { [weak self] opened in self?.add(opened) })
     }
 
@@ -842,7 +844,8 @@ final class Workspace: ObservableObject {
             let result = try runtime.request("session.new_split", [
                 "anchor_id": anchor,
                 "direction": direction.horizontal ? "horizontal" : "vertical",
-                "side": direction.before ? "before" : "after", "focus": true, "layout": Self.shell
+                "side": direction.before ? "before" : "after", "focus": true,
+                "layout": runtime.shellLayout(inheritingFrom: anchor)
             ])
             return try runtime.openPane(result)
         }, finish: { [weak self] opened in
@@ -1075,8 +1078,6 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private static let shell = ["block": ["flavor": "com.superlogical.terminal.shell"]]
-
     private func add(_ opened: Runtime.OpenedWindow) {
         dismissFind()
         let pane = TerminalPane(opened.pane.id, stream: opened.pane.stream)
@@ -1230,9 +1231,31 @@ final class Workspace: ObservableObject {
             }
         }
 
+        func shellLayout(inheritingFrom source: String? = nil) -> [String: Any] {
+            var block: [String: Any] = ["flavor": "com.superlogical.terminal.shell"]
+            var options: [String: Any] = [:]
+            if control === localControl,
+               let input = UserDefaults.standard.string(forKey: ShellStartupCommand.preferenceKey),
+               let command = ShellStartupCommand.arguments(input), !command.isEmpty {
+                options["shell"] = "none"
+                options["command"] = command
+            }
+            if let source, let process = try? request("com.superlogical.terminal.process", ["block_id": source, "args": [:]]) {
+                for key in ["foreground", "child"] {
+                    let info = process[key] as? [String: Any]
+                    if let directory = info?["cwd"] as? String, directory.hasPrefix("/") {
+                        options["cwd"] = directory
+                        break
+                    }
+                }
+            }
+            if !options.isEmpty { block["options"] = options }
+            return ["block": block]
+        }
+
         private func createSession() throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
-            let result = try control.request("session.create", ["initial_windows": [["layout": Workspace.shell]]])
+            let result = try control.request("session.create", ["initial_windows": [["layout": shellLayout()]]])
             guard let id = result["session_id"] as? String else { throw SpotError.message("Missing session ID") }
             return try attach(id)
         }
