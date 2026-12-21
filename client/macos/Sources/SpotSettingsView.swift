@@ -1055,7 +1055,37 @@ struct SpotSettingsView: View {
                 card { settingsLink("Advanced font settings", to: .advancedFont) }
             }
             section("Colors") {
-                card { settingsLink("Customize terminal themes", to: .themes) }
+                let themeID = scheme == .dark ? darkTheme : lightTheme
+                let builtIn = scheme == .dark ? SettingsTheme.dark : SettingsTheme.light
+                let available = builtIn + SettingsTheme.imported(from: importedThemes)
+                let theme = available.first { $0.id == themeID } ?? builtIn[0]
+                card {
+                    row("Active theme") {
+                        Picker("Active theme", selection: scheme == .dark ? $darkTheme : $lightTheme) {
+                            ForEach(available) { Text($0.name).tag($0.id) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 152)
+                    }
+                    rule
+                    toggleRow("Use extended theme palette",
+                              value: scheme == .dark ? $darkExtendedPalette : $lightExtendedPalette)
+                    rule
+                    HStack(spacing: 8) {
+                        ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color(nsColor: SettingsTheme.color(rgb)))
+                                .frame(width: 18, height: 18)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Color(nsColor: SettingsTheme.color(theme.background)),
+                                in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.vertical, 8)
+                    .accessibilityLabel("Terminal theme palette")
+                    rule
+                    settingsLink("Customize terminal themes", to: .themes)
+                }
             }
             section("Cursor") {
                 card {
