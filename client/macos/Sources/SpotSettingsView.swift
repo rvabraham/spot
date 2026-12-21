@@ -186,6 +186,9 @@ enum WorkspacePreference {
     static let terminalBoldFace = "Workspace.terminalBoldFaceStyle"
     static let terminalItalicFace = "Workspace.terminalItalicFaceStyle"
     static let terminalBoldItalicFace = "Workspace.terminalBoldItalicFaceStyle"
+    static let terminalBaseItalic = "Workspace.terminalBaseItalic"
+    static let terminalFontWeight = "Workspace.terminalFontWeight"
+    static let terminalLineHeight = "Workspace.terminalLineHeight"
     static let terminalFallbacks = "Workspace.terminalFallbackFontNames"
     static let paneBorder = "Workspace.showsActivePaneBorder"
     static let paneDensity = "Workspace.paneDensity"
@@ -280,6 +283,9 @@ struct SpotSettingsView: View {
     @State private var history: [SettingsDestination] = []
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
+    @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
+    @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
+    @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
@@ -855,18 +861,37 @@ struct SpotSettingsView: View {
                             .monospaced()
                     }
                     rule
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Font size").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                        Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32)
-                            .fixedSize()
-                            .accessibilityLabel("Font size")
+                    HStack(alignment: .top, spacing: 14) {
+                        typographyControl("Font style") {
+                            Picker("Font style", selection: $baseItalic) {
+                                Text("Regular").tag(false)
+                                Text("Italic").tag(true)
+                            }
+                            .labelsHidden()
+                        }
+                        typographyControl("Font size") {
+                            Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32)
+                                .accessibilityLabel("Font size")
+                        }
+                        typographyControl("Weight") {
+                            Picker("Font weight", selection: $fontWeight) {
+                                ForEach(TerminalFontWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                            }
+                            .labelsHidden()
+                        }
+                        typographyControl("Line height") {
+                            Stepper("\(Int(lineHeight))%", value: $lineHeight, in: 100...175, step: 5)
+                                .accessibilityLabel("Line height adjustment in percent")
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
                     terminalPreview
                         .padding(.bottom, 6)
                 }
                 card { settingsLink("Advanced font settings", to: .advancedFont) }
+            }
+            section("Colors") {
+                card { settingsLink("Customize terminal themes", to: .themes) }
             }
             section("Cursor") {
                 card {
@@ -1218,13 +1243,24 @@ struct SpotSettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func typographyControl<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var terminalPreview: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let options = TerminalFontOptions(baseItalic: baseItalic, weight: fontWeight)
+        let font = options.font(size: fontSize)
+        return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
+                                                       options.lineHeight(size: fontSize, percent: 100))) {
             Text("~/spot ❯ main $ swift build && swift test")
             Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
             Text("Build complete!").foregroundStyle(.green)
         }
-        .font(.system(size: fontSize, design: .monospaced))
+        .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8).background(sidebarColor, in: RoundedRectangle(cornerRadius: 8))
     }

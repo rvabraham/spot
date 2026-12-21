@@ -37,6 +37,9 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalBoldFace) private var boldFace = ""
     @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
+    @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
+    @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
+    @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
@@ -52,7 +55,9 @@ struct NativeTerminalView: NSViewRepresentable {
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
-                                 fallbackFonts: UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? [])
+                                 fallbackFonts: UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? [],
+                                 baseItalic: baseItalic, weight: fontWeight)
+        view.lineHeight = lineHeight
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.fillPaddingWithProgramColor = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
@@ -77,6 +82,7 @@ final class PlatformRenderView: NSView {
     var darkGlassTint: CGFloat = 0
     var characterSpacing: CGFloat = 0
     var fontOptions = TerminalFontOptions()
+    var lineHeight = 100.0
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var resize: (([String: Int]) -> Void)?
@@ -116,10 +122,10 @@ final class PlatformRenderView: NSView {
 
     deinit { cursorTimer?.invalidate() }
 
-    private var font: NSFont { NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+    private var font: NSFont { fontOptions.font(size: fontSize) }
     private var cell: CGSize {
         CGSize(width: max(1, ceil(("M" as NSString).size(withAttributes: [.font: font]).width) + characterSpacing),
-               height: ceil(font.ascender - font.descender + font.leading))
+               height: fontOptions.lineHeight(size: fontSize, percent: lineHeight))
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

@@ -441,6 +441,13 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(TerminalFontOptions(boldFace: "Regular").style(for: 3), 3)
     }
 
+    func testTerminalTypographyUsesSelectedWeightAndLineHeight() {
+        let options = TerminalFontOptions(weight: .semibold)
+        XCTAssertEqual(options.font(size: 14), NSFont.monospacedSystemFont(ofSize: 14, weight: .semibold))
+        XCTAssertEqual(options.font(size: 14, style: 1), NSFont.monospacedSystemFont(ofSize: 14, weight: .bold))
+        XCTAssertGreaterThan(options.lineHeight(size: 14, percent: 125), options.lineHeight(size: 14, percent: 100))
+    }
+
     @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()
