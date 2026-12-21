@@ -151,6 +151,8 @@ final class Workspace: ObservableObject {
     @Published var sidebar = false
     @Published var tabFilter = ""
     @Published private(set) var tabFilterFocus: UInt = 0
+    @Published private(set) var toolbarRevealed = false
+    @Published private(set) var revealedPaneHeader: String?
     @Published private(set) var collapsedSessions = Set<String>()
     @Published private(set) var showFind = false
     @Published private(set) var findCount = ""
@@ -179,6 +181,8 @@ final class Workspace: ObservableObject {
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
     private var modifying = false
+    private var toolbarRevealTask: DispatchWorkItem?
+    private var paneHeaderRevealTask: DispatchWorkItem?
     private let worker = DispatchQueue(label: "spot.control", qos: .userInitiated)
     private let runtime: Runtime
     private let sshKnownHosts: URL?
@@ -407,6 +411,22 @@ final class Workspace: ObservableObject {
     func showSessionPicker() {
         sessionPicker = true
         refreshSessions()
+    }
+
+    func revealToolbar() {
+        toolbarRevealTask?.cancel()
+        toolbarRevealed = true
+        let hide = DispatchWorkItem { [weak self] in self?.toolbarRevealed = false }
+        toolbarRevealTask = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: hide)
+    }
+
+    func revealPaneHeader() {
+        paneHeaderRevealTask?.cancel()
+        revealedPaneHeader = activePane?.id
+        let hide = DispatchWorkItem { [weak self] in self?.revealedPaneHeader = nil }
+        paneHeaderRevealTask = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: hide)
     }
 
     func switchSession(_ id: String) {

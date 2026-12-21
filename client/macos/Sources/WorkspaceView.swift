@@ -5,6 +5,7 @@ struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     @State private var keyboardMonitor: Any?
     @State private var hoveringToolbar = false
+    @State private var hoveredPane: String?
     @State private var showReconnectDiagnostics = false
     @FocusState private var sidebarFilterFocused: Bool
     @Environment(\.colorScheme) private var scheme
@@ -12,6 +13,9 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
+    @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
+    @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
 
     private var chrome: Color {
@@ -42,7 +46,7 @@ struct WorkspaceView: View {
         .overlay(alignment: .top) {
             if toolbarBehavior == "onHover" {
                 Group {
-                    if hoveringToolbar { toolbar.background(chrome) }
+                    if hoveringToolbar || workspace.toolbarRevealed { toolbar.background(chrome) }
                     else { Rectangle().fill(.clear).frame(height: 8).contentShape(Rectangle()) }
                 }
                 .onHover { hoveringToolbar = $0 }
@@ -366,42 +370,45 @@ struct WorkspaceView: View {
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
         return VStack(alignment: .leading, spacing: 0) {
-            PaneHeader(pane: pane, tint: tintPaneHeader) {
-                HStack(spacing: 7) {
-                    PaneTitle(pane: pane)
-                    Spacer()
-                    if focused {
-                        chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
-                        chromeButton("rectangle.split.1x2", label: "Split Down") { workspace.split(.down) }
-                        chromeButton("xmark", label: "Close Pane") { workspace.closePane() }
+            if showsPaneHeaders || workspace.revealedPaneHeader == pane.id
+                || (paneHeaderVisibility == "onHover" && hoveredPane == pane.id) {
+                PaneHeader(pane: pane, tint: tintPaneHeader) {
+                    HStack(spacing: 7) {
+                        PaneTitle(pane: pane)
+                        Spacer()
+                        if focused {
+                            chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
+                            chromeButton("rectangle.split.1x2", label: "Split Down") { workspace.split(.down) }
+                            chromeButton("xmark", label: "Close Pane") { workspace.closePane() }
+                        }
                     }
-                }
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .contentShape(Rectangle())
-                .onTapGesture { workspace.focus(pane.id) }
-                .contextMenu {
-                    Button("Rename Pane…", systemImage: "pencil") {
-                        workspace.rename = .init(target: .pane(pane.id), label: pane.label)
-                    }
-                    Divider()
-                    Button("Split Right", systemImage: "rectangle.split.2x1") {
-                        workspace.focus(pane.id)
-                        workspace.split(.right)
-                    }
-                    Button("Split Down", systemImage: "rectangle.split.1x2") {
-                        workspace.focus(pane.id)
-                        workspace.split(.down)
-                    }
-                    Divider()
-                    Button(workspace.zoom ? "Unzoom Pane" : "Zoom Pane", systemImage: "arrow.up.left.and.arrow.down.right") {
-                        workspace.focus(pane.id)
-                        workspace.zoom.toggle()
-                    }
-                    Divider()
-                    Button("Close Pane", systemImage: "xmark") {
-                        workspace.focus(pane.id)
-                        workspace.closePane()
+                    .padding(.horizontal, 9)
+                    .frame(height: paneDensity == "compact" ? 18 : 24)
+                    .contentShape(Rectangle())
+                    .onTapGesture { workspace.focus(pane.id) }
+                    .contextMenu {
+                        Button("Rename Pane…", systemImage: "pencil") {
+                            workspace.rename = .init(target: .pane(pane.id), label: pane.label)
+                        }
+                        Divider()
+                        Button("Split Right", systemImage: "rectangle.split.2x1") {
+                            workspace.focus(pane.id)
+                            workspace.split(.right)
+                        }
+                        Button("Split Down", systemImage: "rectangle.split.1x2") {
+                            workspace.focus(pane.id)
+                            workspace.split(.down)
+                        }
+                        Divider()
+                        Button(workspace.zoom ? "Unzoom Pane" : "Zoom Pane", systemImage: "arrow.up.left.and.arrow.down.right") {
+                            workspace.focus(pane.id)
+                            workspace.zoom.toggle()
+                        }
+                        Divider()
+                        Button("Close Pane", systemImage: "xmark") {
+                            workspace.focus(pane.id)
+                            workspace.closePane()
+                        }
                     }
                 }
             }
@@ -426,6 +433,10 @@ struct WorkspaceView: View {
                 }
         }
         .frame(minWidth: 135, minHeight: 105)
+        .onHover { inside in
+            if inside { hoveredPane = pane.id }
+            else if hoveredPane == pane.id { hoveredPane = nil }
+        }
         .background(Color(nsColor: paneBackground))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
