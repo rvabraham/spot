@@ -216,6 +216,40 @@ def workflows(client, server, root, flags=(), preview=False):
         probe("send-text", ("send", *b, "linux-parity"))
         probe("send-key-enter", ("send-key", *b, "enter"))
         probe("capture-input", ("block", "capture", *b, "--trim"), has("linux-parity"))
+        script = root / "action.lua"
+        script.write_text('rex.action{name="sample", title="Sample", run=function(ctx) return {origin=ctx.origin} end}')
+        probe("do-script-action", ("do", "-a", "sample", "--origin=palette", "--json", str(script)), member("origin", "palette"))
+        start = time.monotonic()
+        probe("do-script-listen-duration", ("do", "--all", "--for=120ms", "-e", 'rex.on("window_created", function() end)'),
+              lambda p: time.monotonic() - start >= .10 and "listening: 1 handler, every session" in p.stderr)
+
+        script.write_text('rex.on("window_created", function(_, ev) if ev.label == "event-failure" then '
+                          'error("example handler failed") elseif ev.label == "event-success" then '
+                          'print("listener continued"); rex.stop(0) end end)')
+        for fail_fast in (False, True):
+            errlog = root / f"script-{fail_fast}.log"
+            args = ["do", *s, "--for=2s", *(["--fail-fast"] if fail_fast else []), str(script)]
+            with errlog.open("w") as err:
+                proc = subprocess.Popen([client, "-S", endpoint, "--autostart=false", *args], env=env, stderr=err,
+                                        stdout=subprocess.PIPE, text=True)
+                try:
+                    for _ in range(100):
+                        if "listening:" in errlog.read_text() or proc.poll() is not None:
+                            break
+                        time.sleep(.02)
+                    for label in ("event-failure", "event-success"):
+                        subprocess.run([client, "-S", endpoint, "--autostart=false", "window", "new", *s,
+                                        label, "--", "sleep", "60"], env=env, capture_output=True, timeout=3)
+                    stdout, _ = proc.communicate(timeout=4)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+            stderr = errlog.read_text()
+            rows[f"do-script-fail-fast-{fail_fast}"] = dict(
+                ok=proc.returncode == int(fail_fast) and "example handler failed" in stderr and
+                ("listener continued" in stdout) != fail_fast,
+                code=proc.returncode, stdout=stdout, stderr=stderr)
         if preview:
             marker = root / "received"
             probe("submit-start-reader", ("new", "submit", "--shell=none", "--", "sh", "-c",
