@@ -152,6 +152,14 @@ struct WorkspaceSession: Identifiable {
     var title: String { label.isEmpty ? "Untitled Session" : label }
 }
 
+struct TabHoverPane: Identifiable {
+    let id: String
+    let title: String
+    let directory: String?
+    let child: String?
+    let activity: [TerminalActivity]
+}
+
 enum WorkspaceSessionLink {
     static func url(for sessionID: String) -> URL? {
         guard sessionID.hasPrefix("session:"), UUID(uuidString: String(sessionID.dropFirst("session:".count))) != nil else { return nil }
@@ -966,7 +974,7 @@ final class Workspace: ObservableObject {
     }
 
     func newTab() {
-        guard selection != nil, !modifying else { return }
+        guard currentSession != nil, !modifying else { return }
         let source = activePane?.id
         modifying = true
         update(taking: { runtime in
@@ -1211,12 +1219,12 @@ final class Workspace: ObservableObject {
         })
     }
 
-    func closePane() {
+    func closePane(preferences: UserDefaults = .standard) {
         guard let tab, activePane != nil, !modifying, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         dismissFind()
         zoom = false
         guard tab.panes.count > 1 else {
-            closeTab()
+            closeTab(preferences: preferences)
             return
         }
         send("block.close", ["block_id": tab.focus, "undoable": true])
@@ -1224,7 +1232,7 @@ final class Workspace: ObservableObject {
         tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
     }
 
-    func closeTab(_ id: String? = nil) {
+    func closeTab(_ id: String? = nil, preferences: UserDefaults = .standard) {
         guard let tab = tabs.first(where: { $0.id == (id ?? selection) }) else { return }
         if let blocked = activity.first(where: { item in
             item.session == currentSession && item.state == "blocked" && tab.panes.contains { $0.id == item.block }
@@ -1232,7 +1240,7 @@ final class Workspace: ObservableObject {
             blockedTabClose = blocked
             return
         }
-        closeTabImmediately(tab.id)
+        closeTabImmediately(tab.id, preferences: preferences)
     }
 
     func resolveBlockedTabClose(_ close: Bool, goToPane: Bool = false) {
@@ -1246,17 +1254,20 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func closeTabImmediately(_ id: String) {
+    private func closeTabImmediately(_ id: String, preferences: UserDefaults = .standard) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         dismissFind()
-        guard tabs.count > 1 else { window?.performClose(nil); return }
+        if tabs.count == 1, preferences.string(forKey: WorkspacePreference.lastTabCloseBehavior) != "keepSession" {
+            window?.performClose(nil)
+            return
+        }
         send("session.close_window", ["window_id": id, "undoable": true])
         tabs.remove(at: index)
         mutedTabs.remove(id)
         unreadTabs.remove(id)
         if selection == id {
-            selection = tabs[min(index, tabs.count - 1)].id
-            unreadTabs.remove(tabs[min(index, tabs.count - 1)].id)
+            selection = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
+            if let selection { unreadTabs.remove(selection) }
             zoom = false
         }
     }
@@ -1290,6 +1301,33 @@ final class Workspace: ObservableObject {
 
     func terminal(_ method: String, pane: String, args: [String: Any]) {
         send("com.superlogical.terminal." + method, ["block_id": pane, "args": args])
+    }
+
+    func loadTabHover(_ tab: WorkspaceTab, completion: @escaping ([TabHoverPane]) -> Void) {
+        guard let session = currentSession else { completion([]); return }
+        let activity = self.activity.filter { $0.session == session }
+        let panes = tab.panes.map { ($0.id, $0.title) }
+        worker.async { [weak self, runtime] in
+            let rows = panes.map { id, title in
+                let info = try? runtime.request("com.superlogical.terminal.process", ["block_id": id], sessionID: session)
+                let shell = info?["child"] as? [String: Any]
+                let foreground = info?["foreground"] as? [String: Any]
+                let cwd = (foreground?["cwd"] ?? shell?["cwd"]) as? String
+                let home = info?["home"] as? String
+                let directory = cwd.map { path in
+                    guard let home, !home.isEmpty else { return path }
+                    if path == home { return "~" }
+                    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+                }
+                let child = (foreground?["pid"] as? Int) == (shell?["pid"] as? Int) ? nil : foreground?["name"] as? String
+                return TabHoverPane(id: id, title: title, directory: directory, child: child,
+                                    activity: activity.filter { $0.block == id })
+            }
+            DispatchQueue.main.async {
+                guard self?.currentSession == session else { return }
+                completion(rows)
+            }
+        }
     }
 
     private func send(_ method: String, _ args: [String: Any]) {
