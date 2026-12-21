@@ -723,6 +723,21 @@ enum TerminalCursorShape: String, CaseIterable {
     }
 }
 
+enum TerminalCursorBlinkSpeed: String, CaseIterable {
+    case off, slow, normal, fast, custom
+
+    init?(rawValue: String) {
+        guard let speed = Self.allCases.first(where: { $0.rawValue == rawValue.lowercased() }) else { return nil }
+        self = speed
+    }
+
+    static let preferenceKey = "Workspace.terminalCursorBlinkSpeed"
+    static let intervalKey = "Workspace.terminalCursorBlinkIntervalMilliseconds"
+    static let defaultInterval = 500
+    static let intervalRange = 50...2000
+    static let intervalStep = 50
+}
+
 enum GlobalShortcutSettings {
     static func titles(matching query: String) -> [String] {
         ActionCatalog.actions.filter {
@@ -818,6 +833,7 @@ struct SpotSettingsView: View {
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
+    @AppStorage(TerminalCursorBlinkSpeed.intervalKey) private var cursorBlinkInterval = TerminalCursorBlinkSpeed.defaultInterval
     @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
     @AppStorage(WorkspacePreference.roundCursor) private var roundCursor = false
     @AppStorage(WorkspacePreference.smoothCursorMovement) private var smoothCursorMovement = false
@@ -1908,7 +1924,15 @@ struct SpotSettingsView: View {
                         roundPopUp("Blink speed", Binding(
                             get: { cursorBlinkSpeed.rawValue },
                             set: { if let speed = TerminalCursorBlinkSpeed(rawValue: $0) { cursorBlinkSpeed = speed } }
-                        ), TerminalCursorBlinkSpeed.allCases.map { ($0.rawValue, $0.rawValue) }, width: 92)
+                        ), TerminalCursorBlinkSpeed.allCases.map { ($0.rawValue.capitalized, $0.rawValue) }, width: 92)
+                    }
+                    if cursorBlinkSpeed == .custom {
+                        rule
+                        row("Blink interval") {
+                            typographyNumber("Blink interval", value: $cursorBlinkInterval,
+                                             range: TerminalCursorBlinkSpeed.intervalRange, step: TerminalCursorBlinkSpeed.intervalStep,
+                                             symbol: "timer", unit: "ms", fieldWidth: 38)
+                        }
                     }
                     rule
                     row("Adjust thickness") {

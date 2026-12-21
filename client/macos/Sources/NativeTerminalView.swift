@@ -52,6 +52,8 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.inactiveContent) private var inactiveContent = 0.7
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
+    @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
+    @AppStorage(TerminalCursorBlinkSpeed.intervalKey) private var cursorBlinkInterval = TerminalCursorBlinkSpeed.defaultInterval
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
@@ -74,7 +76,6 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(TerminalOptionKey.preferenceKey) private var optionKey = TerminalOptionKey.automatic
-    @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
     @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
     @AppStorage(WorkspacePreference.roundCursor) private var roundCursor = false
     @AppStorage(WorkspacePreference.smoothCursorMovement) private var smoothCursorMovement = false
@@ -94,6 +95,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.surface = pane.surface
         view.surface?.defaultCursorShape = cursorShape
         view.surface?.forceCursorShape = forceCursorShape
+        view.configureCursorBlink(speed: cursorBlinkSpeed, interval: cursorBlinkInterval)
         view.fontSize = workspace.fontSize
         view.darkTheme = darkTheme
         view.lightTheme = lightTheme
@@ -113,7 +115,6 @@ struct NativeTerminalView: NSViewRepresentable {
                                  baseItalic: baseItalic)
         view.lineHeight = lineHeight
         view.optionKey = optionKey
-        view.cursorBlinkSpeed = cursorBlinkSpeed
         view.cursorThickness = cursorThickness
         view.roundCursor = roundCursor
         view.smoothCursorMovement = smoothCursorMovement && !reduceMotion
@@ -208,27 +209,23 @@ enum TerminalOptionKey: String, CaseIterable {
     }
 }
 
-enum TerminalCursorBlinkSpeed: String, CaseIterable {
-    static let preferenceKey = "Workspace.terminalCursorBlinkSpeed"
-    case slow = "Slow", normal = "Normal", fast = "Fast"
-
-    var delayScale: TimeInterval {
-        switch self {
-        case .slow: 1.5
-        case .normal: 1
-        case .fast: 0.65
-        }
-    }
-}
-
 final class PlatformRenderView: NSView {
     private final class ScrollThumb: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
-    static func cursorBlinkDelay(blinking: Bool, visible: Bool, speed: TerminalCursorBlinkSpeed = .normal) -> TimeInterval? {
+    static func cursorBlinkDelay(blinking: Bool, visible: Bool, speed: TerminalCursorBlinkSpeed = .normal,
+                                 interval: Int = TerminalCursorBlinkSpeed.defaultInterval) -> TimeInterval? {
         guard blinking else { return nil }
-        return (visible ? 0.570 : 0.563) * speed.delayScale
+        switch speed {
+        case .off: return nil
+        case .slow: return 0.75
+        case .normal: return visible ? 0.570 : 0.563
+        case .fast: return 0.25
+        case .custom:
+            let range = TerminalCursorBlinkSpeed.intervalRange
+            return Double(min(range.upperBound, max(range.lowerBound, interval))) / 1000
+        }
     }
     var surface: TerminalSurface?
     var fontSize: CGFloat = 12
@@ -249,9 +246,6 @@ final class PlatformRenderView: NSView {
     var fontOptions = TerminalFontOptions(fontName: TerminalFontOptions.defaultFace)
     var lineHeight = 100.0
     var optionKey = TerminalOptionKey.automatic
-    var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal {
-        didSet { if cursorBlinkSpeed != oldValue { resetCursorBlink() } }
-    }
     var cursorThickness = 1.0
     var roundCursor = false
     var smoothCursorMovement = false
@@ -290,6 +284,8 @@ final class PlatformRenderView: NSView {
     private var resizeUpdatePending = false
     private var cursorTimer: Timer?
     private var cursorBlinkVisible = true
+    private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
+    private var cursorBlinkInterval = TerminalCursorBlinkSpeed.defaultInterval
     private let scrollThumb = ScrollThumb()
     private var hideScrollThumb: DispatchWorkItem?
 
@@ -342,7 +338,7 @@ final class PlatformRenderView: NSView {
 
     private func updateCursorTimer(blinking: Bool) {
         if cursorTimer == nil, let delay = Self.cursorBlinkDelay(blinking: blinking, visible: cursorBlinkVisible,
-                                                                 speed: cursorBlinkSpeed) {
+                                                                speed: cursorBlinkSpeed, interval: cursorBlinkInterval) {
             let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
                 guard let self else { return }
                 self.cursorTimer = nil
@@ -360,7 +356,14 @@ final class PlatformRenderView: NSView {
     }
 
     private var cursorShouldBlink: Bool {
-        wantsFocus && window?.isKeyWindow == true && surface?.cursor?.blinking == true
+        cursorBlinkSpeed != .off && wantsFocus && window?.isKeyWindow == true && surface?.cursor?.blinking == true
+    }
+
+    func configureCursorBlink(speed: TerminalCursorBlinkSpeed, interval: Int) {
+        guard speed != cursorBlinkSpeed || interval != cursorBlinkInterval else { return }
+        cursorBlinkSpeed = speed
+        cursorBlinkInterval = interval
+        resetCursorBlink()
     }
 
     func resetCursorBlink() {

@@ -1139,6 +1139,8 @@ struct WorkspaceView: View {
                         .padding(6)
                         .background(.regularMaterial, in: Capsule())
                         .padding(8)
+                    } else {
+                        PaneExitBadge(pane: pane)
                     }
                 }
         }
@@ -1161,6 +1163,22 @@ struct WorkspaceView: View {
 
     static func paneTitleInset(placement: WorkspaceToolbarPlacement, fullScreen: Bool, zoomed: Bool, leadingPane: Bool) -> CGFloat {
         placement == .right && !fullScreen && (zoomed || leadingPane) ? 94 : 14
+    }
+
+    private struct PaneExitBadge: View {
+        @ObservedObject var pane: TerminalPane
+
+        var body: some View {
+            if pane.surface?.childExited == true {
+                Label("Exited", systemImage: "nosign")
+                    .font(.caption)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private struct PaneHeader<Content: View>: View {

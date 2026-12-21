@@ -1057,11 +1057,43 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     func testCursorBlinkIntervalsAndSteadyBlock() {
+        XCTAssertEqual(TerminalCursorBlinkSpeed(rawValue: "Fast"), .fast)
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true), 0.570)
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false), 0.563)
         XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true))
-        XCTAssertGreaterThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .slow) ?? 0, 0.570)
+        XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .off))
+        XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true, speed: .custom))
+        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false, speed: .custom, interval: 550), 0.55)
         XCTAssertLessThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .fast) ?? 1, 0.570)
+        XCTAssertGreaterThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .slow) ?? 0, 0.570)
+    }
+
+    @MainActor
+    func testPaletteCursorBlinkPreferences() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let speed = "client.setting.terminal.cursor.blink"
+        let interval = "client.setting.terminal.cursor.interval"
+        let speedKey = TerminalCursorBlinkSpeed.preferenceKey
+        let intervalKey = TerminalCursorBlinkSpeed.intervalKey
+
+        XCTAssertTrue(workspace.perform(speed, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: speedKey), "fast")
+        XCTAssertFalse(workspace.perform(speed, value: "invalid", preferences: defaults))
+        XCTAssertTrue(workspace.perform(speed, value: "custom", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: speedKey), "custom")
+        XCTAssertTrue(workspace.perform(interval, value: "increase 1", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 550)
+        XCTAssertTrue(workspace.perform(interval, value: "decrease 2", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 450)
+        XCTAssertTrue(workspace.perform(interval, value: "600", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 600)
+        XCTAssertTrue(workspace.perform(interval, value: "99999", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), TerminalCursorBlinkSpeed.intervalRange.upperBound)
+        XCTAssertTrue(workspace.perform(interval, value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: intervalKey))
     }
 
     func testInitiallyUnboundShortcutCanBeRecordedAndDispatched() throws {
@@ -1749,6 +1781,23 @@ final class SpotTests: HelperOwningTestCase {
                            visibility == .menuBarOnly ? .accessory : .regular)
             XCTAssertEqual(visibility.showsMenuBarIcon, visibility != .dockOnly)
         }
+    }
+
+    @MainActor
+    func testPaletteAppIconVisibilityPersistsSelectionAndCycles() throws {
+        let suite = "SpotTests.AppIconVisibility.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let action = "client.setting.interface.app_icon.show_app_icon"
+        XCTAssertFalse(workspace.perform(action, value: "invalid", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: AppIconVisibility.preference))
+        XCTAssertTrue(workspace.perform(action, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: AppIconVisibility.preference), AppIconVisibility.dockOnly.rawValue)
+        XCTAssertTrue(workspace.perform(action, value: "menu_bar_only", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: AppIconVisibility.preference), AppIconVisibility.menuBarOnly.rawValue)
+        XCTAssertTrue(workspace.perform(action, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: AppIconVisibility.preference), AppIconVisibility.dockAndMenuBar.rawValue)
     }
 
     @MainActor
@@ -2964,6 +3013,46 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { workspace.currentSession == session }
         XCTAssertEqual(workspace.activePane?.id, paneID)
         XCTAssertEqual(workspace.tab?.floating.first?.tree.panes.map(\.id), [paneID])
+    }
+
+    @MainActor
+    func testPaletteCreatesAndTogglesMultipleFloatingPanes() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+
+        XCTAssertFalse(workspace.supports("pane.new_floating"))
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let tiled = try XCTUnwrap(workspace.activePane)
+        let tabID = try XCTUnwrap(workspace.selection)
+
+        for count in 1...2 {
+            XCTAssertTrue(workspace.perform("pane.new_floating"))
+            waitFor { workspace.tab?.floating.count == count }
+            XCTAssertEqual(workspace.selection, tabID)
+            XCTAssertTrue(workspace.tab?.tree.panes.first === tiled)
+            XCTAssertEqual(workspace.activePane?.id, workspace.tab?.floating.last?.tree.panes.first?.id)
+        }
+        let layers = try XCTUnwrap(workspace.tab).floating
+        XCTAssertEqual(Set(layers.flatMap { $0.tree.panes.map(\.id) }).count, 2)
+
+        XCTAssertTrue(workspace.perform("pane.minimize_all_floating"))
+        waitFor { workspace.tab?.floating.filter(\.minimized).count == 2 }
+        XCTAssertTrue(workspace.activePane === tiled)
+        XCTAssertTrue(workspace.perform("pane.minimize_all_floating"))
+        waitFor { workspace.tab?.floating.filter { !$0.minimized }.count == 2 }
+        XCTAssertEqual(workspace.tab?.floating.map(\.id), layers.map(\.id))
+        for (restored, original) in zip(try XCTUnwrap(workspace.tab).floating, layers) {
+            XCTAssertTrue(restored.tree.panes.first === original.tree.panes.first)
+        }
     }
 
     @MainActor
@@ -4510,6 +4599,63 @@ final class SpotTests: HelperOwningTestCase {
         }
         XCTAssertTrue(presentedPartial, "The synchronized write must be presented even without a reset")
         XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - timeoutStart, 0.9)
+    }
+
+    @MainActor
+    func testKeptTerminalHidesCursorOnExitAndReopen() throws {
+        let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
+        let control = try server.connect()
+        defer { control.close() }
+        let result = try control.request("session.create", ["initial_windows": [
+            ["layout": ["block": ["flavor": "com.superlogical.terminal.shell",
+                                  "options": ["shell": "none", "command": ["/bin/sh"],
+                                              "exit": ["on_completion": false]]]]]
+        ]])
+        let session = try XCTUnwrap(result["session_id"] as? String)
+        let windows = try XCTUnwrap(result["initial_windows"] as? [[String: Any]])
+        let block = try XCTUnwrap((windows.first?["block_ids"] as? [String])?.first)
+        _ = try control.request("session.attach", ["session_id": session])
+
+        func visibleText(_ surface: TerminalSurface) -> String {
+            var content = ""
+            surface.forEachCell { _, _, text, _, _, _, _ in content += text }
+            return content
+        }
+
+        let marker = "KEPT_READY"
+        func openPane() throws -> TerminalPane {
+            TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block))
+        }
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            while !condition(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertTrue(condition())
+        }
+        let pane = try openPane()
+        let surface = try XCTUnwrap(pane.surface)
+        func write(_ data: String) throws {
+            _ = try control.request("com.superlogical.terminal.write", [
+                "session_id": session, "block_id": block, "args": ["data": data]
+            ])
+        }
+        try write("printf '\\033[?25h\\033[2 qKEPT_%s\\n' READY\r")
+        waitFor { visibleText(surface).contains(marker) }
+        XCTAssertNotNil(surface.cursor)
+        try write("exit 7\r")
+        waitFor { surface.childExited }
+        XCTAssertTrue(visibleText(surface).contains(marker))
+        XCTAssertNil(surface.cursor)
+        XCTAssertNil(pane.failure)
+
+        let reopened = try openPane()
+        let restored = try XCTUnwrap(reopened.surface)
+        waitFor { restored.childExited }
+        XCTAssertTrue(visibleText(restored).contains(marker))
+        XCTAssertNil(restored.cursor)
+        XCTAssertNil(reopened.failure)
     }
 
     func testPrivateServerRunsShellAndRendersOffscreen() throws {

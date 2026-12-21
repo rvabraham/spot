@@ -588,7 +588,7 @@ final class TerminalSurface {
     }
 
     var cursor: GhosttyRenderStateCursor? {
-        guard let render, terminal != nil else { return nil }
+        guard !childExited, let render, terminal != nil else { return nil }
         var info = GhosttyRenderStateCursor()
         info.size = MemoryLayout<GhosttyRenderStateCursor>.size
         guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_CURSOR, &info) == GHOSTTY_SUCCESS,

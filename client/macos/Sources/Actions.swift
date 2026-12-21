@@ -222,6 +222,8 @@ extension Workspace {
         case "pane.float":
             guard let tab, activePane != nil else { return false }
             return tab.floatingIndex(containing: tab.focus) == nil
+        case "pane.new_floating":
+            return tab != nil && !modifying
         case "pane.minimize_floating":
             guard let tab, let index = tab.floatingIndex(containing: tab.focus) else { return false }
             return !tab.floating[index].minimized
@@ -435,6 +437,7 @@ extension Workspace {
         case "pane.split.up": split(.up)
         case "pane.float":
             if let activePane { floatPane(activePane) }
+        case "pane.new_floating": newFloatingPane()
         case "pane.minimize_floating":
             if let tab, let index = tab.floatingIndex(containing: tab.focus) {
                 setFloatingLayers([tab.floating[index].id], minimized: true)
@@ -661,6 +664,9 @@ struct PaletteInput {
                 }
                 return result
             },
+        "client.setting.terminal.cursor.interval":
+            adjustableNumber(TerminalCursorBlinkSpeed.intervalKey, TerminalCursorBlinkSpeed.intervalRange,
+                             step: TerminalCursorBlinkSpeed.intervalStep, initial: Double(TerminalCursorBlinkSpeed.defaultInterval)),
         "client.setting.terminal.cursor.shader": Self(prompt: "Off or Comet") { text, _ in
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard value == "off" || value == "comet" else { return nil }
@@ -865,6 +871,11 @@ private struct PalettePreference {
             toggle(WorkspacePreference.trackpadGestures, initial: true, acceptsValue: true),
         "client.setting.interface.launch.show_window":
             toggle(WorkspacePreference.showWindowAtLaunch, initial: true, acceptsValue: true),
+        "client.setting.interface.app_icon.show_app_icon":
+            cycle(AppIconVisibility.preference, AppIconVisibility.allCases.map(\.rawValue),
+                  values: Dictionary(uniqueKeysWithValues: AppIconVisibility.allCases.map {
+                      ($0.rawValue.lowercased().replacingOccurrences(of: " ", with: "_"), $0.rawValue)
+                  })),
         "client.setting.terminal.advanced_fonts.ligatures": toggle(WorkspacePreference.terminalLigatures, initial: true),
         "client.setting.terminal.advanced_fonts.smoothing": toggle(WorkspacePreference.terminalSmoothing, initial: false),
         "client.setting.terminal.advanced_fonts.bold_italic": Self { defaults in
@@ -877,6 +888,18 @@ private struct PalettePreference {
             defaults.set(next.1, forKey: WorkspacePreference.terminalItalic)
         },
         "client.setting.terminal.cursor.style": cycle(TerminalCursorShape.preferenceKey, TerminalCursorShape.allCases.map(\.rawValue)),
+        "client.setting.terminal.cursor.blink": Self(assign: { value, defaults in
+            guard let speed = TerminalCursorBlinkSpeed(rawValue: value) else { return false }
+            defaults.set(speed.rawValue, forKey: TerminalCursorBlinkSpeed.preferenceKey)
+            return true
+        }) { defaults in
+            let key = TerminalCursorBlinkSpeed.preferenceKey
+            let speed = defaults.string(forKey: key).flatMap(TerminalCursorBlinkSpeed.init(rawValue:)) ?? .normal
+            let choices = TerminalCursorBlinkSpeed.allCases
+            if let index = choices.firstIndex(of: speed) {
+                defaults.set(choices[(index + 1) % choices.count].rawValue, forKey: key)
+            }
+        },
         "client.setting.terminal.keyboard.option":
             cycle(TerminalOptionKey.preferenceKey, TerminalOptionKey.allCases.map(\.rawValue),
                   values: Dictionary(uniqueKeysWithValues: TerminalOptionKey.allCases.map {
