@@ -173,38 +173,52 @@ private struct NotificationDisclosureStyle: DisclosureGroupStyle {
     }
 }
 
-private struct PanePaddingColorPicker: NSViewRepresentable {
-    @Binding var extendsColors: Bool
+private struct SettingsPopUpPicker: NSViewRepresentable {
+    let title: String
+    let choices: [(String, String)]
+    @Binding var selection: String
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
         button.isBordered = false
         button.font = .systemFont(ofSize: 13)
-        button.addItems(withTitles: ["Automatic", "Always"])
-        button.setAccessibilityLabel("Fill with program colors")
+        button.addItems(withTitles: choices.map(\.0))
+        button.setAccessibilityLabel(title)
         button.target = context.coordinator
         button.action = #selector(Coordinator.select(_:))
         return button
     }
 
     func updateNSView(_ button: NSPopUpButton, context: Context) {
-        context.coordinator.extendsColors = $extendsColors
-        button.selectItem(at: extendsColors ? 1 : 0)
+        context.coordinator.selection = $selection
+        context.coordinator.values = choices.map(\.1)
+        let titles = choices.map(\.0)
+        if button.itemTitles != titles {
+            button.removeAllItems()
+            button.addItems(withTitles: titles)
+        }
+        button.selectItem(at: choices.firstIndex(where: { $0.1 == selection }) ?? 0)
+        button.isEnabled = isEnabled
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(extendsColors: $extendsColors)
+        Coordinator(selection: $selection, values: choices.map(\.1))
     }
 
     final class Coordinator: NSObject {
-        var extendsColors: Binding<Bool>
+        var selection: Binding<String>
+        var values: [String]
 
-        init(extendsColors: Binding<Bool>) {
-            self.extendsColors = extendsColors
+        init(selection: Binding<String>, values: [String]) {
+            self.selection = selection
+            self.values = values
         }
 
         @objc func select(_ sender: NSPopUpButton) {
-            extendsColors.wrappedValue = sender.indexOfSelectedItem == 1
+            let index = sender.indexOfSelectedItem
+            guard values.indices.contains(index) else { return }
+            selection.wrappedValue = values[index]
         }
     }
 }
@@ -1100,6 +1114,12 @@ struct SpotSettingsView: View {
                                 appIconHeading("Dynamic")
                                 appIconButton(.system, width: 184)
                             }
+                            .overlay(alignment: .topTrailing) {
+                                Divider()
+                                    .frame(height: 42)
+                                    .offset(x: 13, y: 28)
+                                    .accessibilityHidden(true)
+                            }
                             VStack(alignment: .leading, spacing: 10) {
                                 appIconHeading("Alternates")
                                 HStack(spacing: 8) {
@@ -1108,6 +1128,7 @@ struct SpotSettingsView: View {
                                     }
                                 }
                             }
+                            .padding(.trailing, 10)
                         }
                         .padding(5)
                         .padding(.bottom, 3)
@@ -1248,14 +1269,14 @@ struct SpotSettingsView: View {
                                     interfaceStyle = .classic
                                 } preview: {
                                     Circle().fill(color(dark: (9, 14, 20), light: (248, 249, 251)))
-                                        .frame(width: 42, height: 42)
+                                        .frame(width: 40, height: 40)
                                 }
                                 appearanceOption("Glass", selected: interfaceStyle.isGlass) {
                                     interfaceStyle = .glass
                                 } preview: {
                                     Circle().fill(color(dark: (19, 26, 38), light: (219, 236, 250)))
                                         .overlay { Circle().strokeBorder(.white.opacity(0.12)) }
-                                        .frame(width: 42, height: 42)
+                                        .frame(width: 40, height: 40)
                                 }
                             }
                         }
@@ -1522,9 +1543,7 @@ struct SpotSettingsView: View {
                         card {
                             ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
                                 if index > 0 {
-                                    Rectangle()
-                                        .fill(color(dark: (41, 45, 50), light: (225, 226, 228)))
-                                        .frame(height: 1)
+                                    rule
                                 }
                                 row(title) {
                                     if title == "Toggle Quick Terminal" {
@@ -1552,9 +1571,7 @@ struct SpotSettingsView: View {
                     card {
                         ForEach(Array(group.rows.enumerated()), id: \.offset) { index, entry in
                             if index > 0 {
-                                Rectangle()
-                                    .fill(color(dark: (41, 45, 50), light: (225, 226, 228)))
-                                    .frame(height: 1)
+                                rule
                             }
                             row(entry.title) {
                                 let chord = ShortcutPreferences.chord(for: entry.binding)
@@ -1741,7 +1758,7 @@ struct SpotSettingsView: View {
             icon.apply()
         } label: {
             VStack(spacing: 5) {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     if icon == .system {
                         appIconPreview(.system)
                         appIconPreview(.twilight)
@@ -1752,13 +1769,7 @@ struct SpotSettingsView: View {
                 }
                 .frame(width: width, height: 56)
                 .background {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(LinearGradient(colors: [color(dark: (2, 85, 155), light: (0, 164, 255)),
-                                                      color(dark: (2, 42, 91), light: (0, 98, 201))],
-                                             startPoint: .top, endPoint: .bottom))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12))
-                        }
+                    previewBackdrop(radius: 14)
                 }
                 .overlay {
                     if selected {
@@ -1934,8 +1945,8 @@ struct SpotSettingsView: View {
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
-        let divider = dark ? Color(white: 0.16) : Color(white: 0.90)
-        let detail = dark ? Color(white: 0.09) : Color(white: 0.96)
+        let divider = dark ? Color(white: 0.19) : Color(white: 0.90)
+        let detail = dark ? Color(red: 0.060, green: 0.075, blue: 0.094) : Color(white: 0.96)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 1.5) {
                 ForEach([Color.red, .yellow, .green], id: \.self) { color in
@@ -1954,8 +1965,36 @@ struct SpotSettingsView: View {
             }
         }
         .padding(4)
-        .frame(width: 45, height: 40)
+        .frame(width: 44, height: 40)
         .background(dark ? Color(white: 0.045) : .white, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func previewBackdrop(radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        let top = color(dark: (1, 72, 137), light: (0, 162, 252))
+        let bottom = color(dark: (0, 42, 93), light: (0, 92, 196))
+        let highlight = color(dark: (0, 115, 191), light: (0, 193, 255))
+        let shadow = color(dark: (0, 27, 76), light: (0, 98, 219))
+        return shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                Canvas { context, size in
+                    func facet(_ points: [CGPoint], fill: Color) {
+                        let vertices = points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+                        var path = Path()
+                        path.addLines(vertices)
+                        path.closeSubpath()
+                        context.fill(path, with: .color(fill))
+                    }
+                    facet([.init(x: 0, y: 0.38), .init(x: 0.33, y: 1), .init(x: 0, y: 1)], fill: shadow.opacity(0.55))
+                    facet([.init(x: 0, y: 0.80), .init(x: 0.42, y: 0), .init(x: 0.65, y: 0),
+                           .init(x: 0.03, y: 1)], fill: highlight.opacity(0.45))
+                    facet([.init(x: 0.42, y: 1), .init(x: 1, y: 0.37), .init(x: 1, y: 0.66),
+                           .init(x: 0.70, y: 1)], fill: highlight.opacity(0.35))
+                }
+                .clipShape(shape)
+            }
+            .overlay { shape.strokeBorder(.white.opacity(0.08)) }
+            .accessibilityHidden(true)
     }
 
     private func setLoginItem(_ enabled: Bool) {
@@ -1992,22 +2031,7 @@ struct SpotSettingsView: View {
             VStack(spacing: 4) {
                 preview()
                     .frame(width: 76, height: 60)
-                    .background {
-                        ZStack {
-                            LinearGradient(colors: [color(dark: (5, 59, 110), light: (10, 120, 220)),
-                                                    color(dark: (3, 38, 76), light: (5, 89, 194))],
-                                           startPoint: .top, endPoint: .bottom)
-                            Ellipse().fill(color(dark: (3, 31, 71), light: (0, 95, 195)))
-                                .frame(width: 60, height: 80).rotationEffect(.degrees(36)).offset(x: -22, y: -12)
-                            Capsule().fill(color(dark: (5, 79, 145), light: (15, 160, 252)).opacity(0.8))
-                                .frame(width: 91, height: 14).rotationEffect(.degrees(-36)).offset(x: -16, y: 11)
-                            Capsule().fill(color(dark: (5, 79, 145), light: (15, 160, 252)).opacity(0.5))
-                                .frame(width: 75, height: 16).rotationEffect(.degrees(-36)).offset(x: 14, y: 22)
-                        }
-                        .frame(width: 76, height: 60)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08)) }
-                    }
+                    .background { previewBackdrop(radius: 12) }
                     .overlay {
                         if selected {
                             RoundedRectangle(cornerRadius: 15).strokeBorder(.blue, lineWidth: 2).padding(-4)
@@ -2017,6 +2041,7 @@ struct SpotSettingsView: View {
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
             }
+            .padding(.top, 2)
             .frame(width: 76)
             .fixedSize(horizontal: true, vertical: true)
         }
@@ -2105,29 +2130,25 @@ struct SpotSettingsView: View {
             }
             .labelsHidden().fixedSize()
             if roundIndicator {
-                Menu {
-                    picker.pickerStyle(.inline)
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(choices.first { $0.1 == selection.wrappedValue }?.0 ?? title)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .frame(width: 20, height: 20)
-                            .background(.primary.opacity(0.08), in: Circle())
-                    }
-                    .frame(height: 24)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .padding(.trailing, 3)
-                .accessibilityLabel(title)
-                .accessibilityValue(choices.first { $0.1 == selection.wrappedValue }?.0 ?? "")
+                let text = choices.first { $0.1 == selection.wrappedValue }?.0 ?? title
+                let width = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width) + 50
+                roundPopUp(title, selection, choices, width: width)
             } else if borderless {
                 picker.buttonStyle(.borderless)
             } else {
                 picker
             }
         }
+    }
+
+    private func roundPopUp(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
+                            width: CGFloat) -> some View {
+        SettingsPopUpPicker(title: title, choices: choices, selection: selection)
+            .frame(width: width, height: 24)
+            .background(alignment: .trailing) {
+                Circle().fill(.primary.opacity(0.08))
+                    .frame(width: 20, height: 20).padding(.trailing, 1)
+            }
     }
 
     private func percent(_ title: String, _ value: Binding<Double>, controlSize: ControlSize = .regular,
@@ -2461,15 +2482,8 @@ struct SpotSettingsView: View {
                 rule
                 row("Fill with program colors", subtitle: "Extends background colors into the padding area.",
                     prominentSubtitle: true) {
-                    PanePaddingColorPicker(extendsColors: Binding(
-                        get: { paddingColor == "extend-always" },
-                        set: { paddingColor = $0 ? "extend-always" : "" }
-                    ))
-                    .frame(width: 110, height: 24)
-                    .background(alignment: .trailing) {
-                        Circle().fill(.primary.opacity(0.08))
-                            .frame(width: 20, height: 20).padding(.trailing, 1)
-                    }
+                    roundPopUp("Fill with program colors", $paddingColor,
+                               [("Automatic", ""), ("Always", "extend-always")], width: 110)
                 }
                 rule
                 toggleRow("Include pane header", value: $tintPaneHeader,
@@ -2628,15 +2642,15 @@ struct SpotSettingsView: View {
                 }
                 rule
                 menu("Use color for tab icons", $tabIconColor, [("Always", ""), ("Never", "never")],
-                     borderless: true, roundIndicator: scheme == .light)
+                     roundIndicator: true)
                 rule
                 menu("Shell icon theme", $shellIconTheme, [("Default", ""), ("Use theme", "themed")],
-                     borderless: true, roundIndicator: scheme == .light)
+                     roundIndicator: true)
             }
         }
         section("Closing tabs") {
             card { menu("Closing last tab", $lastTabClose, [("Close session", ""), ("Keep session", "keepSession")],
-                        borderless: true, roundIndicator: scheme == .light) }
+                        roundIndicator: true) }
             Text("Applies when you close a session’s last tab and when the program in it exits. A kept session stays in the sidebar with no tabs until you open one.")
                 .font(.caption).foregroundStyle(settingsFootnoteColor).padding(.horizontal, 10)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2825,7 +2839,9 @@ struct SpotSettingsView: View {
             .background(cardColor, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var rule: some View { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
+    private var rule: some View {
+        Rectangle().fill(color(dark: (41, 45, 50), light: (225, 226, 228))).frame(height: 1)
+    }
 
     private func row<Content: View>(_ title: String, subtitle: String? = nil, minHeight: CGFloat? = nil,
                                     prominentSubtitle: Bool = false, subtitleSpacing: CGFloat = 2,
