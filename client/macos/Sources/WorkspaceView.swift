@@ -15,6 +15,7 @@ struct WorkspaceView: View {
     @State private var showReconnectDiagnostics = false
     @State private var draggedSession: String?
     @State private var sessionDropTarget: String?
+    @GestureState private var floatingDrag: FloatingDrag?
     @FocusState private var tabRenameFocused: Bool
     @FocusState private var sidebarFilterFocused: Bool
     @FocusState private var sessionRenameFocused: Bool
@@ -218,7 +219,7 @@ struct WorkspaceView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Diagnostics").font(.headline)
                 if let host = workspace.reconnectingHost {
-                    LabeledContent("Host", value: host.address.absoluteString).textSelection(.enabled)
+                    LabeledContent("Host", value: host.addressText).textSelection(.enabled)
                     LabeledContent("Failed attempts", value: String(workspace.reconnectFailures))
                 }
                 if let reason = workspace.serverStartupFailure ?? workspace.reconnectError {
@@ -692,7 +693,7 @@ struct WorkspaceView: View {
                             if connecting == host.id { Text("Connecting…").foregroundStyle(.secondary) }
                         }
                     }
-                    .help(host.address.absoluteString)
+                    .help(host.addressText)
                     .contextMenu { Button("Edit Host…") { edit(host) } }
                 }
                 Button { edit(nil) } label: {
@@ -933,16 +934,18 @@ struct WorkspaceView: View {
                             if !tab.floating.isEmpty {
                                 GeometryReader { geometry in
                                     ForEach(tab.floating.filter { !$0.minimized }) { layer in
-                                        tree(layer.tree, focus: tab.focus)
+                                        let size = geometry.size
+                                        let bounds = floatingDrag.flatMap { $0.id == layer.id ? $0.bounds : nil } ?? layer.bounds
+                                        tree(layer.tree, focus: tab.focus, floating: (layer, size))
                                             .frame(width: geometry.size.width * layer.bounds.width,
                                                    height: geometry.size.height * layer.bounds.height)
                                             .shadow(radius: 14, y: 5)
-                                            .position(x: geometry.size.width * layer.bounds.midX,
-                                                      y: geometry.size.height * layer.bounds.midY)
+                                            .position(x: size.width * bounds.midX, y: size.height * bounds.midY)
                                             .accessibilityElement(children: .contain)
                                             .accessibilityLabel("Floating pane")
                                     }
                                 }
+                                .coordinateSpace(name: "floatingPaneArea")
                             }
                         }
                 }
@@ -1017,14 +1020,27 @@ struct WorkspaceView: View {
         }
     }
 
-    private func tree(_ node: PaneTree, focus: String, extendsUnderTitlebar: Bool = false) -> AnyView {
+    private struct FloatingDrag {
+        let id: String
+        let bounds: CGRect
+    }
+
+    static func movedFloatingBounds(_ bounds: CGRect, translation: CGSize, in size: CGSize) -> CGRect {
+        guard size.width > 0, size.height > 0 else { return bounds }
+        return CGRect(x: min(1 - bounds.width, max(0, bounds.minX + translation.width / size.width)),
+                      y: min(1 - bounds.height, max(0, bounds.minY + translation.height / size.height)),
+                      width: bounds.width, height: bounds.height)
+    }
+
+    private func tree(_ node: PaneTree, focus: String, extendsUnderTitlebar: Bool = false,
+                      floating: (FloatingPaneLayer, CGSize)? = nil) -> AnyView {
         switch node {
         case .empty: return AnyView(Color.clear)
-        case let .terminal(pane): return AnyView(paneView(pane, focused: focus == pane.id))
+        case let .terminal(pane): return AnyView(paneView(pane, focused: focus == pane.id, floating: floating))
         case let .split(horizontal, a, b):
             func branch(_ node: PaneTree, reachesTop: Bool) -> some View {
                 let extends = extendsUnderTitlebar && reachesTop
-                return tree(node, focus: focus)
+                return tree(node, focus: focus, floating: floating)
                     .padding(.top, extends ? Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen) : 0)
                     .ignoresSafeArea(.container, edges: extends ? .top : [])
             }
@@ -1041,7 +1057,7 @@ struct WorkspaceView: View {
         }
     }
 
-    private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
+    private func paneView(_ pane: TerminalPane, focused: Bool, floating: (FloatingPaneLayer, CGSize)? = nil) -> some View {
         let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: effectiveInterfaceStyle, focused: focused)
         let showsBackdrop = !focused
         let paneBackground = glassTint > 0
@@ -1082,6 +1098,15 @@ struct WorkspaceView: View {
                     .padding(.trailing, 9)
                     .frame(height: Self.paneHeaderHeight(compact: compact))
                     .contentShape(Rectangle())
+                    .gesture(DragGesture(coordinateSpace: .named("floatingPaneArea"))
+                        .updating($floatingDrag) { value, state, _ in
+                            guard let (layer, size) = floating else { return }
+                            state = FloatingDrag(id: layer.id, bounds: Self.movedFloatingBounds(layer.bounds, translation: value.translation, in: size))
+                        }
+                        .onEnded { value in
+                            guard let (layer, size) = floating else { return }
+                            workspace.moveFloatingLayer(layer.id, to: Self.movedFloatingBounds(layer.bounds, translation: value.translation, in: size))
+                        }, including: floating == nil ? .none : .all)
                     .onTapGesture { workspace.focus(pane.id) }
                     .contextMenu {
                         Button("Rename Pane…", systemImage: "pencil") {

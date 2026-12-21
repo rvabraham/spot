@@ -173,11 +173,13 @@ struct PairingJoinView: View {
 enum RemoteTransport {
     case ssh(SSHRemoteTransport)
     case paired(PairedRemoteTransport)
+    case unix(String)
 
     func connect(onDisconnect: @escaping () -> Void, onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
         switch self {
         case .ssh(let transport): try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
         case .paired(let transport): try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
+        case .unix(let path): try ControlConnection(path: path, onDisconnect: onDisconnect, onEvent: onEvent)
         }
     }
 }
@@ -282,8 +284,35 @@ struct DevicePairingSheet: View {
     @State private var ownsInvitation = false
     @State private var didTryOpen = false
     @State private var signedIn = false
+    @State private var continued = false
 
     var body: some View {
+        Group {
+            if continued {
+                pairing
+            } else {
+                VStack(spacing: 14) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
+                    Text("Get Spot for iOS and iPadOS").font(.headline)
+                    Text("Open Spot on your iPhone or iPad to pair with this Mac.")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Divider()
+                    HStack {
+                        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                        Spacer()
+                        Button("Continue") { continued = true }
+                            .keyboardShortcut(.defaultAction)
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                .padding(22)
+            }
+        }
+        .frame(width: 480)
+    }
+
+    private var pairing: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: "desktopcomputer.and.macbook").font(.system(size: 25))
@@ -324,7 +353,6 @@ struct DevicePairingSheet: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(14)
         }
-        .frame(width: 480)
         .onAppear { visible = true }
         .task {
             send(.status)

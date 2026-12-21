@@ -40,7 +40,7 @@ enum TerminalCharacterSpacingUnit: String, CaseIterable {
 
 struct TerminalFontOptions: Equatable {
     static let defaultFace = "Menlo-Regular"
-    static let pointSizes = 7...64
+    static let pointSizes = 8...64
     static let lineHeightAdjustments = 0...75
     static let lineHeightStep = 5
 

@@ -219,12 +219,12 @@ final class PlatformRenderView: NSView {
         guard blinking else { return nil }
         switch speed {
         case .off: return nil
-        case .slow: return 0.75
-        case .normal: return visible ? 0.570 : 0.563
-        case .fast: return 0.25
+        case .slow: return visible ? 0.8167 : 0.8164
+        case .normal: return visible ? 0.5624 : 0.5634
+        case .fast: return visible ? 0.2939 : 0.2886
         case .custom:
             let range = TerminalCursorBlinkSpeed.intervalRange
-            return Double(min(range.upperBound, max(range.lowerBound, interval))) / 1000
+            return Double(min(range.upperBound, max(range.lowerBound, interval))) / 1000 + 0.066
         }
     }
     var surface: TerminalSurface?

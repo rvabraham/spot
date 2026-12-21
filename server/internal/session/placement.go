@@ -135,7 +135,7 @@ func (s *Session) DetachBlock(id apitypes.BlockID) (uint64, error) {
 		s.mu.Unlock()
 		return s.detachBlockRaceResult(id, err)
 	}
-	if !s.removeBlockFromWindowsLocked(id) {
+	if !s.removeBlockFromWindowsLocked(id, false) {
 		s.mu.Unlock()
 		return 0, &BlockPlacementError{BlockID: id}
 	}
@@ -167,14 +167,14 @@ func withoutPane(tree *paneTree, id apitypes.BlockID) *paneTree {
 	return tree
 }
 
-func (s *Session) removeBlockFromWindowsLocked(id apitypes.BlockID) bool {
+func (s *Session) removeBlockFromWindowsLocked(id apitypes.BlockID, dockLastFloat bool) bool {
 	window, _, ok := s.blockPlacement(id)
 	if !ok {
 		return false
 	}
 	window.mu.Lock()
 	defer window.mu.Unlock()
-	if !window.removeBlockPlacementLocked(id) {
+	if !window.removeBlockPlacementLocked(id, dockLastFloat) {
 		return false
 	}
 	if window.tiledZoom == id {

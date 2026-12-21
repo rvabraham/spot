@@ -63,7 +63,7 @@ func (s *Session) HoldClose(id apitypes.BlockID, windowID apitypes.WindowID, kee
 		}
 	} else {
 		h.blocks = []apitypes.BlockID{id}
-		s.removeBlockFromWindowsLocked(id)
+		s.removeBlockFromWindowsLocked(id, true)
 	}
 	for _, blockID := range h.blocks {
 		s.blocks[blockID].placement = blockDetached

@@ -558,6 +558,10 @@ struct LocalServerStatus {
         }
     }
 
+    var compatibilityLabel: String? {
+        apiRevision == ControlConnection.apiRevision ? "Fully compatible with the current app version" : nil
+    }
+
     func uptime(at now: Date) -> String? {
         guard let startedAt else { return nil }
         let elapsed = max(0, now.timeIntervalSince(startedAt))
@@ -744,7 +748,7 @@ enum TerminalCursorBlinkSpeed: String, CaseIterable {
     static let preferenceKey = "Workspace.terminalCursorBlinkSpeed"
     static let intervalKey = "Workspace.terminalCursorBlinkIntervalMilliseconds"
     static let defaultInterval = 500
-    static let intervalRange = 50...2000
+    static let intervalRange = 0...2000
     static let intervalStep = 50
 }
 
@@ -1078,7 +1082,7 @@ struct SpotSettingsView: View {
                 Label("Couldn’t Connect to \(failure.host.title)", systemImage: "exclamationmark.triangle")
                     .font(.headline)
                 Text("Host Details").font(.subheadline.bold())
-                LabeledContent("URL", value: failure.host.address.absoluteString).textSelection(.enabled)
+                LabeledContent("URL", value: failure.host.addressText).textSelection(.enabled)
                 LabeledContent("Reason") { Text(failure.reason).textSelection(.enabled) }
                 HStack {
                     Spacer()
@@ -1380,8 +1384,14 @@ struct SpotSettingsView: View {
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
-                        Text(serverStatus.map { $0.version ?? "API revision \($0.apiRevision)" } ?? "Not connected")
-                            .font(.system(size: 13)).foregroundStyle(settingsSecondaryLabelColor)
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(serverStatus.map { $0.version ?? "Unknown version" } ?? "Not connected")
+                                .font(.system(size: 13))
+                            if let compatibility = serverStatus?.compatibilityLabel {
+                                Text(compatibility).font(.system(size: 11))
+                            }
+                        }
+                        .foregroundStyle(settingsSecondaryLabelColor)
                         if updateServerChannel != nil {
                             Button {
                                 showServerChannel.wrappedValue = true
@@ -1941,7 +1951,7 @@ struct SpotSettingsView: View {
                         row("Blink interval") {
                             typographyNumber("Blink interval", value: $cursorBlinkInterval,
                                              range: TerminalCursorBlinkSpeed.intervalRange, step: TerminalCursorBlinkSpeed.intervalStep,
-                                             symbol: "timer", unit: "ms", fieldWidth: 38)
+                                             symbol: "timer", unit: "ms", fieldWidth: 38, rejectsOutOfRange: true)
                         }
                     }
                     rule
@@ -3016,13 +3026,16 @@ struct SpotSettingsView: View {
 
     private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
                                   step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false,
-                                  fieldWidth: CGFloat = 26) -> some View {
+                                  fieldWidth: CGFloat = 26, rejectsOutOfRange: Bool = false) -> some View {
         let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
+        let typed = rejectsOutOfRange ? Binding(get: { value.wrappedValue }, set: {
+            if range.contains($0) { value.wrappedValue = $0 }
+        }) : bounded
         return HStack(spacing: unit == nil ? 4 : 6) {
             HStack(spacing: 5) {
                 Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
                     .frame(width: compact ? 14 : 16)
-                TextField(title, value: bounded, format: .number)
+                TextField(title, value: typed, format: .number)
                     .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : fieldWidth)
                     .accessibilityLabel(title)
                 Stepper(title, value: bounded, in: range, step: step)
@@ -3628,7 +3641,7 @@ struct SpotSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.title).font(.system(size: 13)).foregroundStyle(settingsPrimaryLabelColor).lineLimit(1)
                 HStack(spacing: 4) {
-                    Text(host.address.absoluteString)
+                    Text(host.addressText)
                         .foregroundStyle(settingsSecondaryLabelColor)
                         .lineLimit(1)
                         .frame(maxWidth: 183, alignment: .leading)
