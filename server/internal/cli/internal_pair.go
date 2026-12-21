@@ -1,16 +1,13 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/rvabraham/spot/server/internal/devicepair"
 	"github.com/rvabraham/spot/server/internal/devicepolicy"
@@ -68,39 +65,10 @@ func newInternalPairProxyCommand() *cobra.Command {
 		}
 		transport, closeTransport := peer.HTTPClient()
 		defer closeTransport()
-		ctx, cancel := context.WithCancel(cmd.Context())
-		defer cancel()
-		go func() {
-			_, _ = io.Copy(io.Discard, cmd.InOrStdin())
-			cancel()
-		}()
-		listener, err := net.Listen("unix", args[2])
-		if err != nil {
-			return err
-		}
-		defer listener.Close()
-		if err := os.Chmod(args[2], 0600); err != nil {
-			return err
-		}
-		server := &http.Server{Handler: pairedWebSockets(transport.Transport), ReadHeaderTimeout: 5 * time.Second}
-		stop := context.AfterFunc(ctx, func() { _ = server.Close() })
-		defer stop()
-		err = server.Serve(listener)
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
+		return serveUnixWebSockets(cmd.Context(), cmd.InOrStdin(), args[2], pairedWebSockets(transport.Transport))
 	}}
 }
 
 func pairedWebSockets(transport http.RoundTripper) http.Handler {
-	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(req *httputil.ProxyRequest) {
-		req.Out.URL.Scheme = "http"
-		req.Out.URL.Host = "rex"
-		req.Out.Host = "rex"
-	}}
-	mux := http.NewServeMux()
-	mux.Handle("GET /api/control", proxy)
-	mux.Handle("GET /api/data", proxy)
-	return mux
+	return proxiedWebSockets(&url.URL{Scheme: "http", Host: "rex"}, transport)
 }

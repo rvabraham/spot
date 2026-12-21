@@ -126,7 +126,7 @@ final class LocalSpotServer {
     }
 
     init(executable binary: URL, runtimeDirectory: URL? = nil, referenceRex: Bool = false,
-         verifyOrphan: ((pid_t) throws -> Void)? = nil) throws {
+         localHTTPListener: Bool = false, verifyOrphan: ((pid_t) throws -> Void)? = nil) throws {
         let directory: URL
         if let runtimeDirectory {
             directory = runtimeDirectory
@@ -144,6 +144,7 @@ final class LocalSpotServer {
         process.executableURL = binary
         process.arguments = ["server", "run", "--listen", "unix://\(path)", "--state-dir", state.path,
                              "--restore=\(!ephemeral)"]
+        if localHTTPListener { process.arguments?.append(contentsOf: ["--extra-listen", "http://127.0.0.1:0", "--allow-anonymous"]) }
         process.currentDirectoryURL = home
         var environment = [
             "HOME": home.path,
