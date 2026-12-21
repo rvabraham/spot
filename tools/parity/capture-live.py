@@ -35,9 +35,11 @@ def compare(args):
         if not directory.is_dir() or directory.parent.name not in MODES:
             continue
         row = [directory.parent.name, directory.name]
-        reference = directory / "rex.png"
+        reference = (args.reference_root / directory.relative_to(args.root) if args.reference_root else directory) / "rex.png"
         for phase in ("before", "after"):
             candidate = directory / f"{phase}.png"
+            if args.reference_root and candidate.is_file() and not reference.is_file():
+                raise ValueError(f"Missing pinned reference: {reference}")
             if not (reference.is_file() and candidate.is_file()):
                 row += ["", ""]
                 continue
@@ -70,6 +72,8 @@ def main():
     compare_cmd = commands.add_parser("compare")
     compare_cmd.add_argument("comparator")
     compare_cmd.add_argument("output", type=argparse.FileType("w"))
+    compare_cmd.add_argument("--reference-root", type=pathlib.Path,
+                             help="Use Rex captures from this fixed baseline instead of the candidate root")
     args = parser.parse_args()
     if args.command == "capture":
         if not re.fullmatch(r"[a-z0-9-]+", args.state):
