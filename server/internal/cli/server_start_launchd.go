@@ -105,16 +105,21 @@ func removeStoppedLaunchdServer(ctx context.Context, endpoint string) error {
 	}
 }
 
+func inspectServerSocket(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("Error: refusing to replace non-socket path %s", path)
+	}
+	return info, err
+}
+
 func removeStaleServerSocket(ctx context.Context, endpoint localendpoint.Endpoint) error {
-	info, err := os.Lstat(endpoint.Address)
+	info, err := inspectServerSocket(endpoint.Address)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("server socket path is not a socket: %s", endpoint.Address)
 	}
 	conn, err := endpoint.Dial(ctx)
 	if err == nil {

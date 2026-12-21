@@ -105,7 +105,7 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 		}
 		return nil
 	}
-	if runtime.GOOS == "darwin" && missingServerSocket(err) {
+	if runtime.GOOS == "darwin" && macOSServerNotRunning(err) {
 		err = fmt.Errorf("spot server is not running\n%w", err)
 	}
 	if err := serverStopError(err); err != nil {
@@ -181,6 +181,11 @@ func waitServerStopped(ctx context.Context, endpoint localendpoint.Endpoint, man
 func missingServerSocket(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && op.Op == "dial" && (errors.Is(op, os.ErrNotExist) || errors.Is(op, syscall.ECONNREFUSED))
+}
+
+func macOSServerNotRunning(err error) bool {
+	var op *net.OpError
+	return missingServerSocket(err) || errors.As(err, &op) && op.Op == "dial" && op.Net == "unix" && errors.Is(op, syscall.ENOTSOCK)
 }
 
 func (t *endpoint) serverStateDir(dir string) (string, error) {

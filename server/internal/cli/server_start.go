@@ -134,6 +134,9 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		if err := requirePrivateDirectory(filepath.Dir(local.Address)); err != nil {
 			return err
 		}
+		if _, err := inspectServerSocket(local.Address); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if err := os.MkdirAll(opts.stateDir, 0700); err != nil {
 			return err
 		}
