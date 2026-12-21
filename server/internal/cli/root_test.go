@@ -881,6 +881,46 @@ func TestWaitTargetNotFound(t *testing.T) {
 	}
 }
 
+func TestRunAndSplitWait(t *testing.T) {
+	store, h, err := control.NewSessionControl(func(*http.Request) bool { return true }, control.TerminalCreator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run := func(args ...string) (string, string, error) {
+		var out, diagnostics bytes.Buffer
+		app := App{IO: IO{Stdout: &out, Stderr: &diagnostics}}
+		err := app.Run(ctx, "spot", append([]string{"-S", srv.URL}, args...))
+		return out.String(), diagnostics.String(), err
+	}
+	if _, _, err := run("new", "wait-test"); err != nil {
+		t.Fatal(err)
+	}
+	out, diagnostics, err := run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "sh", "-c", "exit 0")
+	if err != nil || !strings.HasPrefix(out, "block:") || diagnostics != "" {
+		t.Fatalf("run: %q %q %v", out, diagnostics, err)
+	}
+	out, diagnostics, err = run("split", "--wait", "--json", "--session", "wait-test", "--shell=none", "--", "sh", "-c", "sleep .05; exit 2")
+	var result struct {
+		Blocks []string `json:"block_ids"`
+	}
+	if ExitStatus(err) != 2 || diagnostics != "Error: exit status 2\n" || json.Unmarshal([]byte(out), &result) != nil || len(result.Blocks) != 1 {
+		t.Fatalf("split: %q %q %v", out, diagnostics, err)
+	}
+	out, diagnostics, err = run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "sh", "-c", "kill -TERM $$")
+	if ExitStatus(err) != 1 || diagnostics != "Error: signal: terminated\n" || !strings.HasPrefix(out, "block:") {
+		t.Fatalf("run with signal: %q %q %v", out, diagnostics, err)
+	}
+	out, _, err = run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "/nonexistent/spot-test-command")
+	if err == nil || out != "" {
+		t.Fatalf("failed creation: %q %v", out, err)
+	}
+}
+
 func TestWaitChildExitStatus(t *testing.T) {
 	for _, c := range []struct {
 		payload string

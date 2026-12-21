@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,16 +26,13 @@ func (t *endpoint) newRunOrSplitCommand(split bool) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, command := splitNewArgs(cmd, args)
-			if wait {
-				return errors.New("--wait is not implemented by the fixture")
-			}
 			if direction == "" && (split || cmd.Flags().Changed("split") || cmd.Flags().Changed("ratio") || block != "" || window != "") {
 				return errors.New("split direction is required for split placement options")
 			}
 			return t.createTerminalBlock(cmd, command, runSplitOptions{
 				terminal: options, scope: scopeOptions{session: session, window: window},
 				anchorQuery: block, label: label, splitDirection: direction,
-				ratio: ratio, focus: focus, json: asJSON,
+				ratio: ratio, focus: focus, json: asJSON, wait: wait,
 			})
 		},
 	}
@@ -66,7 +65,7 @@ type runSplitOptions struct {
 	scope                              scopeOptions
 	anchorQuery, label, splitDirection string
 	ratio                              float64
-	focus, json                        bool
+	focus, json, wait                  bool
 }
 
 func (o runSplitOptions) splitPlacement() (axis, side string, ratio float64, err error) {
@@ -78,7 +77,6 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 	if err != nil {
 		return err
 	}
-	// ? Fixture placement uses one-shot requests and cannot watch the terminal child.
 	ids, err := t.listSessionIDs(cmd, opts.scope.session, false)
 	if err != nil {
 		return err
@@ -102,6 +100,9 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 	if err != nil {
 		return err
 	}
+	if opts.wait {
+		return t.createAndWaitForTerminal(cmd, ids[0], method, raw, opts.json)
+	}
 	reply, err := t.callAPIMethod(cmd, "", method, raw)
 	if err != nil {
 		return err
@@ -109,21 +110,89 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 	return writeTerminalCreationResult(cmd, reply, opts.json)
 }
 
-// ? Frame metadata in JSON is the fixture's creation result.
+func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, method string, raw json.RawMessage, asJSON bool) error {
+	ctx := cmd.Context()
+	open, cancel := context.WithTimeout(ctx, t.timeout)
+	client, err := t.connect(open)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	request := func(method string, raw json.RawMessage) (json.RawMessage, error) {
+		return requestWithTimeout(ctx, t.timeout, method, func(ctx context.Context) (json.RawMessage, error) {
+			return client.Call(ctx, method, raw)
+		})
+	}
+	call := func(method string, input any, output any) error {
+		data, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		reply, err := request(method, data)
+		if err != nil || output == nil {
+			return err
+		}
+		return json.Unmarshal(reply, output)
+	}
+	if err := call("session.attach_all", map[string]string{"event_scope": "session"}, nil); err != nil {
+		return err
+	}
+	reply, err := request(method, raw)
+	if err != nil {
+		return err
+	}
+	id, err := createdTerminalID(reply)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		var formatted bytes.Buffer
+		if err := json.Indent(&formatted, reply, "", "  "); err != nil {
+			return err
+		}
+		reply = formatted.Bytes()
+	}
+	if err := writeTerminalCreationResult(cmd, reply, asJSON); err != nil {
+		return err
+	}
+	payload, code, err := waitForTerminalBlock(ctx, client, call, targetCandidate{Kind: "block", Session: sessionID, Block: id})
+	if err != nil || code == 0 {
+		return err
+	}
+	var exit struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(payload, &exit)
+	if exit.Error == "" {
+		exit.Error = fmt.Sprintf("exit status %d", code)
+	}
+	cmd.PrintErrf("Error: %s\n", exit.Error)
+	return &childExitError{status: code, err: errors.New(exit.Error)}
+}
+
+func createdTerminalID(raw json.RawMessage) (string, error) {
+	var response struct {
+		Blocks []string `json:"block_ids"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return "", err
+	}
+	if len(response.Blocks) != 1 {
+		return "", errors.New("expected one new terminal block")
+	}
+	return response.Blocks[0], nil
+}
+
 func writeTerminalCreationResult(cmd *cobra.Command, raw json.RawMessage, asJSON bool) error {
 	if asJSON {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), string(raw))
 		return err
 	}
-	var response struct {
-		Blocks []string `json:"block_ids"`
-	}
-	if err := json.Unmarshal(raw, &response); err != nil {
+	id, err := createdTerminalID(raw)
+	if err != nil {
 		return err
 	}
-	if len(response.Blocks) != 1 {
-		return errors.New("expected one new terminal block")
-	}
-	_, err := fmt.Fprintln(cmd.OutOrStdout(), response.Blocks[0])
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), id)
 	return err
 }
