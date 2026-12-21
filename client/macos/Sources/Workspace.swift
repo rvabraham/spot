@@ -224,6 +224,7 @@ final class Workspace: ObservableObject {
     @Published var activityGrouping = ActivityGrouping.session
     @Published var activityPane: String?
     @Published private(set) var activity: [TerminalActivity] = []
+    @Published private(set) var blockedTabClose: TerminalActivity?
     @Published var rename: WorkspaceRename?
     @Published var remoteHostEditor: RemoteHosts.Draft?
     @Published var remoteSignIn: RemoteSignIn?
@@ -1192,18 +1193,41 @@ final class Workspace: ObservableObject {
         tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
     }
 
-    func closeTab() {
-        guard let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
+    func closeTab(_ id: String? = nil) {
+        guard let tab = tabs.first(where: { $0.id == (id ?? selection) }) else { return }
+        if let blocked = activity.first(where: { item in
+            item.session == currentSession && item.state == "blocked" && tab.panes.contains { $0.id == item.block }
+        }) {
+            blockedTabClose = blocked
+            return
+        }
+        closeTabImmediately(tab.id)
+    }
+
+    func resolveBlockedTabClose(_ close: Bool, goToPane: Bool = false) {
+        guard let item = blockedTabClose else { return }
+        blockedTabClose = nil
+        guard item.session == currentSession else { return }
+        if goToPane {
+            openActivity(item)
+        } else if close, let tab = tabs.first(where: { $0.panes.contains { $0.id == item.block } }) {
+            closeTabImmediately(tab.id)
+        }
+    }
+
+    private func closeTabImmediately(_ id: String) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         dismissFind()
         guard tabs.count > 1 else { window?.performClose(nil); return }
-        let id = tabs[index].id
         send("session.close_window", ["window_id": id, "undoable": true])
         tabs.remove(at: index)
         mutedTabs.remove(id)
         unreadTabs.remove(id)
-        selection = tabs[min(index, tabs.count - 1)].id
-        unreadTabs.remove(tabs[min(index, tabs.count - 1)].id)
-        zoom = false
+        if selection == id {
+            selection = tabs[min(index, tabs.count - 1)].id
+            unreadTabs.remove(tabs[min(index, tabs.count - 1)].id)
+            zoom = false
+        }
     }
 
     func closeOtherTabs() {

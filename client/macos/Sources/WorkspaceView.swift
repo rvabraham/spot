@@ -227,6 +227,17 @@ struct WorkspaceView: View {
             }
             Button("Cancel", role: .cancel) { workspace.rename = nil }
         }
+        .alert("Did you mean to close this tab?", isPresented: Binding(
+            get: { workspace.blockedTabClose != nil },
+            set: { if !$0 { workspace.resolveBlockedTabClose(false) } }
+        ), presenting: workspace.blockedTabClose) { status in
+            Button("\(status.title) is waiting on a response. Go to Pane") {
+                workspace.resolveBlockedTabClose(false, goToPane: true)
+            }
+            Button("Cancel", role: .cancel) { workspace.resolveBlockedTabClose(false) }
+            Button("Close Tab", role: .destructive) { workspace.resolveBlockedTabClose(true) }
+                .keyboardShortcut(.defaultAction)
+        }
         .onAppear {
             workspace.start(sharingLocalServerWith: primary)
             if keyboardMonitor == nil {
@@ -477,7 +488,13 @@ struct WorkspaceView: View {
                         showsActivityState(item.state) && tab.panes.contains { $0.id == item.block }
                     })
                     .min(by: { $0.priority < $1.priority }) {
-                    Image(systemName: "waveform").accessibilityLabel(status.state.capitalized)
+                    if let progress = status.progress, status.state == "working" {
+                        ProgressView(value: Double(progress), total: 100)
+                            .frame(width: 30)
+                            .accessibilityLabel(status.tabStatus)
+                    } else {
+                        Image(systemName: "waveform").accessibilityLabel(status.tabStatus)
+                    }
                 }
             }
             .font(.system(size: 11))
@@ -521,10 +538,7 @@ struct WorkspaceView: View {
             }
             .disabled(workspace.tabDestinations.isEmpty)
             Divider()
-            Button("Close Tab", systemImage: "xmark") {
-                workspace.select(tab.id)
-                workspace.closeTab()
-            }
+            Button("Close Tab", systemImage: "xmark") { workspace.closeTab(tab.id) }
         }
     }
 

@@ -56,6 +56,7 @@ struct TerminalActivity: Identifiable {
     let state: String
     let title: String
     let message: String?
+    let progress: Int?
 
     var id: String { "\(session)/\(block)/\(recordID)" }
     func matches(_ filter: String) -> Bool {
@@ -73,6 +74,15 @@ struct TerminalActivity: Identifiable {
         }
     }
 
+    var tabStatus: String {
+        switch state {
+        case "working": progress.map { "\(title) · \($0)%" } ?? title
+        case "blocked": "Waiting for you"
+        case "done": "Done"
+        default: state.capitalized
+        }
+    }
+
     init?(_ record: ControlConnection.Object, session: String, block: String) {
         guard let state = record["state"] as? String else { return nil }
         self.session = session
@@ -81,6 +91,7 @@ struct TerminalActivity: Identifiable {
         recordID = record["id"] as? String ?? ""
         title = record["title"] as? String ?? record["effective_app"] as? String ?? record["app"] as? String ?? "Terminal"
         message = record["msg"] as? String
+        progress = record["progress"] as? Int
     }
 }
 

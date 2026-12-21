@@ -2335,10 +2335,11 @@ final class SpotTests: XCTestCase {
         workspace.split(.right)
         waitFor { workspace.tab?.panes.count == 2 }
         let pane = try XCTUnwrap(workspace.activePane?.id)
-        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working\\007'\r"])
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working:title=UzIzIFdvcmtpbmc=:progress=41\\007'\r"])
         waitFor { workspace.activity.first?.state == "working" }
         XCTAssertEqual(workspace.activity.first?.block, pane)
         XCTAssertTrue(try XCTUnwrap(workspace.activity.first).matches("WORKING"))
+        XCTAssertEqual(workspace.activity.first?.tabStatus, "S23 Working · 41%")
         XCTAssertFalse(try XCTUnwrap(workspace.activity.first).matches("working missing"))
         XCTAssertTrue(workspace.perform("client.sidebar.activity.by_priority"))
         XCTAssertEqual(workspace.activityGrouping, .priority)
@@ -2353,8 +2354,28 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.selection, reportingTab)
         XCTAssertEqual(workspace.activePane?.id, pane)
         XCTAssertFalse(workspace.activityVisible)
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=blocked:kind=question\\007'\r"])
+        waitFor { workspace.activity.first?.state == "blocked" }
+        XCTAssertEqual(workspace.activity.first?.tabStatus, "Waiting for you")
+        workspace.closeTab(reportingTab)
+        XCTAssertEqual(workspace.blockedTabClose?.block, pane)
+        workspace.resolveBlockedTabClose(false)
+        XCTAssertNil(workspace.blockedTabClose)
+        XCTAssertEqual(workspace.tabs.count, 2)
+        workspace.closeTab(reportingTab)
+        workspace.resolveBlockedTabClose(false, goToPane: true)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=done\\007'\r"])
+        waitFor { workspace.activity.first?.state == "done" }
+        XCTAssertEqual(workspace.activity.first?.tabStatus, "Done")
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=clear\\007'\r"])
         waitFor { workspace.activity.isEmpty }
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=blocked:kind=question\\007'\r"])
+        waitFor { workspace.activity.first?.state == "blocked" }
+        workspace.closeTab(reportingTab)
+        workspace.resolveBlockedTabClose(true)
+        XCTAssertEqual(workspace.tabs.count, 1)
+        XCTAssertNotEqual(workspace.selection, reportingTab)
     }
 
     func testActivityMovementKeysNavigateVisibleRows() throws {
