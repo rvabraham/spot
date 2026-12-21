@@ -1,7 +1,7 @@
 import AppKit
 import CryptoKit
 import Darwin
-import Metal
+@preconcurrency import Metal
 import Network
 import QuartzCore
 import SwiftUI
@@ -1026,6 +1026,15 @@ final class SpotTests: XCTestCase {
         workspace.connectHost(host, password: "fixture-only")
         waitFor { workspace.currentRemoteHost == host.id }
         XCTAssertNotEqual(workspace.currentSession, localSession)
+        do {
+            let additional = Workspace(bundle: bundle, remoteHosts: workspace.remoteHosts)
+            additional.start(sharingLocalServerWith: workspace)
+            waitFor { additional.currentSession != nil || additional.serverStartupFailure != nil }
+            XCTAssertNil(additional.serverStartupFailure)
+            XCTAssertEqual(additional.currentRemoteHost, host.id)
+            XCTAssertEqual(additional.currentSession, workspace.currentSession)
+            XCTAssertEqual(additional.activePane?.id, workspace.activePane?.id)
+        }
         XCTAssertFalse(workspace.perform("client.host.forward_port", value: "invalid"))
         XCTAssertTrue(workspace.perform("client.host.forward_port", value: "\(remotePort)"))
         waitFor { workspace.portForwards.count == 1 }
@@ -1246,7 +1255,7 @@ final class SpotTests: XCTestCase {
         XCTAssertNotNil(workspace.activePane)
     }
 
-    func testNewWindowOpensIndependentSessionOnOriginalServer() throws {
+    func testNewWindowAttachesToTheSelectedSessionOnOriginalServer() throws {
         let bundle = try appBundle()
         let primary = Workspace(bundle: bundle)
         let additional = Workspace(bundle: bundle, remoteHosts: primary.remoteHosts)
@@ -1262,14 +1271,18 @@ final class SpotTests: XCTestCase {
         primary.start()
         waitFor { primary.currentSession != nil }
         let original = try XCTUnwrap(primary.currentSession)
+        XCTAssertTrue(primary.perform("session.new"))
+        waitFor { primary.currentSession != original && primary.sessions.count == 2 }
+        let selected = try XCTUnwrap(primary.currentSession)
         primary.openNewWindow = { additional.start(sharingLocalServerWith: primary) }
         defer { primary.openNewWindow = nil }
         XCTAssertTrue(primary.perform("client.window.new"))
         waitFor { additional.currentSession != nil && additional.sessions.count == 2 }
-        XCTAssertEqual(primary.currentSession, original)
-        XCTAssertNotEqual(additional.currentSession, original)
+        XCTAssertEqual(primary.currentSession, selected)
+        XCTAssertEqual(additional.currentSession, selected)
         XCTAssertTrue(additional.sessions.contains { $0.id == original })
         XCTAssertNotNil(additional.activePane)
+        XCTAssertEqual(additional.activePane?.id, primary.activePane?.id)
         primary.refreshLocalServerStatus()
         additional.refreshLocalServerStatus()
         waitFor { primary.localServerStatus != nil && additional.localServerStatus != nil }
@@ -1949,6 +1962,71 @@ final class SpotTests: XCTestCase {
         XCTAssertNotNil(renderer.cgImage)
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=clear\\007'\r"])
         waitFor { workspace.activity.isEmpty }
+    }
+
+    @MainActor
+    func testWorkspacePresentsPrivateTerminalOutputInWindowDrawable() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: WorkspaceView(workspace: workspace))
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func renderView(in view: NSView) -> PlatformRenderView? {
+            (view as? PlatformRenderView) ?? view.subviews.lazy.compactMap { renderView(in: $0) }.first
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while (workspace.activePane == nil || renderView(in: host) == nil), workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(workspace.failure)
+        let pane = try XCTUnwrap(workspace.activePane)
+        let view = try XCTUnwrap(renderView(in: host))
+        let layer = try XCTUnwrap(view.layer as? CAMetalLayer)
+        XCTAssertTrue(view.window === window)
+        layer.framebufferOnly = false
+        let rendered = expectation(description: "The window drawable contains the terminal's red cells")
+        var found = false
+        view.observeDrawable = { drawable, command in
+            let texture = drawable.texture
+            let width = texture.width
+            let height = texture.height
+            let rowBytes = ((width * 4 + 255) / 256) * 256
+            guard let buffer = texture.device.makeBuffer(length: rowBytes * height, options: .storageModeShared),
+                  let blit = command.makeBlitCommandEncoder() else { return }
+            blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: .init(x: 0, y: 0, z: 0),
+                      sourceSize: .init(width: width, height: height, depth: 1), to: buffer,
+                      destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                      destinationBytesPerImage: rowBytes * height)
+            blit.endEncoding()
+            command.addCompletedHandler { command in
+                let bytes = buffer.contents().assumingMemoryBound(to: UInt8.self)
+                let redCells = (0..<height).reduce(into: 0) { count, row in
+                    for index in stride(from: row * rowBytes, to: row * rowBytes + width * 4, by: 4)
+                    where bytes[index] < 20 && bytes[index + 1] < 20 && bytes[index + 2] > 230 && bytes[index + 3] > 240 {
+                        count += 1
+                    }
+                }
+                DispatchQueue.main.async {
+                    if let error = command.error { XCTFail(error.localizedDescription) }
+                    if redCells > 200 && !found {
+                        found = true
+                        rendered.fulfill()
+                    }
+                }
+            }
+        }
+        defer { view.observeDrawable = nil }
+        workspace.terminal("write", pane: pane.id, args: [
+            "data": "printf '\\033[2J\\033[H\\033[48;2;255;0;0m  WINDOW-%s  \\033[0m\\n' PTY\r"
+        ])
+        wait(for: [rendered], timeout: 8)
+        var text = ""
+        pane.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+        XCTAssertTrue(text.contains("WINDOW-PTY"), pane.failure ?? "Missing private PTY marker")
     }
 
     func testPrivateServerRunsShellAndRendersOffscreen() throws {

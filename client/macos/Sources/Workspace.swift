@@ -231,6 +231,8 @@ final class Workspace: ObservableObject {
     weak var window: NSWindow?
     private var starting = false
     private weak var sharedServerWorkspace: Workspace?
+    private var sharedSession: String?
+    private var sharedRemoteHost: UUID?
     private var modifying = false
     private var toolbarRevealTask: DispatchWorkItem?
     private var paneHeaderRevealTask: DispatchWorkItem?
@@ -315,6 +317,8 @@ final class Workspace: ObservableObject {
         guard !starting else { return }
         starting = true
         sharedServerWorkspace = primary
+        sharedSession = primary?.currentSession
+        sharedRemoteHost = primary?.currentRemoteHost
         startSelectedServer(retry: false)
     }
 
@@ -325,11 +329,24 @@ final class Workspace: ObservableObject {
 
     private func startSelectedServer(retry: Bool) {
         let primary = sharedServerWorkspace
-        performServerStartup { runtime, onEvent in
+        let session = sharedSession
+        let host = sharedRemoteHost.flatMap { id in remoteHosts.hosts.first(where: { $0.id == id }) }
+        let connectionID = UUID()
+        let onDisconnect: () -> Void = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, let host, self.remoteConnection == connectionID else { return }
+                self.portForwards = []
+                self.reconnectFailures = 0
+                self.reconnectError = nil
+                self.reconnectingHost = host
+                self.scheduleRemoteRetry(host, password: nil)
+            }
+        }
+        performServerStartup(remoteHost: host?.id, remoteConnection: host == nil ? nil : connectionID) { runtime, onEvent in
             if let primary {
-                let server = primary.worker.sync { primary.runtime.server }
-                guard let server else { throw SpotError.message("The local bundled server is not available") }
-                return try runtime.startAdditionalWindow(on: server, onEvent: onEvent)
+                let source = primary.worker.sync { primary.runtime.windowSource() }
+                return try runtime.startAdditionalWindow(from: source, sessionID: session, remote: host != nil,
+                                                         onDisconnect: onDisconnect, onEvent: onEvent)
             }
             return try runtime.newSession(retrySelected: retry, onEvent: onEvent)
         }
@@ -369,6 +386,7 @@ final class Workspace: ObservableObject {
     }
 
     private func performServerStartup(
+        remoteHost: UUID? = nil, remoteConnection: UUID? = nil,
         _ operation: @escaping (Runtime, @escaping (ControlConnection.Object) -> Void) throws -> Runtime.OpenedSession
     ) {
         modifying = true
@@ -383,6 +401,8 @@ final class Workspace: ObservableObject {
             self?.serverStartupFailure = error.localizedDescription
             self?.refreshLocalServerStatus()
         }, finish: { [weak self] opened in
+            self?.currentRemoteHost = remoteHost
+            self?.remoteConnection = remoteConnection
             self?.show(opened)
             self?.refreshLocalServerStatus()
         })
@@ -1168,13 +1188,33 @@ final class Workspace: ObservableObject {
             return try createSession()
         }
 
-        func startAdditionalWindow(on server: LocalSpotServer,
+        func windowSource() -> (server: LocalSpotServer?, remote: SSHRemoteTransport?, localSession: String) {
+            (server, remote, localSession.isEmpty ? session : localSession)
+        }
+
+        func startAdditionalWindow(from source: (server: LocalSpotServer?, remote: SSHRemoteTransport?, localSession: String),
+                                   sessionID: String?, remote: Bool, onDisconnect: @escaping () -> Void,
                                    onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
+            guard let server = source.server else { throw SpotError.message("The local bundled server is not available") }
             let connection = try server.connect(onEvent: onEvent)
             control = connection
             localControl = connection
             self.server = server
-            return try createSession()
+            do {
+                if remote {
+                    guard let transport = source.remote, let sessionID else {
+                        throw SpotError.message("The source window is no longer connected to its remote session")
+                    }
+                    session = source.localSession
+                    return try openRemote(transport, resuming: sessionID, onDisconnect: onDisconnect, onEvent: onEvent)
+                }
+                if let sessionID { return try attach(sessionID) }
+                if let existing = try listSessions().first { return try attach(existing.id) }
+                return try createSession()
+            } catch {
+                close()
+                throw error
+            }
         }
 
         private func createSession() throws -> OpenedSession {

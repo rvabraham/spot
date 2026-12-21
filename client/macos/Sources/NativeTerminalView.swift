@@ -123,6 +123,7 @@ final class PlatformRenderView: NSView {
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var resize: (([String: Int]) -> Void)?
+    var observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)?
     var wantsFocus = false {
         didSet {
             guard wantsFocus && !oldValue else { return }
@@ -222,6 +223,11 @@ final class PlatformRenderView: NSView {
         requestRender()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        requestRender()
+    }
+
     override func makeBackingLayer() -> CALayer {
         let layer = CAMetalLayer()
         layer.device = MTLCreateSystemDefaultDevice()
@@ -265,7 +271,8 @@ final class PlatformRenderView: NSView {
         }
         let scale = window.backingScaleFactor
         layer.contentsScale = scale
-        layer.drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
+        let drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
+        if layer.drawableSize != drawableSize { layer.drawableSize = drawableSize }
         do {
             if renderer == nil { renderer = try TerminalMetalRenderer(device: device, pixelFormat: layer.pixelFormat) }
             guard let renderer, let drawable = layer.nextDrawable() else {
@@ -294,7 +301,8 @@ final class PlatformRenderView: NSView {
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
-                                                cometEnabled: cometEnabled, fontOptions: fontOptions)
+                                                cometEnabled: cometEnabled, fontOptions: fontOptions,
+                                                observeDrawable: observeDrawable)
             updateCursorTimer(blinking: cursorShouldBlink)
             if animating && !resizeUpdatePending {
                 resizeUpdatePending = true

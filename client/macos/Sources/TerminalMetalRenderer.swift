@@ -120,7 +120,8 @@ final class TerminalMetalRenderer {
 
     func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
                  origin: CGPoint, foreground: NSColor, background: NSColor,
-                 focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init()) throws -> Bool {
+                 focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init(),
+                 observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)? = nil) throws -> Bool {
         let target = drawable.texture
         let now = CACurrentMediaTime()
         if liveScene?.width != target.width || liveScene?.height != target.height {
@@ -158,6 +159,7 @@ final class TerminalMetalRenderer {
             try compositor.rows([.init(sourceY: 0, destinationY: 0, height: Float(scene.height), opacity: 1)],
                                 scene: scene, target: target, command: command, clearColor: Self.components(background))
         }
+        observeDrawable?(drawable, command)
         command.present(drawable)
         if TerminalRenderDiagnostics.enabled {
             command.addCompletedHandler { buffer in
