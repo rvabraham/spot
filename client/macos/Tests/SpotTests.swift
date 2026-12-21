@@ -4689,6 +4689,62 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testDefaultSplitAndZoomShortcutsUsePrivatePaneLayout() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        let suite = "SpotTests.SplitShortcuts.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !condition(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(condition())
+        }
+        func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: defaults)
+        }
+        let shifted: NSEvent.ModifierFlags = [.command, .shift]
+        XCTAssertFalse(try press("d", 2, .command))
+        XCTAssertFalse(try press("\r", 36, shifted))
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let original = try XCTUnwrap(workspace.activePane)
+        let splits: [(String, UInt16, NSEvent.ModifierFlags, CGRect)] = [
+            ("d", 2, .command, CGRect(x: 0.5, y: 0, width: 0.5, height: 1)),
+            ("\u{F703}", 124, shifted, CGRect(x: 0.5, y: 0, width: 0.5, height: 1)),
+            ("d", 2, shifted, CGRect(x: 0, y: 0.5, width: 1, height: 0.5)),
+            ("\u{F701}", 125, shifted, CGRect(x: 0, y: 0.5, width: 1, height: 0.5)),
+            ("\u{F702}", 123, shifted, CGRect(x: 0, y: 0, width: 0.5, height: 1)),
+            ("\u{F700}", 126, shifted, CGRect(x: 0, y: 0, width: 1, height: 0.5)),
+            ("\r", 36, .command, CGRect(x: 0, y: 0.5, width: 1, height: 0.5))
+        ]
+        for (text, code, flags, expected) in splits {
+            if code == 36 {
+                XCTAssertTrue(original.resized(["columns": 80, "rows": 48, "cell_width_px": 8, "cell_height_px": 16]))
+            }
+            XCTAssertTrue(try press(text, code, flags))
+            waitFor { workspace.tab?.tree.panes.count == 2 }
+            let split = try XCTUnwrap(workspace.activePane?.id)
+            XCTAssertNotEqual(split, original.id)
+            XCTAssertEqual(workspace.tab?.tree.positions()[split], expected)
+            if code == 36 {
+                XCTAssertTrue(try press("\r", 36, shifted))
+                XCTAssertTrue(workspace.zoom)
+                XCTAssertTrue(try press("\r", 36, shifted))
+                XCTAssertFalse(workspace.zoom)
+            }
+            workspace.closePane(preferences: defaults)
+            waitFor { workspace.tab?.tree.panes.map(\.id) == [original.id] }
+        }
+    }
+
+    @MainActor
     func testDefaultTabNavigationShortcutsUsePrivateWorkspace() throws {
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
