@@ -595,6 +595,7 @@ enum WorkspacePreference {
     }
     static let toolbarBehavior = "Workspace.toolbarBehavior"
     static let toolbarPlacement = "Workspace.toolbarPlacement"
+    static let sidebarTextSize = "Workspace.sidebarTextPointSize"
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
@@ -633,6 +634,9 @@ enum WorkspacePreference {
     static let clientLabel = "Workspace.clientLabel"
     static let terminalFallbacks = "Workspace.terminalFallbackFontNames"
     static let paneBorder = "Workspace.showsActivePaneBorder"
+    static let paneBorderColor = "Workspace.activePaneBorderColor"
+    static let paneBorderOpacity = "Workspace.activePaneBorderOpacity"
+    static let paneBorderTransition = "Workspace.activePaneBorderTransition"
     static let paneDensity = "Workspace.paneDensity"
     static let paneHeaderVisibility = "Workspace.paneHeaderVisibility"
     static let showsPaneHeaders = "Workspace.showsPaneHeaders"
@@ -719,6 +723,53 @@ enum WorkspaceToolbarPlacement: String, CaseIterable {
         case .below: .bottom
         }
     }
+}
+
+enum SidebarTypography {
+    static let range = 9...20
+
+    static func systemPointSize(_ defaults: UserDefaults = .standard) -> Double {
+        systemPointSize(mode: defaults.integer(forKey: "NSTableViewDefaultSizeMode"))
+    }
+
+    static func systemPointSize(mode: Int) -> Double {
+        switch mode {
+        case 1: 11
+        case 3: 15
+        default: 13
+        }
+    }
+
+    static func pointSize(_ override: Double, system: Double) -> Double {
+        override == 0 ? system : min(Double(range.upperBound), max(Double(range.lowerBound), override))
+    }
+}
+
+enum PaneHighlightColor: String, CaseIterable {
+    case accent, red, blue, green, yellow, cyan, magenta, text
+
+    var title: String { rawValue.capitalized }
+
+    func color(in theme: SettingsTheme) -> Color {
+        let rgb: UInt32
+        switch self {
+        case .accent: return .accentColor
+        case .red: rgb = theme.palette[1]
+        case .blue: rgb = theme.palette[4]
+        case .green: rgb = theme.palette[2]
+        case .yellow: rgb = theme.palette[3]
+        case .cyan: rgb = theme.palette[6]
+        case .magenta: rgb = theme.palette[5]
+        case .text: rgb = theme.foreground
+        }
+        return Color(nsColor: SettingsTheme.color(rgb))
+    }
+}
+
+enum PaneHighlightTransition: String, CaseIterable {
+    case fade, move, off
+
+    var animation: Animation? { self == .off ? nil : .easeInOut(duration: 0.18) }
 }
 
 enum TerminalCursorShape: String, CaseIterable {
@@ -867,6 +918,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.recentTerminalPaths) private var recentTerminalPaths = true
     @AppStorage(WorkspacePreference.prefersGeneratedTitles) private var prefersGeneratedTitles = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
+    @AppStorage(WorkspacePreference.sidebarTextSize) private var sidebarTextSize = 0.0
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
     @AppStorage(WorkspacePreference.undoCloseSeconds) private var undoCloseSeconds = 60
@@ -905,6 +957,9 @@ struct SpotSettingsView: View {
     @GestureState private var fallbackFontDropIndex: Int?
     @State private var addingFallbackFont = false
     @AppStorage(WorkspacePreference.paneBorder) private var activePaneBorder = false
+    @AppStorage(WorkspacePreference.paneBorderColor) private var paneBorderColor = PaneHighlightColor.accent.rawValue
+    @AppStorage(WorkspacePreference.paneBorderOpacity) private var paneBorderOpacity = 1.0
+    @AppStorage(WorkspacePreference.paneBorderTransition) private var paneBorderTransition = PaneHighlightTransition.fade.rawValue
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
@@ -1771,6 +1826,9 @@ struct SpotSettingsView: View {
                     rule
                     settingsLink("Customize panes", to: .customizePanes)
                 }
+            }
+            if toolbarPlacement.vertical {
+                sidebarWindowSettings
             }
             section("Undo Close") {
                 card {
@@ -2795,6 +2853,25 @@ struct SpotSettingsView: View {
         }
     }
 
+    private var sidebarWindowSettings: some View {
+        let minimum = Double(SidebarTypography.range.lowerBound)
+        let positions: ClosedRange<Double> = 0...Double(SidebarTypography.range.count)
+        let size = Binding<Double>(
+            get: { sidebarTextSize == 0 ? 0 : sidebarTextSize - minimum + 1 },
+            set: { sidebarTextSize = $0 == 0 ? 0 : $0 + minimum - 1 }
+        )
+        return section("Window") {
+            card {
+                row("Sidebar text size") {
+                    Slider(value: size, in: positions, step: 1) { Text("Sidebar text size") }
+                        .labelsHidden().frame(width: 120)
+                    Text(sidebarTextSize == 0 ? "System" : sidebarTextSize.formatted() + " pt")
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
+    }
+
     private func roundPopUp(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
                             width: CGFloat) -> some View {
         SettingsPopUpPicker(title: title, choices: choices, selection: selection)
@@ -3357,7 +3434,25 @@ struct SpotSettingsView: View {
                           minHeight: 44, prominentSubtitle: true)
             }
         }
-        section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder, controlSize: .mini) } }
+        section("Active Pane") {
+            card {
+                toggleRow("Highlight active pane edges", value: $activePaneBorder, controlSize: .mini)
+                if activePaneBorder {
+                    rule
+                    menu("Highlight color", $paneBorderColor, PaneHighlightColor.allCases.map { ($0.title, $0.rawValue) })
+                    rule
+                    row("Highlight opacity") {
+                        Slider(value: $paneBorderOpacity, in: 0...1) { Text("Highlight opacity") }
+                            .labelsHidden().controlSize(.small).frame(width: 120)
+                        Text(paneBorderOpacity.formatted(.percent.precision(.fractionLength(0))))
+                            .foregroundStyle(.secondary).monospacedDigit().frame(width: 41, alignment: .trailing)
+                    }
+                    rule
+                    menu("Animate active pane highlight", $paneBorderTransition,
+                         PaneHighlightTransition.allCases.map { ($0.rawValue.capitalized, $0.rawValue) })
+                }
+            }
+        }
         section("Inactive Panes") {
             card {
                 percent("Content opacity", $inactiveContent, controlSize: .small, showsTickMarks: false)

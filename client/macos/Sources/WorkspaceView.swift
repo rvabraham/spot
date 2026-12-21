@@ -40,14 +40,33 @@ struct WorkspaceView: View {
     @AppStorage(QuickTerminal.paneDensityKey) private var quickTerminalPaneDensity = ""
     @AppStorage(QuickTerminal.transparencyKey) private var quickTerminalTransparency = 40
     @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
+    @AppStorage(WorkspacePreference.sidebarTextSize) private var sidebarTextSize = 0.0
+    @AppStorage("NSTableViewDefaultSizeMode") private var systemSidebarSizeMode = 2
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
     @AppStorage(ShortcutPreferences.key) private var workspaceShortcutOverrides = Data()
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
+    @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
+    @AppStorage(WorkspacePreference.paneBorder) private var paneBorder = false
+    @AppStorage(WorkspacePreference.paneBorderColor) private var paneBorderColor = PaneHighlightColor.accent
+    @AppStorage(WorkspacePreference.paneBorderOpacity) private var paneBorderOpacity = 1.0
+    @AppStorage(WorkspacePreference.paneBorderTransition) private var paneBorderTransition = PaneHighlightTransition.fade
+    @Namespace private var paneHighlightNamespace
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     private let sidebarWidth: CGFloat = 232
+    private var sidebarPointSize: CGFloat {
+        SidebarTypography.pointSize(sidebarTextSize, system: SidebarTypography.systemPointSize(mode: systemSidebarSizeMode))
+    }
+    private var sidebarScale: CGFloat { sidebarPointSize / 13 }
+    private var paneHighlightColor: Color {
+        let themes = scheme == .dark ? SettingsTheme.dark : SettingsTheme.light
+        let selected = scheme == .dark ? darkTheme : lightTheme
+        let theme = (SettingsTheme.imported(from: importedThemes) + themes)
+            .first { $0.id == selected } ?? themes[0]
+        return paneBorderColor.color(in: theme)
+    }
     private var effectiveToolbarBehavior: String { isQuickTerminal ? quickTerminalToolbar : toolbarBehavior }
     private var customQuickTerminalStyle: Bool { isQuickTerminal && quickTerminalStyle == "custom" }
     private var effectiveInterfaceStyle: SettingsInterfaceStyle { customQuickTerminalStyle ? .glass : interfaceStyle }
@@ -597,7 +616,7 @@ struct WorkspaceView: View {
                     Label(session.title, systemImage: active && !collapsed ? "chevron.down" : "chevron.right")
                 }
             }
-            .buttonStyle(.plain).font(.caption)
+            .buttonStyle(.plain).font(toolbarPlacement.vertical ? .system(size: sidebarPointSize - 3) : .caption)
             .accessibilityHint(toolbarPlacement.vertical ? (collapsed ? "Expand Session" : "Collapse Session") : "")
             .padding(.horizontal, toolbarPlacement.vertical ? 20 : 9)
             .padding(.vertical, toolbarPlacement.vertical ? 2 : 0)
@@ -637,13 +656,13 @@ struct WorkspaceView: View {
                 ForEach(workspace.inactiveSidebarTabs(in: session.id)) { tab in
                     Button { workspace.selectSidebarTab(tab, in: session.id) } label: {
                         HStack(spacing: 8) {
-                            if let program = tab.program { ProgramGlyph(program: program, badge: true) }
+                            if let program = tab.program { ProgramGlyph(program: program, badge: true, scale: sidebarScale) }
                             Text(tab.title)
                             Spacer(minLength: 0)
                         }
-                        .font(.system(size: 13))
+                        .font(.system(size: sidebarPointSize))
                         .padding(.horizontal, 10)
-                        .frame(width: sidebarWidth - 16, height: 28)
+                        .frame(width: sidebarWidth - 16, height: 28 * sidebarScale)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -747,7 +766,7 @@ struct WorkspaceView: View {
                 if inline {
                     horizontalTabIcons(tab)
                 } else if let pane = tab.panes.first(where: { $0.id == tab.focus }) ?? tab.panes.first {
-                    ProgramIcon(pane: pane, badge: true)
+                    ProgramIcon(pane: pane, badge: true, scale: toolbarPlacement.vertical ? sidebarScale : 1)
                 }
                 Text(tab.title)
                 Spacer(minLength: 0)
@@ -781,9 +800,9 @@ struct WorkspaceView: View {
                         .background(.primary.opacity(0.06), in: Capsule())
                 }
             }
-            .font(.system(size: 13))
+            .font(.system(size: !inline && toolbarPlacement.vertical ? sidebarPointSize : 13))
             .padding(.horizontal, inline ? 12 : 10)
-            .frame(width: width, height: inline ? 32 : 28)
+            .frame(width: width, height: inline ? 32 : 28 * (toolbarPlacement.vertical ? sidebarScale : 1))
             .background {
                 if tab.id == workspace.selection {
                     Capsule().fill(selectedTabFill(inline: inline))
@@ -971,6 +990,7 @@ struct WorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Split layout")
+            .animation(reduceMotion || animationStyle == .off || !paneBorder ? nil : paneBorderTransition.animation, value: tab.focus)
             .overlay(alignment: .bottomTrailing) {
                 let minimized = tab.floating.filter(\.minimized)
                 if !minimized.isEmpty {
@@ -1224,6 +1244,24 @@ struct WorkspaceView: View {
                 .strokeBorder(.primary.opacity(focused ? 0.16 : 0.07), lineWidth: 0.8)
                 .allowsHitTesting(false)
         }
+        .overlay {
+            if paneBorder {
+                if paneBorderTransition == .move && !reduceMotion && animationStyle != .off {
+                    if focused {
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(paneHighlightColor.opacity(paneBorderOpacity), lineWidth: 1)
+                            .matchedGeometryEffect(id: "activePaneHighlight", in: paneHighlightNamespace)
+                            .transition(.identity)
+                            .allowsHitTesting(false)
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(paneHighlightColor, lineWidth: 1)
+                        .opacity(focused ? paneBorderOpacity : 0)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
     }
 
     static func paneHeaderHeight(compact: Bool) -> CGFloat { compact ? 18 : 28 }
@@ -1276,13 +1314,15 @@ struct WorkspaceView: View {
     fileprivate struct ProgramIcon: View {
         @ObservedObject var pane: TerminalPane
         let badge: Bool
+        var scale: CGFloat = 1
 
-        var body: some View { ProgramGlyph(program: pane.programName, badge: badge) }
+        var body: some View { ProgramGlyph(program: pane.programName, badge: badge, scale: scale) }
     }
 
     private struct ProgramGlyph: View {
         let program: String
         let badge: Bool
+        var scale: CGFloat = 1
 
         var body: some View {
             let glyph = switch program {
@@ -1293,7 +1333,7 @@ struct WorkspaceView: View {
             Image(glyph)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 14, height: 14)
+                .frame(width: 14 * scale, height: 14 * scale)
                 .padding(.horizontal, badge ? 3 : 0)
                 .background {
                     if badge {

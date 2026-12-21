@@ -2381,19 +2381,81 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
-    func testUnixRemoteAutomaticallyResumesAfterMissingAndRefusedSocket() throws {
-        let root = URL(fileURLWithPath: "/tmp/spot-reconnect-" + UUID().uuidString.prefix(8))
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: root) }
+    func testHTTPRemoteHostSavesStreamsTerminalOutputAndReconnects() throws {
+        let suite = "SpotHTTPRemoteHost.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let bundle = try appBundle()
-        let server = try LocalSpotServer(bundle: bundle)
+        let helper = PairingInvitation.helper(in: bundle)
+        let server = try LocalSpotServer(executable: helper, localHTTPListener: true)
         defer { server.stop() }
-        let probe = try server.connect()
-        defer { probe.close() }
-        let path = root.appendingPathComponent("relay socket").path
-        var relay: (() -> Void)?
+        let observer = try server.connect()
+        defer { observer.close() }
+        let listeners = try XCTUnwrap(observer.request("server.status")["listeners"] as? [ControlConnection.Object])
+        let http = try XCTUnwrap(listeners.first { $0["transport"] as? String == "tcp" })
+        let address = try XCTUnwrap((http["addresses"] as? [String])?.first)
+        let upstream = try XCTUnwrap(NWEndpoint.Port(address.split(separator: ":").last.map(String.init) ?? ""))
+        var port = NWEndpoint.Port.any
+        func startRelay() throws -> () -> Void {
+            let parameters = NWParameters.tcp
+            parameters.allowLocalEndpointReuse = true
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
+            let listener = try NWListener(using: parameters)
+            let stop = try startTestRelay(listener, to: .hostPort(host: "127.0.0.1", port: upstream))
+            port = try XCTUnwrap(listener.port)
+            return stop
+        }
+        var relay: (() -> Void)? = try startRelay()
         defer { relay?() }
+        let hosts = RemoteHosts(defaults: defaults)
+        var draft = RemoteHosts.Draft()
+        for malformed in ["https://user@example.com", "https://example.com/path", "https://example.com#fragment"] {
+            draft.address = malformed
+            XCTAssertThrowsError(try hosts.save(draft))
+            XCTAssertTrue(hosts.hosts.isEmpty)
+        }
+        draft.address = "HTTPS://example.com:9443/"
+        try hosts.save(draft)
+        XCTAssertEqual(hosts.hosts.first?.addressText, "https://example.com:9443/")
+        draft.address = "http://127.0.0.1:\(port.rawValue)"
+        try hosts.save(draft)
+        let host = try XCTUnwrap(RemoteHosts(defaults: defaults).hosts.first)
+        XCTAssertEqual(host.addressText, draft.address)
+        let workspace = Workspace(bundle: bundle, remoteHosts: hosts)
+        defer { workspace.shutdown() }
+        workspace.start(on: host)
+        func waitFor(_ predicate: () -> Bool, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(predicate(), "HTTP workspace did not reach expected state", line: line)
+        }
+        waitFor { workspace.currentRemoteHost == host.id && workspace.activePane?.surface != nil }
+        XCTAssertFalse(workspace.canForwardPort)
+        let pane = try XCTUnwrap(workspace.activePane)
+        let session = try XCTUnwrap(workspace.currentSession)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '%s%s\\n' SPOT_HTTP_ CONNECTED\n"])
+        func contains(_ marker: String) -> Bool {
+            var text = ""
+            workspace.activePane?.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+            return text.contains(marker)
+        }
+        waitFor { contains("SPOT_HTTP_CONNECTED") }
+        relay?()
+        relay = nil
+        waitFor { workspace.reconnectFailures == 1 }
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertTrue(contains("SPOT_HTTP_CONNECTED"))
+        relay = try startRelay()
+        waitFor { workspace.reconnectingHost == nil }
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.activePane?.id, pane.id)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '%s%s\\n' SPOT_HTTP_ RESUMED\n"])
+        waitFor { contains("SPOT_HTTP_CONNECTED") && contains("SPOT_HTTP_RESUMED") }
+    }
+
+    private func startTestRelay(_ listener: NWListener, to target: NWEndpoint) throws -> () -> Void {
         @Sendable nonisolated func forward(_ source: NWConnection, to destination: NWConnection) {
             source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, finished, error in
                 if let data, !data.isEmpty {
@@ -2411,34 +2473,49 @@ final class SpotTests: HelperOwningTestCase {
                 }
             }
         }
+        let queue = DispatchQueue(label: "SpotTests.remote.reconnect")
+        let ready = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var connections: [NWConnection] = []
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.newConnectionHandler = { inbound in
+            let outbound = NWConnection(to: target, using: .tcp)
+            connections.append(contentsOf: [inbound, outbound])
+            inbound.start(queue: queue)
+            outbound.start(queue: queue)
+            forward(inbound, to: outbound)
+            forward(outbound, to: inbound)
+        }
+        listener.start(queue: queue)
+        guard ready.wait(timeout: .now() + 3) == .success else {
+            listener.cancel()
+            throw SpotError.message("Test relay did not start")
+        }
+        return {
+            queue.sync {
+                listener.cancel()
+                connections.forEach { $0.cancel() }
+            }
+        }
+    }
+
+    @MainActor
+    func testUnixRemoteAutomaticallyResumesAfterMissingAndRefusedSocket() throws {
+        let root = URL(fileURLWithPath: "/tmp/spot-reconnect-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try appBundle()
+        let server = try LocalSpotServer(bundle: bundle)
+        defer { server.stop() }
+        let probe = try server.connect()
+        defer { probe.close() }
+        let path = root.appendingPathComponent("relay socket").path
+        var relay: (() -> Void)?
+        defer { relay?() }
         func startRelay() throws -> () -> Void {
             let parameters = NWParameters.tcp
             parameters.requiredLocalEndpoint = .unix(path: path)
-            let listener = try NWListener(using: parameters)
-            let queue = DispatchQueue(label: "SpotTests.unix.reconnect")
-            let ready = DispatchSemaphore(value: 0)
-            nonisolated(unsafe) var connections: [NWConnection] = []
-            listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
-            let target = probe.path
-            listener.newConnectionHandler = { inbound in
-                let outbound = NWConnection(to: .unix(path: target), using: .tcp)
-                connections.append(contentsOf: [inbound, outbound])
-                inbound.start(queue: queue)
-                outbound.start(queue: queue)
-                forward(inbound, to: outbound)
-                forward(outbound, to: inbound)
-            }
-            listener.start(queue: queue)
-            guard ready.wait(timeout: .now() + 3) == .success else {
-                listener.cancel()
-                throw SpotError.message("Unix test relay did not start")
-            }
-            return {
-                queue.sync {
-                    listener.cancel()
-                    connections.forEach { $0.cancel() }
-                }
-            }
+            return try startTestRelay(NWListener(using: parameters), to: .unix(path: probe.path))
         }
         relay = try startRelay()
 
@@ -4101,6 +4178,41 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertTrue(workspace.perform(action, value: "reset", preferences: defaults))
         XCTAssertNil(defaults.object(forKey: key))
         creditPaletteEffects(action)
+    }
+
+    @MainActor
+    func testSidebarTypographyAndActivePaneHighlightPalettePreferences() throws {
+        let suite = "SpotTests.Interface.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let sidebar = "client.setting.interface.window.sidebar_text_size"
+        let highlight = "client.setting.interface.active_panes.active_border"
+        defaults.set(3, forKey: "NSTableViewDefaultSizeMode")
+        XCTAssertEqual(SidebarTypography.systemPointSize(defaults), 15)
+        XCTAssertTrue(workspace.perform(sidebar, value: "increase 1", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: WorkspacePreference.sidebarTextSize), 16)
+        XCTAssertTrue(workspace.perform(sidebar, value: "13", preferences: defaults))
+        XCTAssertEqual(SidebarTypography.pointSize(defaults.double(forKey: WorkspacePreference.sidebarTextSize), system: 15), 13)
+        XCTAssertTrue(workspace.perform(sidebar, value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: WorkspacePreference.sidebarTextSize))
+        XCTAssertEqual(SidebarTypography.pointSize(0, system: 15), 15)
+        XCTAssertTrue(workspace.perform(highlight, value: "true", preferences: defaults))
+        XCTAssertTrue(defaults.bool(forKey: WorkspacePreference.paneBorder))
+        XCTAssertTrue(workspace.perform(highlight + "_color", value: "blue", preferences: defaults))
+        XCTAssertFalse(workspace.perform(highlight + "_color", value: "orange", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.paneBorderColor), "blue")
+        XCTAssertTrue(workspace.perform(highlight + "_animation", value: "move", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.paneBorderTransition), "move")
+        XCTAssertTrue(workspace.perform(highlight + "_animation", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.paneBorderTransition), "off")
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "0.55", preferences: defaults))
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "increase 1", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: WorkspacePreference.paneBorderOpacity), 0.6, accuracy: 0.0001)
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "decrease 100", preferences: defaults))
+        XCTAssertEqual(defaults.double(forKey: WorkspacePreference.paneBorderOpacity), 0)
+        XCTAssertTrue(workspace.perform(highlight + "_opacity", value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: WorkspacePreference.paneBorderOpacity))
     }
 
     @MainActor

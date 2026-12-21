@@ -10,7 +10,7 @@ import (
 func (a *App) newInternalCommand(t *endpoint) *cobra.Command {
 	cmd := &cobra.Command{Use: "__internal", Hidden: true, Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return nil }}
 	cmd.AddCommand(t.newInternalDialStdioCommand(), t.newInternalAutostartStatusCommand(), newInternalSkillCommand(), newLoginServerSessionCommand())
-	cmd.AddCommand(newInternalPairJoinCommand(), newInternalPairProxyCommand())
+	cmd.AddCommand(newInternalPairJoinCommand(), newInternalPairProxyCommand(), newInternalWebSocketProxyCommand())
 	return cmd
 }
 

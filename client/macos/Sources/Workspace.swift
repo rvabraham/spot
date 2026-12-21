@@ -761,10 +761,13 @@ final class Workspace: ObservableObject {
                     guard let state = runtime.server?.pairingState else {
                         throw SpotError.message("Start Spot Server to connect a paired device.")
                     }
-                    transport = .paired(try PairedRemoteTransport(
+                    transport = .proxied(try ProxiedRemoteTransport(
                         helper: PairingInvitation.helper(in: runtime.bundle), state: state, endpoint: host.address))
                 } else if host.address.isFileURL {
                     transport = .unix(host.address.path)
+                } else if host.isWeb {
+                    transport = .proxied(try ProxiedRemoteTransport(
+                        helper: PairingInvitation.helper(in: runtime.bundle), webEndpoint: host.address))
                 } else {
                     let endpoint = try SSHEndpoint(host.address)
                     transport = .ssh(try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password,
@@ -826,7 +829,7 @@ final class Workspace: ObservableObject {
                     self.reconnectFailures += 1
                     self.reconnectError = error.localizedDescription
                     self.scheduleRemoteRetry(host, password: password)
-                case let .failure(error) where resuming && host.isPaired:
+                case let .failure(error) where resuming && (host.isPaired || host.isWeb):
                     self.reconnectFailures += 1
                     self.reconnectError = error.localizedDescription
                     self.scheduleRemoteRetry(host, password: nil)

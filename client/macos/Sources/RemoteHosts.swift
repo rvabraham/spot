@@ -25,6 +25,7 @@ struct SSHRemoteHost: Codable, Identifiable, Equatable {
 
     var displayIcon: Icon { icon ?? .globe }
     var isPaired: Bool { address.scheme == "pair" }
+    var isWeb: Bool { address.scheme == "http" || address.scheme == "https" }
     var addressText: String { address.isFileURL ? address.path : address.absoluteString }
 
     var title: String {
@@ -134,16 +135,17 @@ final class RemoteHosts: ObservableObject {
             address = URL(fileURLWithPath: draft.trimmedAddress)
         } else {
             guard var parts = URLComponents(string: draft.trimmedAddress),
-                  parts.scheme?.lowercased() == "ssh",
+                  let scheme = parts.scheme?.lowercased(), ["ssh", "http", "https"].contains(scheme),
                   let host = parts.host, !host.isEmpty, !host.hasPrefix("-"),
                   !host.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) }),
                   parts.password == nil, parts.query == nil, parts.fragment == nil,
-                  parts.port.map({ (1...65535).contains($0) }) ?? true else {
-                throw SpotError.message("Enter an absolute socket path or an SSH address such as ssh://me@host without a password.")
+                  parts.port.map({ (1...65535).contains($0) }) ?? true,
+                  scheme == "ssh" || (parts.user == nil && ["", "/"].contains(parts.path)) else {
+                throw SpotError.message("Enter an HTTP, HTTPS, or ssh:// address without a password, or an absolute socket path.")
             }
-            parts.scheme = "ssh"
-            guard let sshAddress = parts.url else { throw SpotError.message("Invalid SSH address") }
-            address = sshAddress
+            parts.scheme = scheme
+            guard let endpoint = parts.url else { throw SpotError.message("Invalid server address") }
+            address = endpoint
         }
         let hostRecord = SSHRemoteHost(id: draft.id, address: address,
                                        name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),

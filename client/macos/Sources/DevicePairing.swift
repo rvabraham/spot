@@ -172,7 +172,7 @@ struct PairingJoinView: View {
 
 enum RemoteTransport {
     case ssh(SSHRemoteTransport)
-    case paired(PairedRemoteTransport)
+    case proxied(ProxiedRemoteTransport)
     case unix(String)
 
     func connect(reconnectToken: String? = nil, onDisconnect: @escaping () -> Void,
@@ -180,7 +180,7 @@ enum RemoteTransport {
         switch self {
         case .ssh(let transport):
             try transport.connect(reconnectToken: reconnectToken, onDisconnect: onDisconnect, onEvent: onEvent)
-        case .paired(let transport):
+        case .proxied(let transport):
             try transport.connect(reconnectToken: reconnectToken, onDisconnect: onDisconnect, onEvent: onEvent)
         case .unix(let path):
             try ControlConnection(path: path, reconnectToken: reconnectToken, onDisconnect: onDisconnect, onEvent: onEvent)
@@ -188,19 +188,31 @@ enum RemoteTransport {
     }
 }
 
-final class PairedRemoteTransport {
+final class ProxiedRemoteTransport {
     private let directory: URL
     private let process = Process()
     private let lifetime = Pipe()
     private let path: String
+    private let startupError: String
 
-    init(helper: URL, state: URL, endpoint: URL) throws {
-        var template = Array("/tmp/spot-pair-proxy.XXXXXXXX".utf8CString)
-        guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private pairing socket directory.") }
+    convenience init(helper: URL, state: URL, endpoint: URL) throws {
+        try self.init(helper: helper, arguments: ["pair-proxy", state.path, endpoint.absoluteString],
+                      startupError: "Could not start the paired-device connection. Check that this Mac has paired with that server.")
+    }
+
+    convenience init(helper: URL, webEndpoint: URL) throws {
+        try self.init(helper: helper, arguments: ["websocket-proxy", webEndpoint.absoluteString],
+                      startupError: "Could not start the connection to the remote server.")
+    }
+
+    private init(helper: URL, arguments: [String], startupError: String) throws {
+        var template = Array("/tmp/spot-web-proxy.XXXXXXXX".utf8CString)
+        guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private remote socket directory.") }
         directory = URL(fileURLWithPath: String(cString: template), isDirectory: true)
         path = directory.appendingPathComponent("s").path
+        self.startupError = startupError
         process.executableURL = helper
-        process.arguments = ["__internal", "pair-proxy", state.path, endpoint.absoluteString, path]
+        process.arguments = ["__internal"] + arguments + [path]
         process.standardInput = lifetime
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -217,13 +229,13 @@ final class PairedRemoteTransport {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
         while process.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
             if let pid = try UnixWebSocket.localPeerPID(path) {
-                guard pid == process.processIdentifier else { throw SpotError.message("Unexpected paired-device socket owner.") }
+                guard pid == process.processIdentifier else { throw SpotError.message("Unexpected remote socket owner.") }
                 return try ControlConnection(path: path, expectedPeerPID: pid, reconnectToken: reconnectToken,
                                              onDisconnect: onDisconnect, onEvent: onEvent)
             }
             Thread.sleep(forTimeInterval: 0.025)
         }
-        throw SpotError.message("Could not start the paired-device connection. Check that this Mac has paired with that server.")
+        throw SpotError.message(startupError)
     }
 
     deinit {
