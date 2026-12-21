@@ -314,7 +314,11 @@ struct WorkspaceView: View {
     }
 
     private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: interfaceStyle, focused: focused)
+        let paneBackground = glassTint > 0
+            ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
+            : TerminalColors.background
+        return VStack(alignment: .leading, spacing: 0) {
             PaneHeader(pane: pane, tint: tintPaneHeader) {
                 HStack(spacing: 7) {
                     PaneTitle(pane: pane)
@@ -330,7 +334,7 @@ struct WorkspaceView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { workspace.focus(pane.id) }
             }
-            NativeTerminalView(pane: pane, workspace: workspace, focused: focused)
+            NativeTerminalView(pane: pane, workspace: workspace, focused: focused, glassTint: glassTint)
                 .overlay(alignment: .bottomLeading) {
                     if workspace.reconnectingHost == nil, let failure = pane.failure {
                         Text(failure).font(.caption).padding(8)
@@ -351,7 +355,7 @@ struct WorkspaceView: View {
                 }
         }
         .frame(minWidth: 135, minHeight: 105)
-        .background(Color(nsColor: TerminalColors.background))
+        .background(Color(nsColor: paneBackground))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
@@ -499,6 +503,7 @@ private struct ActionPalette: View {
             .frame(height: 32)
             .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
             .padding(4)
+            .padding(.bottom, scheme == .light ? 5 : 0)
             ScrollViewReader { scroll in
                 ScrollView {
                     if rows.isEmpty {
@@ -535,20 +540,24 @@ private struct ActionPalette: View {
                 Text("Action  ↩")
             }
             .font(.caption2).foregroundStyle(.secondary)
-            .padding(.horizontal, 12).frame(height: 29)
+            .padding(.horizontal, 12).frame(height: scheme == .light ? 35 : 29)
             .background(.primary.opacity(0.025))
         }
         .frame(width: 330)
         .background {
-            RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18).fill(
-                        (scheme == .dark ? Color(nsColor: TerminalColors.background) : .white).opacity(0.62)
-                    )
-                }
+            if scheme == .light {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(Color(white: 0.975))
+                    .shadow(color: .black.opacity(0.25), radius: 5, y: 3)
+            } else {
+                RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18).fill(Color(nsColor: TerminalColors.background).opacity(0.62))
+                    }
+            }
         }
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
-        .shadow(radius: 18, y: 8)
+        .shadow(radius: scheme == .dark ? 18 : 0, y: scheme == .dark ? 8 : 0)
         .onAppear { searchFocused = true }
         .onChange(of: query) { _, _ in index = 0 }
         .onMoveCommand {

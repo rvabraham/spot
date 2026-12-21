@@ -64,6 +64,32 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(window.isMovableByWindowBackground)
     }
 
+    @MainActor
+    func testSettingsWindowTitleFollowsDestination() {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
+                              styleMask: .titled, backing: .buffered, defer: true)
+        let titleView = SettingsWindowTitleView()
+        titleView.destination = .shortcuts
+        window.contentView?.addSubview(titleView)
+        XCTAssertEqual(window.title, "Settings - Shortcuts")
+        titleView.destination = .fontSize
+        XCTAssertEqual(window.title, "Settings - Terminal")
+    }
+
+    @MainActor
+    func testDarkGlassPaneBackgroundFollowsFocus() throws {
+        let base = SettingsTheme.merinoDarkBackground
+        let view = PlatformRenderView()
+        for (focused, expected) in [(true, [19, 23, 29]), (false, [26, 30, 35])] {
+            view.darkGlassTint = PlatformRenderView.glassTint(scheme: .dark, style: .glass, focused: focused)
+            let color = try XCTUnwrap(view.renderBackground(theme: base).usingColorSpace(.sRGB))
+            let components = [color.redComponent, color.greenComponent, color.blueComponent]
+            XCTAssertEqual(components.map { Int(($0 * 255).rounded()) }, expected)
+        }
+        XCTAssertEqual(PlatformRenderView.glassTint(scheme: .dark, style: .classic, focused: false), 0)
+        XCTAssertEqual(PlatformRenderView.glassTint(scheme: .light, style: .glass, focused: false), 0)
+    }
+
     func testBundledCatalogIncludesAllObservedRegistrations() throws {
         let bundle = try appBundle()
         func read<T: Decodable>(_ name: String, as type: T.Type) throws -> T {

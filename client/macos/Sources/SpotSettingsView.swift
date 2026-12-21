@@ -39,10 +39,36 @@ struct SettingsTheme: Identifiable {
         Self("basalt-shore", "Basalt Shore", 0x14181a, 0xc8d3d3, [0x1f2527, 0xdd7a72, 0x7cbfa0, 0xd2b071, 0x729fc0, 0xa68fc0, 0x66c2b5, 0xa9b7b7]),
         Self("cathode-amber", "Cathode Amber", 0x140f08, 0xf0c88a, [0x241a0e, 0xe8763f, 0xb8a83f, 0xffb642, 0xc98d4f, 0xcf8a62, 0xd4a852, 0xcfa972])
     ]
+    static var merinoDarkBackground: NSColor { color(dark[0].background) }
 
     static func color(_ rgb: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
                 blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+}
+
+private struct SettingsWindowTitle: NSViewRepresentable {
+    let destination: SettingsDestination
+
+    func makeNSView(context: Context) -> SettingsWindowTitleView { SettingsWindowTitleView() }
+
+    func updateNSView(_ view: SettingsWindowTitleView, context: Context) {
+        view.destination = destination
+    }
+}
+
+final class SettingsWindowTitleView: NSView {
+    var destination = SettingsDestination.general {
+        didSet { updateTitle() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateTitle()
+    }
+
+    private func updateTitle() {
+        window?.title = "Settings - \(destination.rawValue)"
     }
 }
 
@@ -269,6 +295,10 @@ struct SpotSettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 460)
         .background(background)
+        .background {
+            SettingsWindowTitle(destination: destination)
+                .accessibilityHidden(true)
+        }
         .alert("Use Bundled Server?", isPresented: $confirmBundledServer) {
             Button("Cancel", role: .cancel) {}
             Button("Use Bundled Server", role: .destructive) { useBundledServer?() }
@@ -757,12 +787,15 @@ struct SpotSettingsView: View {
         section(active ? title + " — Active" : title) {
             card {
                 ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
                         ForEach(Array(choices.enumerated()), id: \.element.id) { index, theme in
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(index == 0 ? "Default" : index == 1 ? "Built-in" : " ")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                                 themeButton(theme, selection: selection)
+                            }
+                            if index == 0 {
+                                Divider().frame(height: 44).padding(.horizontal, 4).padding(.top, 34)
                             }
                         }
                     }
@@ -792,11 +825,14 @@ struct SpotSettingsView: View {
                         }
                     }
                 }
-                .padding(8)
+                .padding(7)
                 .frame(width: 112, height: 68)
                 .foregroundStyle(Color(nsColor: SettingsTheme.color(theme.foreground)))
                 .background(Color(nsColor: SettingsTheme.color(theme.background)), in: RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2).padding(-3) }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2).padding(-4)
+                }
                 Text(theme.name).font(.caption)
                     .foregroundStyle(selected ? .primary : .secondary)
             }

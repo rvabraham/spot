@@ -34,7 +34,7 @@ struct SpotApp: App {
             }
         }
 
-        Window("Settings - \(settingsDestination.rawValue)", id: "settings") {
+        Window("Settings", id: "settings") {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize,
                              remoteHosts: workspace.remoteHosts, serverStatus: workspace.localServerStatus,
                              retryRemoteHost: { workspace.connectHost($0) },
