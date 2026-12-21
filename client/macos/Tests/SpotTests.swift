@@ -4689,6 +4689,54 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testDefaultTabNavigationShortcutsUsePrivateWorkspace() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        let suite = "SpotTests.TabNavigationShortcuts.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("above", forKey: WorkspacePreference.toolbarPlacement)
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !condition(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(condition())
+        }
+        func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: defaults)
+        }
+
+        XCTAssertFalse(try press("t", 17, .command))
+        XCTAssertFalse(try press("\t", 48, .control))
+        workspace.start()
+        waitFor { workspace.selection != nil }
+        let first = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(try press("t", 17, .command))
+        waitFor { workspace.tabs.count == 2 }
+        let second = try XCTUnwrap(workspace.selection)
+        XCTAssertNotEqual(second, first)
+        XCTAssertTrue(try press("\t", 48, .control))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(try press("\t", 48, [.control, .shift]))
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertTrue(try press("]", 30, [.command, .shift]))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(try press("[", 33, [.command, .shift]))
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertTrue(try press("\u{F700}", 126, [.control, .shift]))
+        XCTAssertEqual(workspace.tabs.map(\.id), [second, first])
+        XCTAssertTrue(try press("\u{F701}", 125, [.control, .shift]))
+        XCTAssertEqual(workspace.tabs.map(\.id), [first, second])
+        XCTAssertTrue(try press("w", 13, [.command, .option]))
+        waitFor { workspace.tabs.map(\.id) == [first] }
+    }
+
+    @MainActor
     func testDefaultNumberShortcutsSelectTabsAndRejectMissingTargets() throws {
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
