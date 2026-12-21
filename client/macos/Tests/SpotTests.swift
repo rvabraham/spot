@@ -1098,6 +1098,16 @@ final class SpotTests: XCTestCase {
         }
     }
 
+    func testAppIconVisibilityPolicyKeepsOpenWindowsInDock() {
+        XCTAssertEqual(AppIconVisibility.allCases.map(\.rawValue), ["Dock and menu bar", "Dock only", "Menu bar only"])
+        for visibility in AppIconVisibility.allCases {
+            XCTAssertEqual(visibility.activationPolicy(hasOpenWindows: true), .regular)
+            XCTAssertEqual(visibility.activationPolicy(hasOpenWindows: false),
+                           visibility == .menuBarOnly ? .accessory : .regular)
+            XCTAssertEqual(visibility.showsMenuBarIcon, visibility != .dockOnly)
+        }
+    }
+
     @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()

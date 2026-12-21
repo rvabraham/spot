@@ -6,6 +6,8 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
     private var badgeCount = 0
     private var activitySound: NSSound?
     var reopenWorkspace: (() -> Void)?
+    var openSettings: (() -> Void)?
+    private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
@@ -13,6 +15,52 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
            let icon = SpotAppIcon(rawValue: value) {
             icon.apply()
         }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(refreshAppIcon), name: UserDefaults.didChangeNotification, object: UserDefaults.standard)
+        center.addObserver(self, selector: #selector(refreshAppIcon), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
+        refreshAppIcon()
+    }
+
+    @objc private func windowWillClose() {
+        DispatchQueue.main.async { self.refreshAppIcon() }
+    }
+
+    @objc private func refreshAppIcon() {
+        let value = UserDefaults.standard.string(forKey: AppIconVisibility.preference)
+        let visibility = value.flatMap(AppIconVisibility.init(rawValue:)) ?? .dockAndMenuBar
+        let hasOpenWindows = NSApp.windows.contains { ($0.isVisible || $0.isMiniaturized) && $0.canBecomeKey }
+        let policy = visibility.activationPolicy(hasOpenWindows: hasOpenWindows)
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+
+        if visibility.showsMenuBarIcon, statusItem == nil {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            item.button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Spot")
+            let menu = NSMenu()
+            for (title, action) in [("Open Spot", #selector(openFromStatusItem)),
+                                    ("Settings…", #selector(settingsFromStatusItem))] {
+                menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+            }
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Quit Spot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
+            item.menu = menu
+            statusItem = item
+        } else if !visibility.showsMenuBarIcon, let statusItem {
+            NSStatusBar.system.removeStatusItem(statusItem)
+            self.statusItem = nil
+        }
+    }
+
+    @objc private func openFromStatusItem() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        reopenWorkspace?()
+    }
+
+    @objc private func settingsFromStatusItem() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        openSettings?()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { clearBadge() }
@@ -311,6 +359,7 @@ struct SpotApp: App {
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
                     notifications.reopenWorkspace = { openWindow(id: "workspace") }
+                    notifications.openSettings = { showSettings(.general) }
                 }
                 .onChange(of: quickShortcut) { _, data in quickTerminal.register(QuickTerminalShortcut.decode(data)) }
         }
@@ -357,6 +406,7 @@ struct SpotApp: App {
             .preferredColorScheme(appearance.colorScheme)
             .onAppear {
                 notifications.reopenWorkspace = { openWindow(id: "workspace") }
+                notifications.openSettings = { showSettings(.general) }
                 target.fontSize = fontSize
                 target.openSettings = showSettings
                 target.appUpdates = appUpdates
