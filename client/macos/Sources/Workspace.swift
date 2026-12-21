@@ -208,6 +208,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var reconnectFailures = 0
     @Published private(set) var reconnectError: String?
     @Published private(set) var localServerStatus: LocalServerStatus?
+    @Published private(set) var serverStopped = false
     @Published private(set) var serverStartupFailure: String?
     @Published private(set) var serverUpdateFailure: String?
     let remoteHosts: RemoteHosts
@@ -319,10 +320,37 @@ final class Workspace: ObservableObject {
         }
     }
 
+    var canStopLocalServer: Bool {
+        localServerStatus != nil && runtime.serverRoot != nil && currentRemoteHost == nil && !modifying
+    }
+
+    func stopLocalServer() {
+        guard canStopLocalServer else { return }
+        modifying = true
+        update(taking: { $0.close() }) { [weak self] _ in
+            guard let self else { return }
+            self.dismissFind()
+            self.tabs = []
+            self.selection = nil
+            self.currentSession = nil
+            self.activity = []
+            self.sessions = []
+            self.localServerStatus = nil
+            self.serverStopped = true
+        }
+    }
+
+    func startStoppedServer() {
+        guard serverStopped, !modifying else { return }
+        serverStopped = false
+        startSelectedServer(retry: true)
+    }
+
     private func performServerStartup(
         _ operation: @escaping (Runtime, @escaping (ControlConnection.Object) -> Void) throws -> Runtime.OpenedSession
     ) {
         modifying = true
+        serverStopped = false
         serverStartupFailure = nil
         update(taking: { runtime in
             let onEvent: (ControlConnection.Object) -> Void = { [weak self] event in

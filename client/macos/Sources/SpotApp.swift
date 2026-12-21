@@ -186,7 +186,9 @@ struct SpotApp: App {
                              useBundledServer: workspace.useBundledServer,
                              serverStartupFailure: workspace.serverStartupFailure,
                              updateServerChannel: { workspace.updateServerChannel($0) },
-                             serverUpdateFailure: workspace.serverUpdateFailure)
+                             serverUpdateFailure: workspace.serverUpdateFailure,
+                             stopServer: workspace.canStopLocalServer ? workspace.stopLocalServer : nil,
+                             startServer: workspace.serverStopped ? workspace.startStoppedServer : nil)
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
         }

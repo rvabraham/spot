@@ -353,7 +353,13 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if workspace.serverStartupFailure != nil {
+        if workspace.serverStopped {
+            ContentUnavailableView {
+                Label("Spot Server Stopped", systemImage: "server.rack")
+            } actions: {
+                Button("Start Server", action: workspace.startStoppedServer)
+            }
+        } else if workspace.serverStartupFailure != nil {
             ContentUnavailableView {
                 Label("Spot Server Failed", systemImage: "exclamationmark.triangle")
             } actions: {

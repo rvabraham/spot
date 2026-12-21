@@ -214,6 +214,35 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testStopLocalServerAllowsRestartingTheSamePrivateSession() throws {
+        let bundle = try appBundle()
+        let root = URL(fileURLWithPath: "/tmp/spot-stop-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(bundle: bundle, serverRoot: root)
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.canStopLocalServer }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let pid = try XCTUnwrap(workspace.localServerStatus?.pid)
+        workspace.stopLocalServer()
+        waitFor { workspace.serverStopped }
+        XCTAssertNil(workspace.localServerStatus)
+        XCTAssertNil(workspace.activePane)
+        XCTAssertFalse(workspace.canStopLocalServer)
+        workspace.startStoppedServer()
+        waitFor { workspace.canStopLocalServer }
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertNotEqual(workspace.localServerStatus?.pid, pid)
+        XCTAssertFalse(workspace.serverStopped)
+    }
+
+    @MainActor
     func testBundledServerStagesAndRestartsWithoutDiscardingSessions() throws {
         let bundle = try appBundle()
         let root = URL(fileURLWithPath: "/tmp/spot-upd-" + UUID().uuidString.prefix(8))

@@ -242,9 +242,12 @@ struct SpotSettingsView: View {
     var serverStartupFailure: String? = nil
     var updateServerChannel: ((ServerHelperCatalog.Channel) -> Void)? = nil
     var serverUpdateFailure: String? = nil
+    var stopServer: (() -> Void)? = nil
+    var startServer: (() -> Void)? = nil
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
     @State private var confirmBundledServer = false
+    @State private var confirmStopServer = false
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
@@ -340,6 +343,12 @@ struct SpotSettingsView: View {
             Button("Use Bundled Server", role: .destructive) { useBundledServer?() }
         } message: {
             Text("Restarting the server will stop running processes.")
+        }
+        .alert("Stop Spot Server?", isPresented: $confirmStopServer) {
+            Button("Cancel", role: .cancel) {}
+            Button("Stop Server", role: .destructive) { stopServer?() }
+        } message: {
+            Text("Stopping the server will stop running processes in all local sessions.")
         }
         .sheet(item: $hostEditor) { draft in
             RemoteHostEditor(draft: draft, save: remoteHosts.save)
@@ -479,7 +488,11 @@ struct SpotSettingsView: View {
     }
 
     private var serverDetailsButton: some View {
-        Button("Server details") { showServerDetails.toggle() }
+        Button { showServerDetails.toggle() } label: {
+            Image(systemName: "info.circle").font(.system(size: 11))
+        }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Server details")
             .disabled(serverStatus == nil)
             .popover(isPresented: $showServerDetails) {
                 if let serverStatus {
@@ -512,24 +525,39 @@ struct SpotSettingsView: View {
                         .background(iconColor(.server).gradient, in: Circle())
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Spot Server").font(.system(size: 13, weight: .semibold))
-                        Text(serverStatus == nil ? "Not connected" : "Running")
-                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Text(startServer != nil ? "Stopped" : serverStatus == nil ? "Not connected" : "Running")
+                                .font(.caption)
+                            if serverStatus != nil { serverDetailsButton }
+                        }
+                        .foregroundStyle(.secondary)
                     }
                     Spacer()
                     if serverStartupFailure != nil, useBundledServer != nil {
                         bundledServerButton
+                    } else if let startServer {
+                        Button("Start Server", action: startServer).buttonBorderShape(.capsule)
                     } else {
-                        serverDetailsButton
+                        Button("Stop Server…", role: .destructive) { confirmStopServer = true }
+                            .buttonBorderShape(.capsule)
+                            .disabled(stopServer == nil)
                     }
                 }
                 .frame(minHeight: 56)
             }
             section("Pair from Another Device") {
                 card {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Set Up Required").font(.system(size: 13, weight: .medium))
-                        Text("Sign in to Tailscale to get a remote address.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Set Up Required").font(.system(size: 13, weight: .medium))
+                            Text("Sign in to Tailscale to get a remote address.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Set Up…", systemImage: "qrcode") {}
+                            .buttonBorderShape(.capsule)
+                            .disabled(true)
+                            .accessibilityLabel("Set up Tailscale to pair a device")
                     }
                     .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
                 }
@@ -551,7 +579,25 @@ struct SpotSettingsView: View {
                 }
             }
             section("Tailscale") {
-                card { row("Tailscale") { Text("Not configured").foregroundStyle(.secondary) } }
+                card {
+                    HStack(spacing: 10) {
+                        Image(systemName: "circle.grid.3x3.fill")
+                            .frame(width: 32, height: 32)
+                            .background(.primary.opacity(0.08), in: Circle())
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Sign in to Tailscale").font(.system(size: 13, weight: .semibold))
+                            Text("Tailscale is unavailable on this server.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Sign In") {}
+                            .buttonBorderShape(.capsule)
+                            .disabled(true)
+                            .accessibilityLabel("Sign in to Tailscale")
+                    }
+                    .frame(minHeight: 56)
+                }
             }
             if updateServerChannel != nil || showBundledServerManagement {
                 section("Server Management") {
