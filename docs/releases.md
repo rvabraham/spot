@@ -102,11 +102,9 @@ for the Preview server lifecycle.
   lifecycle under its own namespace and data root, `~/Library/Application
   Support/spot`. The Stable helper started a detached process without that
   job when invoked directly from the terminal; the Stable app did use launchd.
-  Spot now defaults to API revision 57; native terminal snapshots require a
-  Ghostty-enabled build. Rex Preview writes snapshots on disk but did not
-  report a snapshot field in `server status --json`. The macOS Spot CLI
-  also omits it, without changing the snapshot implementation. The
-  unmanaged device-policy report matches Rex; Spot reads its system policy
+  Spot defaults to API revision 57. Neither macOS CLI reports a snapshot
+  field in `server status --json`. The unmanaged device-policy report
+  matches Rex; Spot reads its system policy
   file at `/Library/Application Support/spot/device-policy.jsonc` and a
   forced configuration-profile value, `SpotDevicePolicy` in
   `com.rvabraham.spot`. Set it to one string containing the entire JSONC
@@ -139,6 +137,35 @@ for the Preview server lifecycle.
   it. The app staged the 2429 bundled helper but left the existing 2426
   helper running at the same PID through `Current`. The full 2426 Preview
   DMG also verified against its own appcast enclosure signature.
+
+### Native terminal snapshots
+
+Build libghostty-vt from Ghostty `c50ec0bb5549bcca37d8ea6f078676fa99734ea8`
+using the instructions in `packaging/check-macos-ghostty.sh`. Set
+`PKG_CONFIG_PATH` to the installation's `lib/pkgconfig`, make its dylib
+available to the executable, and run `CGO_ENABLED=1 go -C server build
+-tags ghostty ./cmd/spot`. Without both cgo and the `ghostty` tag, Spot
+cannot save the native terminal screen.
+
+On Apple silicon, a Ghostty-enabled Spot server and Rex Preview produced
+byte-identical VT captures for an 80×24 terminal printing colored text,
+Unicode and a final marker before exit. Rex created
+`servers/<endpoint-hash>/snapshot/snapshot.db` with a WAL and
+`blocks/<block-id>/1/state.json` relative to the snapshot directory. The
+first block record appeared within three seconds while the process was
+still running; the same generation remained after process exit. A clean
+server stop left generation 2 and removed the WAL. The JSON contained
+the process working directory, terminal dimensions and theme. No separate
+Rex terminal screen payload was found for this session.
+
+Spot wrote `sessions.json` directly under the supplied state directory
+on clean server stop only. The block's base64 snapshot decodes to a
+`rex-clean-terminal-v1` JSON envelope containing a Ghostty `GHOSTSNP` v1
+screen, terminal output and cell dimensions. The pinned Ghostty decoder
+read the saved screen through FINISH. After restarting, Spot restored
+the screen and reran the command; Rex opened a shell without the prior
+output in this fixture. The save timing, disk layout and restart behavior
+are not yet at parity.
 
 ### Bundled helper handoff for the macOS client
 
@@ -181,5 +208,22 @@ updated `Current` helper made non-executable, Rex showed **Rex Server
 Failed** and offered **Start Again** and **Open Diagnostics…**. It did not
 switch to the retained helper. Restoring execute permission let **Start
 Again** start the same Preview version. This was a failed start after a
-completed update; fallback during an update and the atomic replacement
-order remain unverified. This branch does not change the app.
+completed update. The atomic replacement order and recovery from a failure
+after activation remain unverified.
+
+When Rex was killed during a download of Snapshot 1.1.0-snapshot.3557,
+the running Preview 1.1.0-preview.1 PID and `Current` were unchanged.
+After reopening Rex, Snapshot was still offered and the partial CFNetwork
+file remained outside `Versions`. In a second attempt, truncating the
+in-progress archive produced **Could not check for a server** and **The
+download doesn't match the release, so it was thrown away.** Rex removed
+that transfer file, left no staged Snapshot helper, kept Preview running
+and offered **Install…** again.
+
+The Spot client should keep downloads and unverified bundles out of
+`Current`, leave the old server running on transfer or verification
+failure, report the failure with a retry action, and remove the rejected
+artifact. The CLI's `install.sh --user` is a separate update path. An
+interrupted fixture download returned exit 1 and removed temporary
+staging, leaving both the installed and running versions unchanged.
+This does not exercise a Spot app-managed helper update.
