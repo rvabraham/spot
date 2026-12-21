@@ -317,7 +317,7 @@ final class PlatformRenderView: NSView {
                 surface?.themePalette = imported?.palette ?? []
             }
             let programBackground = surface?.programBackground
-            bg = programBackground ?? Self.tintedBackground(bg, tint: darkGlassTint)
+            bg = programBackground ?? renderBackground(theme: bg)
             colors.textOpacity = textOpacity
             let animating = try renderer.present(surface: surface, drawable: drawable,
                                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
@@ -340,6 +340,10 @@ final class PlatformRenderView: NSView {
             TerminalRenderDiagnostics.log("update failed: \(error)")
             setAccessibilityValue(error.localizedDescription)
         }
+    }
+
+    func renderBackground(theme: NSColor) -> NSColor {
+        Self.tintedBackground(theme, tint: darkGlassTint)
     }
 
     static func glassTint(scheme: ColorScheme, style: SettingsInterfaceStyle, focused: Bool) -> CGFloat {
