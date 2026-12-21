@@ -9,6 +9,11 @@ fi
 frameworks="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
 resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 mkdir -p "$frameworks" "$resources/bin"
+if [ -n "${SPOT_SERVER_HELPER_PUBLIC_KEY:-}" ]; then
+    printf '%s' "$SPOT_SERVER_HELPER_PUBLIC_KEY" > "$resources/server-helper-public-key"
+else
+    rm -f "$resources/server-helper-public-key"
+fi
 cp -L "$ghostty_lib" "$frameworks/libghostty-vt.1.dylib"
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$frameworks/libghostty-vt.1.dylib"
 

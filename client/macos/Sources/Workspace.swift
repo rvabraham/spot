@@ -209,6 +209,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var reconnectError: String?
     @Published private(set) var localServerStatus: LocalServerStatus?
     @Published private(set) var serverStartupFailure: String?
+    @Published private(set) var serverUpdateFailure: String?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     var openNewWindow: (() -> Void)?
@@ -485,7 +486,24 @@ final class Workspace: ObservableObject {
 
     func useBundledServer() {
         guard !modifying, currentRemoteHost == nil else { return }
+        serverUpdateFailure = nil
         performServerStartup { try $0.useBundledServer(onEvent: $1) }
+    }
+
+    func updateServerChannel(_ channel: ServerHelperCatalog.Channel, source: ServerHelperSource? = nil) {
+        guard !modifying, currentRemoteHost == nil, let versions = runtime.versions else { return }
+        modifying = true
+        serverUpdateFailure = nil
+        Task { @MainActor [weak self, runtime] in
+            do {
+                let source = try source ?? ServerHelperSource(bundle: runtime.bundle)
+                let staged = try await source.download(channel, to: versions)
+                self?.performServerStartup { try $0.switchServer(to: staged, onEvent: $1) }
+            } catch {
+                self?.modifying = false
+                self?.serverUpdateFailure = error.localizedDescription
+            }
+        }
     }
 
     func showSessionPicker() {
@@ -850,7 +868,7 @@ final class Workspace: ObservableObject {
             self.serverRoot = serverRoot
         }
 
-        private var versions: ServerVersions? {
+        var versions: ServerVersions? {
             serverRoot.map { ServerVersions(directory: $0.appendingPathComponent("Versions"),
                                             bundledHelper: ServerVersions.bundledHelper(in: bundle)) }
         }
@@ -879,10 +897,14 @@ final class Workspace: ObservableObject {
         }
 
         func useBundledServer(onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
+            guard let versions else { throw SpotError.message("The local bundled server is not available") }
+            return try switchServer(to: versions.stageBundled(), onEvent: onEvent)
+        }
+
+        func switchServer(to staged: String, onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
             guard let serverRoot, let versions, control === localControl else {
                 throw SpotError.message("The local bundled server is not available")
             }
-            let staged = try versions.stageBundled()
             return try versions.switchTo(staged, stop: {
                 close()
             }, start: {

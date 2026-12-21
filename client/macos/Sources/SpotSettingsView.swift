@@ -240,9 +240,12 @@ struct SpotSettingsView: View {
     var retryRemoteHost: ((SSHRemoteHost) -> Void)? = nil
     var useBundledServer: (() -> Void)? = nil
     var serverStartupFailure: String? = nil
+    var updateServerChannel: ((ServerHelperCatalog.Channel) -> Void)? = nil
+    var serverUpdateFailure: String? = nil
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
     @State private var confirmBundledServer = false
+    @State private var confirmServerChannel: ServerHelperCatalog.Channel?
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -491,6 +494,27 @@ struct SpotSettingsView: View {
                     .font(.caption)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 8)
+                    if updateServerChannel != nil {
+                        rule
+                        row("Server Channel") {
+                            Menu("Choose Channel…") {
+                                ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
+                                    Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
+                                }
+                            }
+                            .confirmationDialog("Restart Spot Server?", isPresented: Binding(
+                                get: { confirmServerChannel != nil },
+                                set: { if !$0 { confirmServerChannel = nil } }
+                            ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
+                                Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
+                            } message: { _ in
+                                Text("Restarting the server will stop running processes.")
+                            }
+                        }
+                        if let serverUpdateFailure {
+                            Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if useBundledServer != nil {
                         rule
                         row("Bundled with Spot") {

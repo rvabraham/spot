@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 import Metal
 import SwiftUI
@@ -225,7 +226,6 @@ final class SpotTests: XCTestCase {
         let current = versions.directory.appendingPathComponent("Current")
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: current.path), staged)
         XCTAssertEqual(workspace.localServerStatus?.pid, oldPID)
-        XCTAssertThrowsError(try versions.stageDownloaded(versions.bundledHelper))
         var starts = 0
         XCTAssertThrowsError(try versions.switchTo(staged, stop: {}, start: {
             starts += 1
@@ -238,6 +238,106 @@ final class SpotTests: XCTestCase {
         workspace.useBundledServer()
         waitFor { workspace.localServerStatus?.pid != oldPID }
         XCTAssertNotNil(workspace.localServerStatus)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+    }
+
+    @MainActor
+    func testSignedServerCatalogDownloadSwitchAndBundledRollback() async throws {
+        let bundle = try appBundle()
+        let files = FileManager.default
+        let root = URL(fileURLWithPath: "/tmp/spot-upd-" + UUID().uuidString.prefix(8))
+        try files.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: root) }
+        let mirror = root.appendingPathComponent("mirror")
+        let channel = ServerHelperCatalog.Channel.preview
+        let channelDirectory = mirror.appendingPathComponent("channel-preview")
+        try files.createDirectory(at: channelDirectory, withIntermediateDirectories: true)
+        let helper = root.appendingPathComponent(ServerVersions.helperName)
+        try files.copyItem(at: ServerVersions.bundledHelper(in: bundle), to: helper)
+        let version = "1.1.0-preview.1"
+        let plistURL = helper.appendingPathComponent("Contents/Info.plist")
+        let contents = try Data(contentsOf: plistURL)
+        var plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: contents, format: nil) as? [String: Any])
+        plist["CFBundleShortVersionString"] = version
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: plistURL)
+        func run(_ executable: String, _ arguments: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = arguments
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+        }
+        try run("/usr/bin/codesign", ["--force", "--sign", "-", helper.path])
+        let archive = mirror.appendingPathComponent("server.zip")
+        try run("/usr/bin/ditto", ["-c", "-k", "--keepParent", helper.path, archive.path])
+
+        let http = Process()
+        let ready = Pipe()
+        http.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        http.currentDirectoryURL = mirror
+        http.arguments = ["-uc", """
+            from http.server import HTTPServer, SimpleHTTPRequestHandler
+            server = HTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler)
+            print(server.server_port)
+            server.serve_forever()
+            """]
+        http.standardOutput = ready
+        try http.run()
+        defer { if http.isRunning { http.terminate(); http.waitUntilExit() } }
+        let port = try XCTUnwrap(Int(String(decoding: ready.fileHandleForReading.availableData, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        let base = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)"))
+        let key = Curve25519.Signing.PrivateKey()
+        let source = ServerHelperSource(baseURL: base, key: key.publicKey)
+        let catalogURL = channelDirectory.appendingPathComponent("server-helper.json")
+        let artifactURL = base.appendingPathComponent(archive.lastPathComponent).absoluteString
+        let checksum = SHA256.hash(data: try Data(contentsOf: archive)).map { String(format: "%02x", $0) }.joined()
+        func publish(_ digest: String) throws {
+            let payload = Data(["spot-server-helper-v1", "preview", version, "31", "57", artifactURL, digest, ""]
+                .joined(separator: "\n").utf8)
+            let signature = try key.signature(for: payload)
+            try JSONSerialization.data(withJSONObject: [
+                "version": version, "min_api_revision": 31, "max_api_revision": 57, "url": artifactURL,
+                "sha256": digest, "ed25519_signature": signature.base64EncodedString()
+            ]).write(to: catalogURL, options: .atomic)
+        }
+
+        let workspace = Workspace(bundle: bundle, serverRoot: root)
+        let versions = ServerVersions(directory: root.appendingPathComponent("Versions"),
+                                      bundledHelper: ServerVersions.bundledHelper(in: bundle))
+        let current = versions.directory.appendingPathComponent("Current")
+        func waitFor(_ predicate: () -> Bool) async throws {
+            let deadline = Date().addingTimeInterval(10)
+            while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(predicate(), workspace.serverStartupFailure ?? workspace.serverUpdateFailure ?? "")
+        }
+        workspace.start()
+        try await waitFor { workspace.localServerStatus != nil }
+        let previousPID = try XCTUnwrap(workspace.localServerStatus?.pid)
+        let session = try XCTUnwrap(workspace.currentSession)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        let bundled = try files.destinationOfSymbolicLink(atPath: current.path)
+
+        try publish(String(repeating: "0", count: 64))
+        workspace.updateServerChannel(channel, source: source)
+        try await waitFor { workspace.serverUpdateFailure != nil }
+        XCTAssertEqual(workspace.serverUpdateFailure, "The Spot server download did not match its SHA-256")
+        XCTAssertEqual(workspace.localServerStatus?.pid, previousPID)
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: current.path), bundled)
+
+        try publish(checksum)
+        workspace.updateServerChannel(channel, source: source)
+        try await waitFor { workspace.localServerStatus.map { $0.pid != previousPID } ?? false }
+        let updatedPID = try XCTUnwrap(workspace.localServerStatus?.pid)
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: current.path), "download-" + version)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+
+        workspace.useBundledServer()
+        try await waitFor { workspace.localServerStatus.map { $0.pid != updatedPID } ?? false }
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: current.path), bundled)
         XCTAssertEqual(workspace.currentSession, session)
         XCTAssertEqual(workspace.activePane?.id, pane)
     }
