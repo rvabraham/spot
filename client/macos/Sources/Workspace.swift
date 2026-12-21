@@ -1842,6 +1842,10 @@ final class Workspace: ObservableObject {
                 options["shell"] = "none"
                 options["command"] = command
             }
+            if let folder = UserDefaults.standard.string(forKey: WorkspacePreference.defaultTerminalFolder),
+               folder.hasPrefix("/") {
+                options["cwd"] = folder
+            }
             if let source, let process = try? request("com.superlogical.terminal.process", ["block_id": source, "args": [:]]) {
                 for key in ["foreground", "child"] {
                     let info = process[key] as? [String: Any]

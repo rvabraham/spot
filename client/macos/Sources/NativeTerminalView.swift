@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Metal
 import QuartzCore
 import SwiftUI
@@ -58,6 +59,10 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(TerminalOptionKey.preferenceKey) private var optionKey = TerminalOptionKey.automatic
+    @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
+    @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
+    @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothResizing = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
@@ -84,6 +89,9 @@ struct NativeTerminalView: NSViewRepresentable {
                                  baseItalic: baseItalic, weight: fontWeight)
         view.lineHeight = lineHeight
         view.optionKey = optionKey
+        view.cursorBlinkSpeed = cursorBlinkSpeed
+        view.cursorThickness = cursorThickness
+        view.smoothResizing = smoothResizing && !reduceMotion
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.extendCellBackgroundsIntoPadding = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
@@ -104,23 +112,42 @@ enum TerminalOptionKey: String, CaseIterable {
     static let preferenceKey = "Workspace.terminalOptionKeyBehavior"
     case automatic
     case sendsAlt = "sends-alt"
+    case specialKeys = "special-keys"
 
     func text(for event: NSEvent) -> String? {
         let option = event.modifierFlags.contains(.option)
-        return text(characters: event.characters, option: option,
+        let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+        let id = source.flatMap { TISGetInputSourceProperty($0, kTISPropertyInputSourceID) }
+            .map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String }
+        return text(characters: event.characters, option: option, layoutID: id,
                     withoutOption: option ? event.characters(byApplyingModifiers: event.modifierFlags.subtracting(.option)) : nil)
     }
 
-    func text(characters: String?, option: Bool, withoutOption: String?) -> String? {
-        guard self == .sendsAlt, option, let withoutOption, !withoutOption.isEmpty else { return characters }
+    func text(characters: String?, option: Bool, layoutID: String? = nil, withoutOption: String?) -> String? {
+        let usLayout = ["com.apple.keylayout.US", "com.apple.keylayout.ABC"].contains(layoutID ?? "")
+        guard option, self == .sendsAlt || (self == .automatic && usLayout),
+              let withoutOption, !withoutOption.isEmpty else { return characters }
         return "\u{1b}" + withoutOption
     }
 }
 
+enum TerminalCursorBlinkSpeed: String, CaseIterable {
+    static let preferenceKey = "Workspace.terminalCursorBlinkSpeed"
+    case slow = "Slow", normal = "Normal", fast = "Fast"
+
+    var delayScale: TimeInterval {
+        switch self {
+        case .slow: 1.5
+        case .normal: 1
+        case .fast: 0.65
+        }
+    }
+}
+
 final class PlatformRenderView: NSView {
-    static func cursorBlinkDelay(blinking: Bool, visible: Bool) -> TimeInterval? {
+    static func cursorBlinkDelay(blinking: Bool, visible: Bool, speed: TerminalCursorBlinkSpeed = .normal) -> TimeInterval? {
         guard blinking else { return nil }
-        return visible ? 0.570 : 0.563
+        return (visible ? 0.570 : 0.563) * speed.delayScale
     }
     var surface: TerminalSurface?
     var fontSize: CGFloat = 12
@@ -140,6 +167,11 @@ final class PlatformRenderView: NSView {
     var fontOptions = TerminalFontOptions(fontName: TerminalFontOptions.defaultFace)
     var lineHeight = 100.0
     var optionKey = TerminalOptionKey.automatic
+    var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal {
+        didSet { if cursorBlinkSpeed != oldValue { resetCursorBlink() } }
+    }
+    var cursorThickness = 1.0
+    var smoothResizing = true
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var resize: (([String: Int]) -> Void)?
@@ -212,7 +244,8 @@ final class PlatformRenderView: NSView {
     @objc private func windowFocusChanged(_ notification: Notification) { requestRender() }
 
     private func updateCursorTimer(blinking: Bool) {
-        if cursorTimer == nil, let delay = Self.cursorBlinkDelay(blinking: blinking, visible: cursorBlinkVisible) {
+        if cursorTimer == nil, let delay = Self.cursorBlinkDelay(blinking: blinking, visible: cursorBlinkVisible,
+                                                                 speed: cursorBlinkSpeed) {
             let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
                 guard let self else { return }
                 self.cursorTimer = nil
@@ -334,6 +367,7 @@ final class PlatformRenderView: NSView {
                                                 foreground: fg, background: bg,
                                                 transparentBackground: showsBackdrop && programBackground == nil,
                                                 extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
+                                                smoothResizing: smoothResizing, cursorThickness: cursorThickness,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions, colorOptions: colors,
                                                 observeDrawable: observeDrawable)

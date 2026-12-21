@@ -354,7 +354,12 @@ struct SpotApp: App {
                              stopServer: workspace.canStopLocalServer ? workspace.stopLocalServer : nil,
                              startServer: workspace.serverStopped ? workspace.startStoppedServer : nil,
                              setClientLabel: workspace.currentSession != nil ? workspace.setClientLabel : nil,
-                             copyVersionInfo: { workspace.perform("client.version.copy") }, appUpdates: appUpdates)
+                             copyVersionInfo: { workspace.perform("client.version.copy") }, appUpdates: appUpdates,
+                             deliverTailscaleNotification: { event, body in
+                                 notifications.deliver("tailscale", .init(title: event.title, body: body) {
+                                     showSettings(.server)
+                                 })
+                             })
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {

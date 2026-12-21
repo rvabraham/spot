@@ -17,6 +17,13 @@ struct TailscaleCLI: Sendable {
 
         var isRunning: Bool { BackendState == "Running" }
         var address: String? { SelfDevice?.DNSName?.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+        var notification: TailscaleNotification? {
+            switch BackendState {
+            case "NeedsMachineAuth": .deviceApproval
+            case "NeedsLogin": .signIn
+            default: nil
+            }
+        }
 
         func signInURL(controlServer: URL?) -> URL? {
             guard let AuthURL, let url = URL(string: AuthURL), let host = url.host?.lowercased(),
@@ -73,7 +80,7 @@ struct TailscaleCLI: Sendable {
     func signIn(arguments: [String]) throws -> Status {
         let (_, exitCode) = try run(arguments)
         let state = try status()
-        guard exitCode == 0 || state.isRunning || state.AuthURL?.isEmpty == false else {
+        guard exitCode == 0 || state.isRunning || state.notification == .deviceApproval || state.AuthURL?.isEmpty == false else {
             throw SpotError.message("Tailscale couldn’t connect. Open Tailscale to check its status and try again.")
         }
         return state

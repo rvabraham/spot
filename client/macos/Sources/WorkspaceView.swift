@@ -22,6 +22,7 @@ struct WorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(NotificationPreference.animateBlockedTabs) private var animateBlockedTabs = true
     @AppStorage(WorkspacePreference.tabIconCount) private var tabIconCount = 3
     @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
     @AppStorage(ActivityNotificationEvent.working.key(.tabs)) private var showsWorking = true
@@ -730,6 +731,9 @@ struct WorkspaceView: View {
                         ProgressView(value: Double(progress), total: 100)
                             .frame(width: 30)
                             .accessibilityLabel(status.tabStatus)
+                    } else if status.state == "blocked" {
+                        BlockedTabBadge(message: status.message ?? status.tabStatus,
+                                        animates: animateBlockedTabs && !reduceMotion)
                     } else {
                         Image(systemName: "waveform").accessibilityLabel(status.tabStatus)
                     }
@@ -795,6 +799,41 @@ struct WorkspaceView: View {
             .disabled(workspace.tabDestinations.isEmpty)
             Divider()
             Button("Close Tab", systemImage: "xmark") { workspace.closeTab(tab.id) }
+        }
+    }
+
+    private struct BlockedTabBadge: View {
+        let message: String
+        let animates: Bool
+        @State private var start = Date()
+
+        var body: some View {
+            Group {
+                if animates {
+                    TimelineView(.animation) { timeline in
+                        let elapsed = max(0, timeline.date.timeIntervalSince(start))
+                        let bounce = min(1, elapsed.truncatingRemainder(dividingBy: 1.6) * 2)
+                        let width = (message as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10)]).width
+                        let phase = max(0, elapsed - 1) * 24
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .offset(y: -3 * sin(bounce * .pi))
+                            Text(message)
+                                .font(.system(size: 10))
+                                .fixedSize()
+                                .offset(x: -(phase.truncatingRemainder(dividingBy: width + 64)))
+                                .frame(width: 60, alignment: .leading)
+                                .clipped()
+                        }
+                    }
+                    .onAppear { start = Date() }
+                } else {
+                    Image(systemName: "exclamationmark.circle.fill")
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Waiting for you")
+            .accessibilityValue(message)
         }
     }
 

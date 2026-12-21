@@ -655,6 +655,10 @@ final class SpotTests: HelperOwningTestCase {
 
     func testOptionFEncodingDependsOnTerminalOptionMode() {
         XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f"), "ƒ")
+        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true,
+                                                       layoutID: "com.apple.keylayout.ABC", withoutOption: "f"), "\u{1b}f")
+        XCTAssertEqual(TerminalOptionKey.specialKeys.text(characters: "ƒ", option: true,
+                                                         layoutID: "com.apple.keylayout.ABC", withoutOption: "f"), "ƒ")
         XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "ƒ", option: true, withoutOption: "f"), "\u{1b}f")
         XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "f", option: false, withoutOption: nil), "f")
     }
@@ -663,6 +667,8 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true), 0.570)
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false), 0.563)
         XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true))
+        XCTAssertGreaterThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .slow) ?? 0, 0.570)
+        XCTAssertLessThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .fast) ?? 1, 0.570)
     }
 
     func testInitiallyUnboundShortcutCanBeRecordedAndDispatched() throws {

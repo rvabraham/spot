@@ -480,6 +480,9 @@ enum WorkspacePreference {
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
+    static let cursorThickness = "Workspace.cursorThickness"
+    static let smoothTerminalResizing = "Workspace.smoothTerminalResizing"
+    static let defaultTerminalFolder = "Workspace.defaultTerminalFolder"
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
     static let darkTheme = "Workspace.darkThemeID"
     static let lightTheme = "Workspace.lightThemeID"
@@ -630,6 +633,7 @@ struct SpotSettingsView: View {
     var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
     var copyVersionInfo: (() -> Void)? = nil
     var appUpdates: AppUpdates? = nil
+    var deliverTailscaleNotification: ((TailscaleNotification, String) -> Void)? = nil
     @State private var appUpdateAutomationVisible = false
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginItemMessage: String?
@@ -647,6 +651,7 @@ struct SpotSettingsView: View {
     @State private var tailscaleStatus: TailscaleCLI.Status?
     @State private var tailscaleBusy = false
     @State private var tailscaleError: String?
+    @State private var lastTailscaleNotification: TailscaleNotification?
     @State private var confirmBundledServer = false
     @State private var confirmStopServer = false
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
@@ -682,12 +687,21 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
     @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
     @AppStorage(NotificationPreference.terminalAlerts) private var terminalAlerts = true
+    @AppStorage(NotificationPreference.animateBlockedTabs) private var animateBlockedTabs = true
+    @AppStorage(TailscaleNotification.signIn.preferenceKey) private var tailscaleSignInAlerts = true
+    @AppStorage(TailscaleNotification.deviceApproval.preferenceKey) private var tailscaleApprovalAlerts = true
+    @AppStorage(TailscaleNotification.failure.preferenceKey) private var tailscaleFailureAlerts = true
     @AppStorage(NotificationPreference.activityAlerts) private var activityAlerts = true
     @AppStorage(NotificationPreference.badge) private var notificationBadge = true
     @AppStorage(NotificationPreference.sound) private var notificationSound = true
     @AppStorage(NotificationPreference.volume) private var notificationVolume = 0.5
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
+    @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
+    @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
+    @AppStorage(TerminalOptionKey.preferenceKey) private var terminalOptionKey = TerminalOptionKey.automatic
+    @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothTerminalResizing = true
+    @AppStorage(WorkspacePreference.defaultTerminalFolder) private var defaultTerminalFolder = ""
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
@@ -1039,16 +1053,20 @@ struct SpotSettingsView: View {
         tailscaleCLI = TailscaleCLI.detect()
         guard let cli = tailscaleCLI else {
             tailscaleStatus = nil
+            lastTailscaleNotification = nil
             return
         }
         tailscaleBusy = true
         Task { @MainActor in
             defer { tailscaleBusy = false }
             do {
-                tailscaleStatus = try await Task.detached { try cli.status() }.value
+                let status = try await Task.detached { try cli.status() }.value
+                updateTailscaleStatus(status)
             } catch {
                 tailscaleStatus = nil
-                tailscaleError = "Open Tailscale on this Mac, then try again."
+                let message = "Open Tailscale on this Mac, then try again."
+                tailscaleError = message
+                notifyTailscale(.failure, message)
             }
         }
     }
@@ -1068,8 +1086,10 @@ struct SpotSettingsView: View {
             defer { tailscaleBusy = false }
             do {
                 let status = try await Task.detached { try cli.signIn(arguments: arguments) }.value
-                tailscaleStatus = status
-                if !status.isRunning {
+                updateTailscaleStatus(status)
+                if status.notification == .deviceApproval {
+                    tailscaleError = "Ask a tailnet admin to approve this device."
+                } else if !status.isRunning {
                     if let url = status.signInURL(controlServer: options.controlURL), NSWorkspace.shared.open(url) {
                         tailscaleError = "Complete sign-in in your browser, then return to Spot."
                     } else {
@@ -1077,9 +1097,26 @@ struct SpotSettingsView: View {
                     }
                 }
             } catch {
-                tailscaleError = "Tailscale couldn’t connect. Open Tailscale to check its status and try again."
+                let message = "Tailscale couldn’t connect. Open Tailscale to check its status and try again."
+                tailscaleError = message
+                notifyTailscale(.failure, message)
             }
         }
+    }
+
+    private func updateTailscaleStatus(_ status: TailscaleCLI.Status) {
+        tailscaleStatus = status
+        switch status.notification {
+        case .signIn: notifyTailscale(.signIn, "Sign in to Tailscale to reconnect this Mac.")
+        case .deviceApproval: notifyTailscale(.deviceApproval, "Ask a tailnet admin to approve this device.")
+        case .failure, nil: lastTailscaleNotification = nil
+        }
+    }
+
+    private func notifyTailscale(_ event: TailscaleNotification, _ message: String) {
+        guard event.isEnabled(), lastTailscaleNotification != event else { return }
+        lastTailscaleNotification = event
+        deliverTailscaleNotification?(event, message)
     }
 
     @ViewBuilder private var detail: some View {
@@ -1705,6 +1742,18 @@ struct SpotSettingsView: View {
                         .labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 209)
                     }
                     rule
+                    row("Blink speed") {
+                        roundPopUp("Blink speed", Binding(
+                            get: { cursorBlinkSpeed.rawValue },
+                            set: { if let speed = TerminalCursorBlinkSpeed(rawValue: $0) { cursorBlinkSpeed = speed } }
+                        ), TerminalCursorBlinkSpeed.allCases.map { ($0.rawValue, $0.rawValue) }, width: 92)
+                    }
+                    rule
+                    row("Adjust thickness") {
+                        Slider(value: $cursorThickness, in: 0.5...4, step: 0.25) { Text("Adjust thickness") }
+                            .labelsHidden().frame(width: 160)
+                    }
+                    rule
                     toggleRow("Force style", value: $forceCursorShape,
                               subtitle: "Ignore program requests to change cursor shape.")
                     rule
@@ -1722,6 +1771,43 @@ struct SpotSettingsView: View {
                         .labelsHidden().frame(width: 120)
                     }
                 }
+            }
+            section("Keyboard") {
+                card {
+                    row("Option key") {
+                        roundPopUp("Option key", Binding(
+                            get: { terminalOptionKey.rawValue },
+                            set: { if let mode = TerminalOptionKey(rawValue: $0) { terminalOptionKey = mode } }
+                        ), [("Automatic (by keyboard layout)", TerminalOptionKey.automatic.rawValue),
+                            ("Sends Alt", TerminalOptionKey.sendsAlt.rawValue),
+                            ("Types special keys", TerminalOptionKey.specialKeys.rawValue)], width: 238)
+                    }
+                }
+                terminalSettingsFootnote("Automatic sends Alt on U.S. layouts and types special keys elsewhere. Applies to all terminals on this Mac, including remote hosts.")
+            }
+            section("Resizing") {
+                card {
+                    toggleRow("Smooth terminal resizing", value: $smoothTerminalResizing)
+                }
+            }
+            section("New Sessions") {
+                card {
+                    row("Default folder") {
+                        Button(defaultTerminalFolder.isEmpty ? "Home folder" : URL(fileURLWithPath: defaultTerminalFolder).lastPathComponent) {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = false
+                            panel.canChooseDirectories = true
+                            panel.prompt = "Choose"
+                            if panel.runModal() == .OK, let url = panel.url { defaultTerminalFolder = url.path }
+                        }
+                        .accessibilityLabel("Default folder for new sessions")
+                        if !defaultTerminalFolder.isEmpty {
+                            Button("Reset") { defaultTerminalFolder = "" }
+                                .accessibilityLabel("Reset default folder to home folder")
+                        }
+                    }
+                }
+                terminalSettingsFootnote("New tabs and splits start in the source pane’s folder. A folder that doesn’t exist on a host, such as a remote one, falls back to that host’s home folder.")
             }
             section("Shell") {
                 card {
@@ -1913,6 +1999,10 @@ struct SpotSettingsView: View {
                 }
                 card {
                     toggleRow("Include idle processes in activity", value: $showsIdle)
+                    rule
+                    toggleRow("Animate blocked tabs", value: $animateBlockedTabs,
+                              subtitle: "Bounce the icon and scroll the message. The badge always shows.",
+                              minHeight: 54, prominentSubtitle: true)
                 }
             }
             section("System Notifications") {
@@ -1920,6 +2010,12 @@ struct SpotSettingsView: View {
                     toggleRow("Terminal notifications", value: $terminalAlerts,
                               subtitle: "Allow terminal programs to send system notifications.",
                               minHeight: 45, prominentSubtitle: true)
+                    rule
+                    toggleRow("Tailscale sign-in", value: $tailscaleSignInAlerts)
+                    rule
+                    toggleRow("Tailscale device approval", value: $tailscaleApprovalAlerts)
+                    rule
+                    toggleRow("Tailscale failures", value: $tailscaleFailureAlerts)
                 }
             }
         case .developer:
@@ -2598,7 +2694,8 @@ struct SpotSettingsView: View {
             Text("~/spot ❯").padding(.trailing, 5)
             Rectangle()
                 .fill(Color.accentColor)
-                .frame(width: cursorShape == .bar ? 2 : 8, height: cursorShape == .underline ? 2 : 14)
+                .frame(width: cursorShape == .bar ? 2 * cursorThickness : 8,
+                       height: cursorShape == .underline ? 2 * cursorThickness : 14)
         }
         .font(.system(size: fontSize, design: .monospaced))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2608,6 +2705,12 @@ struct SpotSettingsView: View {
         .padding(.top, 5)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Cursor preview: the selected cursor at a terminal prompt")
+    }
+
+    private func terminalSettingsFootnote(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(settingsFootnoteColor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
     }
 
     private var advancedFontSettings: some View {

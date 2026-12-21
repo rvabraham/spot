@@ -124,11 +124,13 @@ final class TerminalMetalRenderer {
                  origin: CGPoint, foreground: NSColor, background: NSColor,
                  transparentBackground: Bool = false,
                  extendCellBackgroundsIntoPadding: Bool = false,
+                 smoothResizing: Bool = true, cursorThickness: Double = 1,
                  focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init(),
                  colorOptions: TerminalColorOptions = .init(),
                  observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)? = nil) throws -> Bool {
         let target = drawable.texture
         let now = CACurrentMediaTime()
+        if !smoothResizing { previousScene = nil }
         if liveScene?.width != target.width || liveScene?.height != target.height {
             let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: target.pixelFormat,
                                                                          width: target.width, height: target.height,
@@ -138,7 +140,7 @@ final class TerminalMetalRenderer {
             guard let next = device.makeTexture(descriptor: description) else {
                 throw SpotError.message("Could not allocate the live terminal scene")
             }
-            if let liveScene { previousScene = (liveScene, now) }
+            if smoothResizing, let liveScene { previousScene = (liveScene, now) }
             liveScene = next
             comet = CursorComet()
         }
@@ -152,7 +154,7 @@ final class TerminalMetalRenderer {
                                  origin: origin, foreground: foreground, background: background,
                                  focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions,
                                  clearColor: clear, extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
-                                 colorOptions: colorOptions)
+                                 cursorThickness: cursorThickness, colorOptions: colorOptions)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -184,6 +186,7 @@ final class TerminalMetalRenderer {
                         focused: Bool, blinkVisible: Bool, cursorComet: [CursorComet.Segment],
                         fontOptions: TerminalFontOptions = .init(),
                         clearColor: SIMD4<Float>? = nil, extendCellBackgroundsIntoPadding: Bool = false,
+                        cursorThickness: Double = 1,
                         colorOptions: TerminalColorOptions) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
@@ -279,15 +282,18 @@ final class TerminalMetalRenderer {
                 cells.append(CellBackground(bounds: SIMD4(x, y, width, height), color: tint))
             }
             func append(_ rect: SIMD4<Float>) { cells.append(CellBackground(bounds: rect, color: color)) }
+            let thickness = min(4, max(0.5, Float(cursorThickness))) * 2
             switch cursorStyle {
             case GHOSTTY_CURSOR_STYLE_BLOCK: append(rect)
-            case GHOSTTY_CURSOR_STYLE_UNDERLINE: append(SIMD4(rect.x, rect.y + rect.w - 2, rect.z, 2))
+            case GHOSTTY_CURSOR_STYLE_UNDERLINE:
+                let height = min(rect.w, thickness)
+                append(SIMD4(rect.x, rect.y + rect.w - height, rect.z, height))
             case GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
                 append(SIMD4(rect.x, rect.y, rect.z, 1))
                 append(SIMD4(rect.x, rect.y + rect.w - 1, rect.z, 1))
                 append(SIMD4(rect.x, rect.y, 1, rect.w))
                 append(SIMD4(rect.x + rect.z - 1, rect.y, 1, rect.w))
-            default: append(SIMD4(rect.x, rect.y, 2, rect.w))
+            default: append(SIMD4(rect.x, rect.y, min(rect.z, thickness), rect.w))
             }
         }
         var glyphIndex = 0
