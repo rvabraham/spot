@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/netapi/control"
 	"github.com/rvabraham/spot/server/internal/server"
 )
@@ -29,9 +30,11 @@ const PreviewRevision = 57
 const maxControlBytes = 1 << 20
 
 func isLocalControl(ctx context.Context) bool {
+	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok && (p.Kind == "anonymous" || p.Kind == "tailscale") {
+		return false
+	}
 	addr, _ := ctx.Value(http.LocalAddrContextKey).(net.Addr)
-	_, ok := addr.(*net.UnixAddr)
-	return ok
+	return addr != nil && (addr.Network() == "unix" || addr.Network() == "pipe")
 }
 
 type ControlMessage struct {
@@ -178,10 +181,22 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 		revision = Revision
 	}
 	var hello ControlMessage
-	if err := json.Unmarshal(data, &hello); err != nil || hello.Type != "hello" || hello.APIRevision == nil || *hello.APIRevision < 0 ||
-		uint64(*hello.APIRevision) > uint64(^uint32(0)) ||
-		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > min(*hello.APIRevision, revision))) {
+	if err := json.Unmarshal(data, &hello); err != nil || hello.Type != "hello" {
 		return ctx, control.Welcome{}, control.InvalidHello()
+	}
+	if hello.APIRevision == nil {
+		zero := 0
+		hello.APIRevision = &zero
+	}
+	if *hello.APIRevision < 0 ||
+		uint64(*hello.APIRevision) > uint64(^uint32(0)) ||
+		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > *hello.APIRevision)) {
+		return ctx, control.Welcome{}, control.InvalidHello()
+	}
+	if hello.APIMinRevision != nil && *hello.APIMinRevision > revision {
+		return ctx, control.Welcome{}, &control.RefusedError{Reason: fmt.Sprintf(
+			"no common API revision: server speaks 0 to %d, client needs %d to %d; update the server",
+			revision, *hello.APIMinRevision, *hello.APIRevision)}
 	}
 	negotiated := min(*hello.APIRevision, revision)
 	message := ControlMessage{Type: "welcome", Protocol: ControlProtocol, ServerRevision: &revision, Features: h.Features, Limits: map[string]int{"max_message_bytes": maxControlBytes}}
@@ -214,6 +229,9 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 			// ? Fixture IDs are connection-scoped; this token does not support reconnect.
 			message.Client = &welcomeClient{ID: scope.id, Token: scope.token}
 		}
+	}
+	if negotiated == 0 {
+		message.APIRevision = nil
 	}
 	var err error
 	welcome.Data, err = json.Marshal(message)
@@ -396,8 +414,19 @@ func OpenControl(ctx context.Context, url string, headers http.Header, revisions
 }
 
 func openControl(ctx context.Context, url string, options *websocket.DialOptions, revisions ...int) (*ControlClient, error) {
-	conn, _, err := websocket.Dial(ctx, url, options)
+	conn, resp, err := websocket.Dial(ctx, url, options)
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusForbidden && resp.Header.Get("Content-Type") == "application/json" {
+				var refusal struct {
+					Error string `json:"error"`
+				}
+				if json.NewDecoder(resp.Body).Decode(&refusal) == nil && refusal.Error != "" {
+					return nil, &controlHandshakeRefusal{reason: refusal.Error, err: err}
+				}
+			}
+		}
 		return nil, err
 	}
 	ok := false
@@ -415,11 +444,11 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 		revision = revisions[0]
 	}
 	if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &revision}); err != nil {
-		return nil, err
+		return nil, controlHandshakeError(err)
 	}
 	welcome, err := readControl(ctx, conn)
 	if err != nil {
-		return nil, err
+		return nil, controlHandshakeError(err)
 	}
 	if welcome.Type != "welcome" || welcome.Protocol != ControlProtocol {
 		return nil, errors.New("invalid welcome")
@@ -428,12 +457,35 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 	return &ControlClient{conn: conn, writeLimit: welcome.Limits["max_message_bytes"], features: welcome.Features}, nil
 }
 
+func controlHandshakeError(err error) error {
+	var closeErr websocket.CloseError
+	if errors.As(err, &closeErr) && closeErr.Code == websocket.StatusPolicyViolation {
+		return &controlHandshakeRefusal{reason: closeErr.Reason, err: err}
+	}
+	return err
+}
+
+type controlHandshakeRefusal struct {
+	reason string
+	err    error
+}
+
+func (e *controlHandshakeRefusal) Error() string {
+	return "Error: server refused the connection: " + e.reason
+}
+
+func (e *controlHandshakeRefusal) Unwrap() error { return e.err }
+
 func CallUnix(ctx context.Context, socket, method string, payload json.RawMessage) (json.RawMessage, error) {
 	return CallUnixAttached(ctx, socket, "", method, payload)
 }
 
 func CallUnixAttached(ctx context.Context, socket, session, method string, payload json.RawMessage) (json.RawMessage, error) {
-	client, err := OpenUnixControl(ctx, socket)
+	return CallLocalAttached(ctx, localendpoint.Endpoint{Network: "unix", Address: socket}, session, method, payload)
+}
+
+func CallLocalAttached(ctx context.Context, endpoint localendpoint.Endpoint, session, method string, payload json.RawMessage) (json.RawMessage, error) {
+	client, err := OpenLocalControl(ctx, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -441,20 +493,24 @@ func CallUnixAttached(ctx context.Context, socket, session, method string, paylo
 	return client.callAttached(ctx, session, method, payload)
 }
 
-func unixHTTPClient(socket string) *http.Client {
+func localHTTPClient(endpoint localendpoint.Endpoint) *http.Client {
 	transport := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			return endpoint.Dial(ctx)
 		},
 	}
 	return &http.Client{Transport: transport}
 }
 
 func OpenUnixControl(ctx context.Context, socket string, revisions ...int) (*ControlClient, error) {
+	return OpenLocalControl(ctx, localendpoint.Endpoint{Network: "unix", Address: socket}, revisions...)
+}
+
+func OpenLocalControl(ctx context.Context, local localendpoint.Endpoint, revisions ...int) (*ControlClient, error) {
 	endpoint := (&url.URL{Scheme: "ws", Host: "localhost", Path: "/api/control"}).String()
 	return openControl(ctx, endpoint, &websocket.DialOptions{
-		HTTPClient:      unixHTTPClient(socket),
+		HTTPClient:      localHTTPClient(local),
 		Subprotocols:    []string{ControlProtocol},
 		CompressionMode: websocket.CompressionNoContextTakeover,
 	}, revisions...)

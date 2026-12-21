@@ -1,0 +1,6 @@
+auth      required  pam_deny.so
+password  required  pam_deny.so
+account   required  pam_nologin.so
+account   include   common-account
+session   optional  pam_loginuid.so
+session   include   common-session

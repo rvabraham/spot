@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 )
@@ -32,7 +32,7 @@ func (s Spec) normalized() (Spec, error) {
 	if s.Destination == "" || strings.HasPrefix(s.Destination, "-") || strings.ContainsAny(s.Destination, "\x00\r\n\t ") {
 		return Spec{}, errors.New("invalid SSH destination")
 	}
-	if !filepath.IsAbs(s.RemoteSocket) || strings.ContainsAny(s.RemoteSocket, ":\x00\r\n") {
+	if !path.IsAbs(s.RemoteSocket) || strings.ContainsAny(s.RemoteSocket, ":\x00\r\n") {
 		return Spec{}, errors.New("remote socket must be an absolute socket path without colons")
 	}
 	if s.SSHPath == "" {

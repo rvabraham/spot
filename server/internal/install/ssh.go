@@ -15,12 +15,14 @@ import (
 	"github.com/rvabraham/spot/server/internal/sshtunnel"
 )
 
-const hostProbe = `printf "os=%s\n" "$(uname -s)"; printf "uid=%s\n" "$(id -u)"; printf "user=%s\n" "$(id -un)"; printf "sudo=%s\n" "$(command -v sudo)"; printf "spot=%s\n" "$(command -v spot)"; printf "systemctl=%s\n" "$(command -v systemctl)"; u="$HOME/.local/bin/spot"; [ -x "$u" ] && printf "user_spot=%s\n" "$u"; true`
+const hostProbe = `printf "os=%s\n" "$(uname -s)"; printf "uid=%s\n" "$(id -u)"; printf "user=%s\n" "$(id -un)"; printf "sudo=%s\n" "$(command -v sudo)"; if [ -x /usr/bin/spot ]; then printf 'spot=/usr/bin/spot\n'; else printf "spot=%s\n" "$(command -v spot)"; fi; printf "systemctl=%s\n" "$(command -v systemctl)"; u="$HOME/.local/bin/spot"; [ -x "$u" ] && printf "user_spot=%s\n" "$u"; true`
 
 type SSHRunner struct {
-	SSHPath string
-	Options []string
-	Verify  func(context.Context, string, string, bool) (*RemoteServer, error)
+	SSHPath        string
+	Options        []string
+	ReleaseBaseURL string
+	PagesBaseURL   string
+	Verify         func(context.Context, string, string, bool) (*RemoteServer, error)
 }
 
 func quoteArg(arg string) string { return sshtunnel.QuoteArg(arg) }
@@ -119,7 +121,7 @@ func (r SSHRunner) installPackage(ctx context.Context, host string, info HostInf
 		defer cancel()
 		err = errors.Join(err, r.removeStaged(cleanup, host, staged))
 	}()
-	return r.runInstaller(ctx, host, Package, channel, nil, log, append(args, "sh", staged))
+	return r.runInstaller(ctx, host, Package, channel, nil, log, append(args, "sh", staged, "--package"))
 }
 
 // ? Clean in-memory equivalent of the native local-file upload.
@@ -142,6 +144,12 @@ func (r SSHRunner) removeStaged(ctx context.Context, host, staged string) error 
 }
 
 func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method, channel string, input io.Reader, log io.Writer, args []string) (string, json.RawMessage, error) {
+	if r.ReleaseBaseURL != "" {
+		args = append(args, "--release-base", r.ReleaseBaseURL)
+	}
+	if r.PagesBaseURL != "" {
+		args = append(args, "--pages-base", r.PagesBaseURL)
+	}
 	if channel != "" {
 		args = append(args, "--channel", channel)
 	}
@@ -164,23 +172,11 @@ func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method,
 	if method == User && after.UserSpot != "" {
 		executable = after.UserSpot
 	}
-	if method != User {
-		return executable, nil, nil
-	}
 	if !path.IsAbs(executable) {
 		return "", nil, errors.New("installer did not return an absolute executable path")
 	}
-	if log != nil {
-		fmt.Fprintln(log, "+ ssh", host, quoteArg(executable), "server install --json")
-	}
 	report, err := r.run(ctx, host, nil, log, executable, "server", "install", "--json")
-	if err != nil {
-		return "", nil, err
-	}
-	if !json.Valid(report) {
-		return "", nil, errors.New("invalid install response")
-	}
-	return executable, report, nil
+	return executable, report, err
 }
 
 func installError(host string, err error, detail string) error {
@@ -202,7 +198,7 @@ func (r SSHRunner) CheckServer(ctx context.Context, host, executable string, aut
 	if r.Verify != nil {
 		return r.Verify(ctx, host, executable, autostart)
 	}
-	cmd, err := r.serverCommand(host, executable, autostart)
+	cmd, err := r.serverCommand(host, executable)
 	if err != nil {
 		return nil, err
 	}
@@ -220,12 +216,14 @@ func (r SSHRunner) CheckServer(ctx context.Context, host, executable string, aut
 	return &status, nil
 }
 
-// ? Keep the fixture's status command rather than negotiating a native server transport.
-func (r SSHRunner) serverCommand(host, executable string, autostart bool) (sshtunnel.Command, error) {
+func (r SSHRunner) serverCommand(host, executable string) (sshtunnel.Command, error) {
 	if !path.IsAbs(executable) {
 		return sshtunnel.Command{}, errors.New("absolute Spot executable path required")
 	}
-	return r.command(host, executable, "server", "status", "--json", fmt.Sprintf("--autostart=%t", autostart)), nil
+	const verify = `set -eu
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+exec "$1" -S "unix://$runtime/spot/server.sock" server status --autostart=false --json`
+	return r.command(host, "sh", "-c", verify, "spot-verify", executable), nil
 }
 
 func (r SSHRunner) Remove(ctx context.Context, host string, info HostInfo, log io.Writer) (json.RawMessage, error) {

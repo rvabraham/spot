@@ -8,7 +8,48 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/rvabraham/spot/server/blocks/terminal/internal/mux"
 )
+
+func TestGhosttySnapshotWritesToDisk(t *testing.T) {
+	if !SnapshotsAvailable {
+		t.Skip("requires Ghostty")
+	}
+	emu, err := NewEmulator(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	m := mux.New(func() ([]byte, error) { return emu.Snapshot() }, mux.WithIdleSuspend(0, dir, &emu))
+	defer func() {
+		if !m.Suspended() {
+			emu.Close()
+		}
+		m.Close()
+	}()
+	emu.Write([]byte("native Ghostty snapshot"))
+	if err := m.Suspend(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("suspended snapshot files: %v, %v", files, err)
+	}
+	snapshot, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := RestoreEmulator(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	text, _, err := restored.Format(FormatReq{Format: "vt", Trim: true})
+	if err != nil || !bytes.Contains([]byte(text), []byte("native Ghostty snapshot")) {
+		t.Fatalf("restored content %q: %v", text, err)
+	}
+}
 
 func TestLiveMuxAPCBoundariesAndSuspend(t *testing.T) {
 	if !SnapshotsAvailable {

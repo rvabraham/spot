@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package terminal
 
@@ -10,7 +10,7 @@ import (
 	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
 
-func (*Creator) StartPTY(cmd *exec.Cmd, size *pty.Winsize, _ apitypes.BlockID) (*os.File, func(), error) {
+func (*Creator) startPTY(cmd *exec.Cmd, size *pty.Winsize, _ apitypes.BlockID) (*os.File, func(), error) {
 	file, err := pty.StartWithSize(cmd, size)
 	return file, func() {}, err
 }

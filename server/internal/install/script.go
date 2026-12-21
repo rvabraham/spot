@@ -2,19 +2,35 @@ package install
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"strings"
 )
 
+const defaultPagesBase = "https://rvabraham.github.io/spot"
+
+func ReleaseBaseOverride() string {
+	return os.Getenv("SPOT_RELEASE_BASE_URL")
+}
+
+func PagesBaseOverride() string {
+	return os.Getenv("SPOT_PAGES_BASE_URL")
+}
+
 func DefaultScriptURL() string {
-	host := os.Getenv("SPOT_PACKAGE_HOST")
-	if host == "" {
-		return ""
+	if site := PagesBaseOverride(); site != "" {
+		return strings.TrimRight(site, "/") + "/install.sh"
 	}
-	return "https://" + host + "/spot/install.sh"
+	if base := ReleaseBaseOverride(); base != "" {
+		return strings.TrimRight(base, "/") + "/channel-stable/install.sh"
+	}
+	host := os.Getenv("SPOT_PACKAGE_HOST")
+	if host != "" {
+		return "https://" + host + "/spot/install.sh"
+	}
+	return defaultPagesBase + "/install.sh"
 }
 
 func FetchScript(ctx context.Context, client *http.Client, url string) ([]byte, error) {
@@ -23,9 +39,6 @@ func FetchScript(ctx context.Context, client *http.Client, url string) ([]byte, 
 	}
 	if url == "" {
 		url = DefaultScriptURL()
-		if url == "" {
-			return nil, errors.New("set SPOT_PACKAGE_HOST to a Spot package host")
-		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

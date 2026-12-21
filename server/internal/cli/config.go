@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/rvabraham/spot/server/internal/script/lualib"
@@ -140,13 +139,13 @@ func (t *endpoint) configReload(cmd *cobra.Command, asJSON bool) error {
 	if endpoint == "" {
 		endpoint = os.Getenv("SPOT_SERVER")
 	}
-	socket, ok := strings.CutPrefix(endpoint, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	local, err := resolveLocalEndpoint(endpoint)
+	if err != nil {
 		return errors.New("config reload requires an explicit local unix:// socket")
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 	defer cancel()
-	raw, err := control.CallUnix(ctx, socket, "server.config_reload", nil)
+	raw, err := control.CallLocalAttached(ctx, local, "", "server.config_reload", nil)
 	if err != nil {
 		return err
 	}

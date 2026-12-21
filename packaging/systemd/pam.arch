@@ -1,0 +1,4 @@
+auth      required  pam_deny.so
+password  required  pam_deny.so
+account   include   system-remote-login
+session   include   system-remote-login

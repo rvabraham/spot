@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -46,11 +45,12 @@ func (t *endpoint) callAPIMethod(cmd *cobra.Command, session, method string, pay
 }
 
 func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
-	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
-		if !filepath.IsAbs(socket) {
-			return nil, errors.New("an absolute Unix socket path is required")
+	if isLocalEndpoint(t.server) {
+		local, err := resolveLocalEndpoint(t.server)
+		if err != nil {
+			return nil, err
 		}
-		return control.CallUnixAttached(ctx, socket, session, method, payload)
+		return control.CallLocalAttached(ctx, local, session, method, payload)
 	}
 	endpoint, err := t.url("/api/control")
 	if err != nil {
@@ -71,11 +71,12 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 }
 
 func (t *endpoint) openControl(ctx context.Context, revisions ...int) (*control.ControlClient, error) {
-	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
-		if !filepath.IsAbs(socket) {
-			return nil, errors.New("an absolute Unix socket path is required")
+	if isLocalEndpoint(t.server) {
+		local, err := resolveLocalEndpoint(t.server)
+		if err != nil {
+			return nil, err
 		}
-		return control.OpenUnixControl(ctx, socket, revisions...)
+		return control.OpenLocalControl(ctx, local, revisions...)
 	}
 	address, err := t.url("/api/control")
 	if err != nil {

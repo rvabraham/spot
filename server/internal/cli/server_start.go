@@ -15,12 +15,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/spf13/cobra"
 )
 
 type serverStartOptions struct {
 	stateDir      string
+	logPath       string
 	config        string
 	restore, json bool
 	elevated      bool
@@ -66,7 +68,7 @@ func addServerStartFlags(cmd *cobra.Command, opts *serverStartOptions) {
 var serverEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func (opts serverStartOptions) validate() error {
-	if !filepath.IsAbs(opts.stateDir) {
+	if !filepath.IsAbs(opts.stateDir) && (opts.stateDir != "" || runtime.GOOS != "windows" && runtime.GOOS != "darwin") {
 		return errors.New("server start requires an explicit absolute --state-dir")
 	}
 	for _, entry := range opts.env {
@@ -90,7 +92,6 @@ func writeUnappliedEnvWarning(out io.Writer, env []string) error {
 	return err
 }
 
-// ? The fixture does not delegate to service managers or discover a default socket.
 func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) error {
 	if err := opts.backends.validate(cmd, true); err != nil {
 		return err
@@ -111,18 +112,53 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	if address == "" {
 		address = os.Getenv("SPOT_SERVER")
 	}
-	socket, ok := strings.CutPrefix(address, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	local, err := resolveLocalEndpoint(address)
+	if err != nil || local.Network == "unix" && !filepath.IsAbs(local.Address) {
 		return errors.New("server start requires an explicit local unix:// socket")
 	}
-	for _, path := range []string{filepath.Dir(socket), opts.stateDir} {
-		if err := requirePrivateDirectory(path); err != nil {
+	if local.Network == "npipe" {
+		opts.stateDir, err = windowsServerState(local, opts.stateDir)
+		if err != nil {
+			return err
+		}
+		address = local.String()
+	} else if runtime.GOOS == "darwin" {
+		address = local.String()
+		opts.stateDir, opts.logPath, err = macOSServerPaths(local, opts.stateDir)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(local.Address), 0700); err != nil {
+			return err
+		}
+		if err := requirePrivateDirectory(filepath.Dir(local.Address)); err != nil {
+			return err
+		}
+		if _, err := inspectServerSocket(local.Address); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := os.MkdirAll(opts.stateDir, 0700); err != nil {
+			return err
+		}
+	} else {
+		if opts.stateDir == "" {
+			return errors.New("server start requires an explicit absolute --state-dir")
+		}
+		if err := requirePrivateDirectory(filepath.Dir(local.Address)); err != nil {
 			return err
 		}
 	}
+	if err := requirePrivateDirectory(opts.stateDir); err != nil {
+		return err
+	}
+	if opts.logPath == "" {
+		opts.logPath = endpointLogPath(opts.stateDir, local)
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 	defer cancel()
-	readStatus := func() (json.RawMessage, error) { return control.CallUnix(ctx, socket, "server.status", nil) }
+	readStatus := func() (json.RawMessage, error) {
+		return control.CallLocalAttached(ctx, local, "", "server.status", nil)
+	}
 	raw, err := readStatus()
 	started := false
 	if err != nil {
@@ -132,20 +168,23 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		if err := opts.backends.checkAvailable(cmd); err != nil {
 			return err
 		}
-		child, err := launchFixtureServer(socket, opts)
+		pid, done, stop, err := startDetachedServer(ctx, local, opts)
 		if err != nil {
 			return err
 		}
-		done := make(chan error, 1)
-		go func() { done <- child.Wait() }()
+		startSucceeded := false
+		defer func() {
+			if !startSucceeded {
+				stop()
+			}
+		}()
 		tick := time.NewTicker(20 * time.Millisecond)
 		defer tick.Stop()
 		for {
 			select {
 			case err = <-done:
-				return fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(serverLogPath(opts.stateDir, socket)))
+				return fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(opts.logPath))
 			case <-ctx.Done():
-				_ = child.Process.Kill()
 				return fmt.Errorf("starting the server: %w", ctx.Err())
 			case <-tick.C:
 				raw, err = readStatus()
@@ -154,10 +193,10 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 				}
 			}
 			var report statusReport
-			if err = json.Unmarshal(raw, &report); err != nil || report.PID != child.Process.Pid {
-				_ = child.Process.Kill()
+			if err = json.Unmarshal(raw, &report); err != nil || report.PID <= 0 || report.PID != pid() {
 				return errors.New("starting the server: unexpected server PID")
 			}
+			startSucceeded = true
 			started = true
 			break
 		}
@@ -187,13 +226,16 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	return err
 }
 
-func launchFixtureServer(socket string, opts serverStartOptions) (*exec.Cmd, error) {
+func detachedServerCommand(local localendpoint.Endpoint, opts serverStartOptions) (*exec.Cmd, string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	args := []string{"server", "run", "--listen", "unix://" + socket, "--state-dir", opts.stateDir,
-		"--restore=" + strconv.FormatBool(opts.restore), "--socket-mode", opts.mode.String(), "--log-format", opts.format.String()}
+	args := []string{"server", "run", "--listen", local.String(), "--state-dir", opts.stateDir,
+		"--restore=" + strconv.FormatBool(opts.restore), "--log-format", opts.format.String()}
+	if local.Network == "unix" {
+		args = append(args, "--socket-mode", opts.mode.String())
+	}
 	for _, flag := range []struct {
 		name  string
 		value uint
@@ -206,10 +248,11 @@ func launchFixtureServer(socket string, opts serverStartOptions) (*exec.Cmd, err
 	args = opts.listeners.appendArgs(args)
 	args = append(args, "--log-max-size", opts.logMax.String())
 	child := exec.Command(exe, args...)
-	if err := detachFixtureServer(child); err != nil {
-		return nil, err
+	if runtime.GOOS == "darwin" {
+		child.Env = []string{"PATH=" + os.Getenv("PATH")}
+	} else {
+		child.Env = os.Environ()
 	}
-	child.Env = os.Environ()
 	if opts.config != "" {
 		child.Args = append(child.Args, "--config", opts.config)
 	}
@@ -224,21 +267,40 @@ func launchFixtureServer(socket string, opts serverStartOptions) (*exec.Cmd, err
 		}
 		child.Env = append(child.Env, name+"="+value)
 	}
-	logPath := serverLogPath(opts.stateDir, socket)
+	if runtime.GOOS == "darwin" {
+		child.Env = append(child.Env, "SPOT_SERVER_LOG_PATH="+opts.logPath)
+	}
+	logPath := opts.logPath
 	if err := os.Mkdir(filepath.Dir(logPath), 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
+		return nil, "", err
 	}
 	if err := requirePrivateDirectory(filepath.Dir(logPath)); err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	return child, logPath, nil
+}
+
+func startDetachedServer(ctx context.Context, local localendpoint.Endpoint, opts serverStartOptions) (func() int, <-chan error, func(), error) {
+	child, logPath, err := detachedServerCommand(local, opts)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	log, err := openDetachedServerLog(logPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer log.Close()
+	if runtime.GOOS == "darwin" {
+		return startLaunchdServer(ctx, local, child.Args, child.Env, logPath, opts.stateDir)
+	}
+	if err := detachFixtureServer(child); err != nil {
+		return nil, nil, nil, err
+	}
 	child.Stdout, child.Stderr = log, log
 	if err := child.Start(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	return child, nil
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	return func() int { return child.Process.Pid }, done, func() { _ = child.Process.Kill() }, nil
 }

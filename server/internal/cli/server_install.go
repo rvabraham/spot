@@ -26,7 +26,10 @@ func serverInstallFlags(cmd *cobra.Command, opts *serverInstallOptions) {
 func (t *endpoint) newServerInstallCommand() *cobra.Command {
 	var opts serverInstallOptions
 	cmd := &cobra.Command{Use: "install [ssh://[USER@]HOST[:PORT]] [-- SERVER-FLAG...]", Args: serverInstallArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		operands, _, _ := splitInstallArgs(cmd, args)
+		operands, _, serverArgs := splitInstallArgs(cmd, args)
+		if serverArgs {
+			return errors.New("configure Spot's systemd service with a drop-in instead of server flags after --")
+		}
 		return t.serverInstall(cmd, operands, opts)
 	}}
 	serverInstallFlags(cmd, &opts)
@@ -53,21 +56,17 @@ func (t *endpoint) serverInstall(cmd *cobra.Command, operands []string, opts ser
 		if runtime.GOOS != "linux" {
 			return &install.UnsupportedError{OS: runtime.GOOS}
 		}
-		result, err := install.InstallSystemdUser(cmd.Context(), opts.user, cmd.ErrOrStderr())
+		report, err := install.InstallSystemdUser(cmd.Context(), opts.user)
 		if err != nil {
 			return err
 		}
-		out := cmd.OutOrStdout()
 		if opts.jsonOutput {
-			return writeServerInstallJSON(out, systemdInstallOutput{
-				result.Units, result.UnitDir, result.Executable, result.Written, result.Socket, result.Linger, result.LingerReason,
-			})
+			return writeServerInstallJSON(cmd.OutOrStdout(), report)
 		}
-		return renderSystemdInstall(out, result)
+		return renderServerInstall(cmd.OutOrStdout(), report)
 	}
-	if opts.user || cmd.Flags().Changed("label") {
-		// ? The remote installer does not expose service-lifetime or host-registration controls.
-		return errors.New("fixture server install over SSH does not support --user or --label")
+	if cmd.Flags().Changed("label") {
+		return errors.New("fixture server install over SSH does not support --label")
 	}
 	switch opts.channel {
 	case "", "stable", "preview", "snapshot":
@@ -91,49 +90,16 @@ func (t *endpoint) serverUninstall(cmd *cobra.Command, operands []string, opts s
 		if runtime.GOOS != "linux" {
 			return &install.UnsupportedError{OS: runtime.GOOS}
 		}
-		result, err := install.UninstallSystemdUser(cmd.Context(), cmd.ErrOrStderr())
+		report, err := install.RemoveSystemdUser(cmd.Context())
 		if err != nil {
 			return err
 		}
-		out := cmd.OutOrStdout()
 		if opts.jsonOutput {
-			return writeServerInstallJSON(out, systemdRemoveOutput{result.Disabled, result.Removed, result.LingerOn})
+			return writeServerInstallJSON(cmd.OutOrStdout(), report)
 		}
-		return renderServerUninstall(out, result)
+		return renderServerUninstall(cmd.OutOrStdout(), report)
 	}
 	return t.serverUninstallSSH(cmd, operands[0], opts)
-}
-
-type systemdInstallOutput struct {
-	Units        install.UnitSource  `json:"units"`
-	UnitDir      string              `json:"unit_dir"`
-	Executable   string              `json:"executable"`
-	Written      []string            `json:"written,omitempty"`
-	Socket       install.SocketState `json:"socket"`
-	Linger       install.LingerState `json:"linger"`
-	LingerReason string              `json:"linger_reason,omitempty"`
-}
-
-type systemdRemoveOutput struct {
-	Disabled bool     `json:"disabled"`
-	Removed  []string `json:"removed,omitempty"`
-	LingerOn bool     `json:"linger_on,omitempty"`
-}
-
-func renderSystemdInstall(out io.Writer, result install.Result) error {
-	if _, err := fmt.Fprintf(out, "Wrote spot.service and spot.socket to %s, to run %s.\nspot.socket is listening. Your server starts the first time a spot command connects.\n", result.UnitDir, result.Executable); err != nil {
-		return err
-	}
-	switch result.Linger {
-	case "enabled", "already_on":
-		_, err := fmt.Fprintln(out, "Lingering is on for your account, so the server starts at boot and keeps running while you are logged out.")
-		return err
-	case "failed":
-		_, err := fmt.Fprintf(out, "Could not turn on lingering: %s\n", result.LingerReason)
-		return err
-	default:
-		return nil
-	}
 }
 
 func writeServerInstallJSON(out io.Writer, result any) error {
@@ -156,6 +122,16 @@ func renderServerInstall(out io.Writer, result install.Result) error {
 	}
 	for _, path := range result.Written {
 		if _, err := fmt.Fprintf(out, "Wrote %s\n", path); err != nil {
+			return err
+		}
+	}
+	if result.Socket == "started" {
+		if _, err := fmt.Fprintln(out, "spot.socket is listening; the server starts on the first connection."); err != nil {
+			return err
+		}
+	}
+	if result.Linger != "" {
+		if _, err := fmt.Fprintf(out, "Lingering: %s %s\n", result.Linger, result.LingerReason); err != nil {
 			return err
 		}
 	}

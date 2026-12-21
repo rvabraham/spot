@@ -1,0 +1,13 @@
+[Unit]
+Description=Spot Server Socket
+
+[Socket]
+ListenStream=/run/spot/server.sock
+SocketUser=spot
+SocketGroup=spot
+SocketMode=0660
+ExecStartPre=+/usr/bin/systemd-tmpfiles --create spot.conf
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

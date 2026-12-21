@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"sync"
 
+	"github.com/rvabraham/spot/server/internal/buildversion"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 )
 
@@ -37,7 +38,7 @@ func (systemWorldEnv) IsTerminal(w io.Writer) bool {
 }
 
 func (systemWorldEnv) Version() versionInfo {
-	info := versionInfo{Version: "development", Platform: runtime.GOOS + "_" + runtime.GOARCH, Revision: control.PreviewRevision}
+	info := versionInfo{Version: buildversion.Or("development"), Platform: runtime.GOOS + "_" + runtime.GOARCH, Revision: control.PreviewRevision}
 	if build, ok := debug.ReadBuildInfo(); ok {
 		for _, setting := range build.Settings {
 			switch setting.Key {

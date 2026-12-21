@@ -29,6 +29,9 @@ func serverInstallArgs(cmd *cobra.Command, args []string) error {
 		}
 		return nil
 	}
+	if sessionOnly, _ := cmd.Flags().GetBool("user"); sessionOnly {
+		return errors.New("Error: --user cannot be used with an ssh:// endpoint. A server that stops at logout would stop as soon as ssh disconnects, so over ssh the server always starts at boot")
+	}
 	if hasServerArgs {
 		return errors.New("server flags after -- cannot be used with an ssh:// endpoint. On the other machine, set them in a drop-in file for spot.service with \"systemctl --user edit spot.service\"")
 	}
@@ -93,7 +96,8 @@ func (t *endpoint) serverInstallSSH(cmd *cobra.Command, operand string, opts ser
 	if err != nil {
 		return err
 	}
-	result, err := install.ApplyRemote(cmd.Context(), install.SSHRunner{Options: sshOptions}, host, t.remoteInstallOptions(cmd, opts))
+	runner := install.SSHRunner{Options: sshOptions, ReleaseBaseURL: install.ReleaseBaseOverride(), PagesBaseURL: install.PagesBaseOverride()}
+	result, err := install.ApplyRemote(cmd.Context(), runner, host, t.remoteInstallOptions(cmd, opts))
 	if err != nil {
 		return err
 	}
@@ -141,6 +145,9 @@ func (t *endpoint) serverUninstallSSH(cmd *cobra.Command, operand string, opts s
 func renderServerInstallSSH(out io.Writer, remote install.RemoteResult) error {
 	if _, err := fmt.Fprintf(out, "Installed Spot on %s at %s\n", remote.Host, remote.Executable); err != nil {
 		return err
+	}
+	if len(remote.Install) == 0 {
+		return renderWarnings(out, remote.Warnings)
 	}
 	report, err := (serverInstallSSHOutput{remote}).Result()
 	if err != nil {

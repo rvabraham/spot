@@ -2,9 +2,11 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/user"
@@ -17,6 +19,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/rvabraham/spot/server/blocks/terminal"
+	"github.com/rvabraham/spot/server/internal/buildversion"
+	"github.com/rvabraham/spot/server/internal/localendpoint"
+	"github.com/rvabraham/spot/server/internal/loginbroker"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
@@ -33,13 +39,19 @@ type fixtureState struct {
 }
 
 type fixturePrincipal struct {
-	Kind       string `json:"kind"`
-	Transport  string `json:"transport"`
-	Display    string `json:"display"`
-	RemoteAddr string `json:"remote_addr,omitempty"`
-	UID        *int   `json:"uid,omitempty"`
-	GID        *int   `json:"gid,omitempty"`
-	PID        *int   `json:"pid,omitempty"`
+	Kind      string   `json:"kind"`
+	Transport string   `json:"transport"`
+	Display   string   `json:"display"`
+	UID       *int     `json:"uid,omitempty"`
+	GID       *int     `json:"gid,omitempty"`
+	PID       *int     `json:"pid,omitempty"`
+	SID       string   `json:"sid,omitempty"`
+	UserID    string   `json:"user_id,omitempty"`
+	LoginName string   `json:"login_name,omitempty"`
+	Node      string   `json:"node,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	Remote    string   `json:"remote_addr,omitempty"`
+	Path      []string `json:"path,omitempty"`
 }
 
 var localPrincipal = fixturePrincipal{Kind: "anonymous", Transport: "tcp", Display: "anonymous"}
@@ -58,8 +70,15 @@ func SetPeerPrincipal(ctx context.Context, conn net.Conn) context.Context {
 		}
 		return context.WithValue(ctx, fixturePrincipalKey{}, fixturePrincipal{
 			Kind: "peer", Transport: "unix", Display: fmt.Sprintf("uid %d", uid),
-			RemoteAddr: address, UID: &uid, GID: &gid, PID: &pid,
+			Remote: address, UID: &uid, GID: &gid, PID: &pid,
 		})
+	}
+	if sid, pid, ok := localendpoint.PipePeer(conn); ok {
+		p := fixturePrincipal{Kind: "windows_peer", Transport: "named_pipe", Display: sid, SID: sid, Remote: conn.RemoteAddr().String()}
+		if pid != 0 {
+			p.PID = &pid
+		}
+		return context.WithValue(ctx, fixturePrincipalKey{}, p)
 	}
 	return ctx
 }
@@ -71,6 +90,35 @@ func principalFor(ctx context.Context) fixturePrincipal {
 	return localPrincipal
 }
 
+func WithBrokerPrincipal(r *http.Request) *http.Request {
+	if loginbroker.SessionAccount(r.Context()) == "" {
+		return r
+	}
+	p := principalFor(r.Context())
+	if p.UID != nil && *p.UID == 0 && p.Transport == "unix" {
+		var id loginbroker.TailnetIdentity
+		if raw := r.Header.Get(loginbroker.TailnetIdentityHeader); raw != "" && json.Unmarshal([]byte(raw), &id) == nil {
+			display := id.LoginName
+			if len(id.Tags) > 0 {
+				display = id.Tags[0]
+			}
+			p := fixturePrincipal{Kind: "tailscale", Transport: "tailscale", Display: display,
+				LoginName: id.LoginName, Node: id.Node, Tags: id.Tags,
+				Remote: id.Remote, Path: []string{id.Listener}}
+			if id.UserID != 0 {
+				p.UserID = fmt.Sprintf("userid:%d", id.UserID)
+			}
+			return r.WithContext(context.WithValue(r.Context(), fixturePrincipalKey{}, p))
+		}
+		if remote := r.Header.Get(loginbroker.AnonymousRemoteHeader); remote != "" {
+			p := localPrincipal
+			p.Remote = remote
+			return r.WithContext(context.WithValue(r.Context(), fixturePrincipalKey{}, p))
+		}
+	}
+	return r
+}
+
 type fixtureListener struct {
 	Endpoint  string   `json:"endpoint"`
 	Addresses []string `json:"addresses"`
@@ -79,11 +127,15 @@ type fixtureListener struct {
 	Primary   bool     `json:"primary"`
 }
 
-func (s *SessionControl) SetUnixStatus(socket, host string) {
+func (s *SessionControl) SetLocalStatus(endpoint localendpoint.Endpoint, host string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fixture.host = host
-	s.fixture.listeners = []fixtureListener{{"unix://" + socket, []string{socket}, "unix", "peer_credentials", true}}
+	transport := endpoint.Network
+	if transport == "npipe" {
+		transport = "named_pipe"
+	}
+	s.fixture.listeners = []fixtureListener{{endpoint.String(), []string{endpoint.Address}, transport, "peer_credentials", true}}
 }
 
 func (s *SessionControl) AddListenerStatus(endpoint string, address net.Addr, anonymous bool) {
@@ -182,7 +234,22 @@ type fixtureClients struct {
 }
 
 func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
-	methods["server.status"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) { return s.fixtureStatus(), nil })
+	methods["server.status"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) {
+		status := s.fixtureStatus()
+		if runtime.GOOS == "darwin" {
+			if listeners, _ := status["listeners"].([]fixtureListener); len(listeners) != 0 {
+				status["endpoint"] = listeners[0].Endpoint
+			}
+			if path := os.Getenv("SPOT_SERVER_LOG_PATH"); path != "" {
+				status["log_path"] = path
+			}
+			status["you"] = principalFor(ctx)
+			if s.apiRevision == PreviewRevision {
+				status["terminal_snapshots"] = terminal.SnapshotsAvailable
+			}
+		}
+		return status, nil
+	})
 	methods["server.tailscale.disable"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
 		// ? This fixture never starts a Tailscale node; disable is idempotent.
 		return map[string]any{"tailscale": disabledTailscale()}, nil
@@ -221,10 +288,11 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 		})
 	}
 	methods["server.version"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
-		version := map[string]any{"rex_version": "fixture", "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": s.apiRevision}
+		fallback := "fixture"
+		version := map[string]any{"platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": s.apiRevision}
 		if build, ok := debug.ReadBuildInfo(); ok {
 			if build.Main.Version != "" && build.Main.Version != "(devel)" {
-				version["rex_version"] = build.Main.Version
+				fallback = build.Main.Version
 			}
 			for _, field := range build.Settings {
 				switch field.Key {
@@ -237,13 +305,23 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 				}
 			}
 		}
+		version["rex_version"] = buildversion.Or(fallback)
 		return version, nil
 	})
 	methods["server.whoami"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) {
 		p := principalFor(ctx)
 		out := map[string]any{"principal": p}
-		if p.UID != nil {
+		if account := loginbroker.SessionAccount(ctx); account != "" {
+			p.Path = append(p.Path, "login-server")
+			out["principal"] = p
+			out["account"] = account
+		} else if p.UID != nil {
 			if account, err := user.LookupId(strconv.Itoa(*p.UID)); err == nil {
+				out["account"] = account.Username
+			}
+		}
+		if p.SID != "" {
+			if account, err := user.LookupId(p.SID); err == nil {
 				out["account"] = account.Username
 			}
 		}
@@ -335,7 +413,8 @@ func (s *SessionControl) fixtureStatus() map[string]any {
 	defer s.mu.RUnlock()
 	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
 		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": s.apiRevision,
-		"config": s.config.status(s.apiRevision == PreviewRevision), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
+		"rex_version": buildversion.Or("fixture"),
+		"config":      s.config.status(s.apiRevision == PreviewRevision), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
 		"tailscale": disabledTailscale()}
 }
 
