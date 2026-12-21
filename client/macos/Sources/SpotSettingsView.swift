@@ -931,19 +931,20 @@ struct SpotSettingsView: View {
             }
             section("Startup") {
                 card {
-                    toggleRow("Open Spot at login", value: Binding(get: { loginItemEnabled }, set: setLoginItem))
+                    toggleRow("Open Spot at login", value: Binding(get: { loginItemEnabled }, set: setLoginItem),
+                              controlSize: .mini)
                     if let loginItemMessage {
                         Text(loginItemMessage).font(.caption).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
                     }
                     rule
-                    toggleRow("Show a window when Spot opens", value: $showWindowAtLaunch)
+                    toggleRow("Show a window when Spot opens", value: $showWindowAtLaunch, controlSize: .mini)
                 }
             }
             section("App Icon") {
                 card {
                     ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 24) {
+                        HStack(alignment: .top, spacing: 25) {
                             VStack(alignment: .leading, spacing: 10) {
                                 appIconHeading("Dynamic")
                                 appIconButton(.system, width: 184)
@@ -958,7 +959,7 @@ struct SpotSettingsView: View {
                             }
                         }
                         .padding(5)
-                        .padding(.top, 5)
+                        .padding(.bottom, 3)
                     }
                     .scrollIndicators(.hidden)
                     .frame(height: 121)
@@ -1587,9 +1588,9 @@ struct SpotSettingsView: View {
                 .frame(width: width, height: 56)
                 .background {
                     RoundedRectangle(cornerRadius: 14)
-                        .fill(LinearGradient(colors: [Color(red: 0.02, green: 0.34, blue: 0.63),
-                                                      Color(red: 0.01, green: 0.16, blue: 0.35)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .fill(LinearGradient(colors: [color(dark: (2, 85, 155), light: (0, 164, 255)),
+                                                      color(dark: (2, 42, 91), light: (0, 98, 201))],
+                                             startPoint: .top, endPoint: .bottom))
                         .overlay {
                             RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12))
                         }
