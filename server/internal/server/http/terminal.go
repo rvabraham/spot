@@ -68,6 +68,8 @@ type terminalBlock struct {
 	stopResumePolicy      func()
 	resumeRedetect        terminal.ResumeRedetectTimer
 	resumeJob             *terminal.ResumeJobWatcher
+
+	observedForegroundGroup int
 }
 
 type terminalDesired = terminal.DesiredSize
@@ -269,7 +271,7 @@ func startTerminal(ctx context.Context, sess *session.Session, record session.Bl
 	b.reports.clipboard = terminal.NewResults(creator.StateDir)
 	b.output = b.wraps.appendOutput(nil, state.Output)
 	b.reports.reply = func(reply string) { _, _ = io.WriteString(file, reply) }
-	b.reports.owner = b.foreground.Current
+	b.reports.owner = b.reportOwner
 	b.reports.forgetForeground = func(pid int) {
 		b.foreground.Forget(pid)
 		b.scheduleForeground()
@@ -753,6 +755,16 @@ func (b *terminalBlock) scheduleForeground() {
 	terminal.RequestProcessChanged(b.foregroundTimer, b.emit)
 }
 
+func (b *terminalBlock) reportOwner() *terminal.ProcessRef {
+	if b.pty != nil {
+		group := terminal.ForegroundGroup(b.pty)
+		if group != 0 && group != b.observedForegroundGroup {
+			return nil
+		}
+	}
+	return b.foreground.Current()
+}
+
 func (b *terminalBlock) checkForeground(ctx context.Context) {
 	describe := terminal.DescribeProcess
 	if b.foregroundSamples != nil {
@@ -772,6 +784,7 @@ func (b *terminalBlock) checkForeground(ctx context.Context) {
 			b.reports.resume.Redetect(process, policy, b.emit)
 		}
 		changed, followUp = b.foreground.Check(process, b.reports.status, b.emit)
+		b.observedForegroundGroup = process.ForegroundGroup
 		pid := 0
 		if process.Foreground != nil && process.Foreground.PID != b.cmd.Process.Pid {
 			pid = process.Foreground.PID

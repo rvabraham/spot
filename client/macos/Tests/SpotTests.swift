@@ -2441,6 +2441,43 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testActivityReceivesDelayedStatusFromBackgroundTab() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let first = try XCTUnwrap(workspace.selection)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 && workspace.selection != first }
+        let second = try XCTUnwrap(workspace.selection)
+        workspace.select(first)
+        let openActivityAt = ProcessInfo.processInfo.systemUptime + 3.5
+        workspace.terminal("write", pane: pane, args: [
+            "data": "sleep 3; printf '\\033]7501;id=parity:state=working:progress=41:msg=UzIzIFdvcmtpbmc=\\007'; sleep 40\r"
+        ])
+        workspace.select(second)
+        defer { workspace.terminal("write", pane: pane, args: ["data": "\u{3}"]) }
+        waitFor {
+            ProcessInfo.processInfo.systemUptime >= openActivityAt &&
+                workspace.activity.contains { $0.block == pane && $0.recordID == "parity" }
+        }
+        workspace.showSessionPicker(page: .activity)
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
+        let item = try XCTUnwrap(workspace.activity.first { $0.block == pane && $0.recordID == "parity" })
+        XCTAssertEqual(item.state, "working")
+        XCTAssertEqual(item.tabStatus, "S23 Working · 41%")
+    }
+
+    @MainActor
     func testActivityReceivesPrivateTerminalStatusAndClear() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {
