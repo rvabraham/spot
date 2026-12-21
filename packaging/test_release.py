@@ -58,6 +58,26 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(subprocess.check_output([installed], text=True).strip(), "1.0.0")
 
+    def test_homebrew_formula_includes_both_macos_architectures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            base = "https://github.com/rvabraham/spot/releases/download/v1.0.0"
+            release = dict(channel="stable", version="1.0.0", artifacts=[
+                dict(os="darwin", arch=arch, format="tar.gz", sha256=sha,
+                     downloadUrl=f"{base}/spot-darwin-{arch}.tar.gz")
+                for arch, sha in (("amd64", "a" * 64), ("arm64", "b" * 64))
+            ])
+            manifests(release, output)
+            formula = (output / "Formula/spot.rb").read_text()
+            self.assertIn(
+                f'  on_macos do\n'
+                f'    on_intel do\n      url "{base}/spot-darwin-amd64.tar.gz"\n'
+                f'      sha256 "{"a" * 64}"\n    end\n'
+                f'    on_arm do\n      url "{base}/spot-darwin-arm64.tar.gz"\n'
+                f'      sha256 "{"b" * 64}"\n    end\n  end\n',
+                formula,
+            )
+
     def test_windows_manifests_include_both_architectures(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
