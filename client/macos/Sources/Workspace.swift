@@ -399,6 +399,7 @@ final class Workspace: ObservableObject {
     private var sharedSession: String?
     private var sharedRemoteHost: UUID?
     private var creatingLocalSession = false
+    private(set) var startupRemoteHost: UUID?
     private var modifying = false
     private var tabRefreshTask: DispatchWorkItem?
     private var sidebarRefreshTask: DispatchWorkItem?
@@ -512,6 +513,13 @@ final class Workspace: ObservableObject {
         sharedSession = creatingLocalSession ? nil : primary?.currentSession
         sharedRemoteHost = creatingLocalSession ? nil : primary?.currentRemoteHost
         startSelectedServer(retry: false)
+    }
+
+    func start(on host: SSHRemoteHost) {
+        guard !starting else { return }
+        starting = true
+        startupRemoteHost = host.id
+        connectHost(host)
     }
 
     func retryServerStartup() {
@@ -668,7 +676,8 @@ final class Workspace: ObservableObject {
     }
 
     private func connectHost(_ host: SSHRemoteHost, password: String?, background: Bool) {
-        guard let currentSession, !modifying else { return }
+        guard !modifying, currentSession != nil || startupRemoteHost == host.id else { return }
+        let currentSession = self.currentSession
         let resuming = reconnectingHost?.id == host.id
         guard currentRemoteHost != host.id || resuming else { return }
         remoteRetry = nil
@@ -799,7 +808,7 @@ final class Workspace: ObservableObject {
     }
 
     func returnToLocalSession() {
-        guard currentRemoteHost != nil, !modifying else { return }
+        guard startupRemoteHost == nil, currentRemoteHost != nil, !modifying else { return }
         modifying = true
         update(taking: { try $0.openLocal() }, finish: { [weak self] opened in
             self?.currentRemoteHost = nil

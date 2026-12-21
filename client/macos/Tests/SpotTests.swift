@@ -2253,6 +2253,38 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testQuickTerminalUsesTheSelectedRemoteHostWithoutCreatingALocalSession() throws {
+        let suite = "SpotQuickTerminalHost.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        var draft = RemoteHosts.Draft()
+        draft.address = "ssh://127.0.0.1:1"
+        draft.name = "Unavailable"
+        try hosts.save(draft)
+        let host = try XCTUnwrap(hosts.hosts.first)
+        defaults.set(host.id.uuidString, forKey: QuickTerminal.hostKey)
+        let primary = Workspace(remoteHosts: hosts)
+        let quickTerminal = QuickTerminal(defaults: defaults)
+        var quickWorkspace: Workspace?
+        quickTerminal.toggle(primary: primary) { quickWorkspace = $0 }
+        let quick = try XCTUnwrap(quickWorkspace)
+        defer {
+            quick.window?.orderOut(nil)
+            quick.shutdown()
+            primary.shutdown()
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while hosts.failures[host.id] == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNotNil(hosts.failures[host.id])
+        XCTAssertNil(quick.currentSession)
+        XCTAssertNil(primary.currentSession)
+        XCTAssertNil(QuickTerminal.selectedHost(host.id.uuidString, in: []))
+    }
+
+    @MainActor
     func testStartupCommandRunsInFreshTabSplitAndQuickTerminal() throws {
         let key = ShellStartupCommand.preferenceKey
         let previous = UserDefaults.standard.object(forKey: key)

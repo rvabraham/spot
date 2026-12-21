@@ -529,7 +529,7 @@ struct WorkspaceView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
-                    if workspace.currentRemoteHost != nil || !toolbarPlacement.vertical {
+                    if workspace.startupRemoteHost == nil && (workspace.currentRemoteHost != nil || !toolbarPlacement.vertical) {
                         Button("Local", action: workspace.returnToLocalSession)
                             .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal, 9).padding(.top, 6)

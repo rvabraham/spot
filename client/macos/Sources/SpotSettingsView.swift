@@ -662,6 +662,7 @@ struct SpotSettingsView: View {
     @State private var recordingShortcut: DefaultShortcut?
     private static let quickTerminalBinding = DefaultShortcut(chord: "", action: "client.quick_terminal.toggle", evidence: "")
     @AppStorage(QuickTerminalShortcut.preferenceKey) private var quickShortcut = Data()
+    @AppStorage(QuickTerminal.hostKey) private var quickHost = ""
     @AppStorage(QuickTerminal.hideOnBlurKey) private var quickHideOnBlur = true
     @State private var shortcutMonitor: Any?
     @State private var shortcutConflict = false
@@ -1582,6 +1583,17 @@ struct SpotSettingsView: View {
             section("Quick Terminal") {
                 card {
                     row("Shortcut") { quickTerminalShortcutEditor }
+                    rule
+                    let choices = [("This Mac", "")] + remoteHosts.hosts.map { ($0.title, $0.id.uuidString) }
+                    let host = Binding(
+                        get: { QuickTerminal.selectedHost(quickHost, in: remoteHosts.hosts)?.id.uuidString ?? "" },
+                        set: { quickHost = $0 }
+                    )
+                    row("Host") {
+                        let title = choices.first { $0.1 == host.wrappedValue }?.0 ?? "This Mac"
+                        let width = ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width)
+                        roundPopUp("Host", host, choices, width: min(232, max(103, width + 48)))
+                    }
                     rule
                     toggleRow("Close when focus is lost", value: $quickHideOnBlur,
                               subtitle: "Hide the quick terminal when you click another window. When off, it stays on top.",

@@ -626,7 +626,7 @@ struct PaletteInput {
             return workspace.portForwards.first { $0.localPort == port }
         }, run: { $0.closePortForward($1) }),
         "client.host.disconnect": command(prompt: "Enter the connected host name or ID",
-                                         available: { $0.currentRemoteHost != nil }, parse: { text, workspace in
+                                         available: { $0.startupRemoteHost == nil && $0.currentRemoteHost != nil }, parse: { text, workspace in
             host(named: text, in: workspace.remoteHosts.hosts.filter { $0.id == workspace.currentRemoteHost })
         }, run: { workspace, _ in workspace.returnToLocalSession() }),
         "client.host.remove": command(prompt: "Enter the name or ID of the saved host to remove",
