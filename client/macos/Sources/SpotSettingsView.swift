@@ -596,6 +596,8 @@ enum WorkspacePreference {
     static let toolbarBehavior = "Workspace.toolbarBehavior"
     static let toolbarPlacement = "Workspace.toolbarPlacement"
     static let sidebarTextSize = "Workspace.sidebarTextPointSize"
+    static let preserveSidebarWindowWidth = "Workspace.preservesWindowWidthOnSidebarToggle"
+    static let sidebarSwipe = "Workspace.sidebarSwipe"
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
@@ -721,6 +723,28 @@ enum WorkspaceToolbarPlacement: String, CaseIterable {
         case .left: .leading
         case .right: .trailing
         case .below: .bottom
+        }
+    }
+}
+
+enum SidebarSwipe: String, CaseIterable {
+    case swipe, optionSwipe, off
+
+    var actionValue: String { self == .optionSwipe ? "option_swipe" : rawValue }
+
+    var title: String {
+        switch self {
+        case .swipe: "Swipe"
+        case .optionSwipe: "Option-swipe"
+        case .off: "Off"
+        }
+    }
+
+    func matches(option: Bool) -> Bool {
+        switch self {
+        case .swipe: !option
+        case .optionSwipe: option
+        case .off: false
         }
     }
 }
@@ -919,6 +943,8 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.prefersGeneratedTitles) private var prefersGeneratedTitles = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.sidebarTextSize) private var sidebarTextSize = 0.0
+    @AppStorage(WorkspacePreference.preserveSidebarWindowWidth) private var preserveSidebarWindowWidth = true
+    @AppStorage(WorkspacePreference.sidebarSwipe) private var sidebarSwipe = SidebarSwipe.swipe.rawValue
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
     @AppStorage(WorkspacePreference.undoCloseSeconds) private var undoCloseSeconds = 60
@@ -2868,6 +2894,10 @@ struct SpotSettingsView: View {
                     Text(sidebarTextSize == 0 ? "System" : sidebarTextSize.formatted() + " pt")
                         .foregroundStyle(.secondary).monospacedDigit()
                 }
+                rule
+                toggleRow("Preserve width when resizing sidebar", value: $preserveSidebarWindowWidth, controlSize: .mini)
+                rule
+                menu("Use a gesture to toggle the sidebar", $sidebarSwipe, SidebarSwipe.allCases.map { ($0.title, $0.rawValue) })
             }
         }
     }
