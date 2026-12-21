@@ -24,8 +24,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-ROOT = Path(os.environ.get("SPOT_REX_MAP", Path(__file__).resolve().parents[3] / "rex-map"))
-QUEUE = ROOT / "spec/test-queue.md"
+VENDOR = Path(__file__).resolve().with_name("vendor")
+QUEUE = VENDOR / "spec/test-queue.md"
 SECTIONS = {"CLI", "API coverage candidates", "Events", "Lua coverage candidates"}
 result_spec = spec_from_file_location("queue_results", Path(__file__).with_name("queue-results.py"))
 results = module_from_spec(result_spec)
@@ -35,7 +35,7 @@ row_id = results.row_id
 control_spec = spec_from_file_location("fixture_control", Path(__file__).with_name("fixture-control.py"))
 control = module_from_spec(control_spec)
 control_spec.loader.exec_module(control)
-data_wire_spec = spec_from_file_location("data_wire", ROOT / "spec/data-wire.py")
+data_wire_spec = spec_from_file_location("data_wire", VENDOR / "spec/data-wire.py")
 data_wire = module_from_spec(data_wire_spec)
 data_wire_spec.loader.exec_module(data_wire)
 
