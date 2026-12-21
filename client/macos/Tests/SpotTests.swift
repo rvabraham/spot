@@ -279,11 +279,19 @@ final class SpotTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(Array(ShortcutPreferences.settingsOrder.prefix(4).map(\.action)),
+                       ["client.window.new", "client.window.close", "client.window.fullscreen.toggle", "client.close"])
         let shortcut = try XCTUnwrap(ShortcutPreferences.recordable.first { $0.action == "client.version.copy" })
         XCTAssertTrue(ShortcutPreferences.chord(for: shortcut, defaults: defaults).isEmpty)
         XCTAssertTrue(ShortcutPreferences.bindings(for: "", defaults: defaults).isEmpty)
         XCTAssertTrue(ShortcutPreferences.record("ctrl+shift+9", for: shortcut, defaults: defaults))
         XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).map(\.action), [shortcut.action])
+        for (action, chord) in [("client.onboarding", "ctrl+shift+8"), ("client.debug.copy", "ctrl+shift+7")] {
+            let binding = try XCTUnwrap(ShortcutPreferences.recordable.first { $0.action == action })
+            XCTAssertTrue(ShortcutPreferences.chord(for: binding, defaults: defaults).isEmpty)
+            XCTAssertTrue(ShortcutPreferences.record(chord, for: binding, defaults: defaults))
+            XCTAssertEqual(ShortcutPreferences.bindings(for: chord, defaults: defaults).map(\.action), [action])
+        }
     }
 
     func testImportedThemeValidatesAndPersistsColors() throws {

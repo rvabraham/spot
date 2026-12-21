@@ -1510,7 +1510,7 @@ struct SpotSettingsView: View {
         let actions = Dictionary(uniqueKeysWithValues: ActionCatalog.actions.map { ($0.id, $0) })
         var names: [String] = []
         var groups: [String: [(title: String, binding: DefaultShortcut)]] = [:]
-        for shortcut in ShortcutPreferences.recordable {
+        for shortcut in ShortcutPreferences.settingsOrder {
             guard let action = actions[shortcut.action],
                   shortcutSearch.isEmpty ||
                   "\(action.title) \(ShortcutPreferences.chord(for: shortcut)) \(action.searchAliases)"
