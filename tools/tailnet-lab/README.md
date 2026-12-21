@@ -1,17 +1,22 @@
 # Local tailnet HTTPS lab
 
 - Install Headscale **v0.30.0-alpha.1** (commit `332a37e8`); v0.29.8 lacks `dns.certificates`.
-- Install Pebble **2.3.1**: Ubuntu 22.04 package `2.3.1+ds-1`, or
-  `go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.3.1`.
-- Install BIND **9.18** (tested on 9.18.39), including `named`, `dig`, and
-  `tsig-keygen`: Ubuntu `bind9 bind9-dnsutils`, macOS `brew install bind`.
+  On Apple Silicon use the `headscale_0.30.0-alpha.1_darwin_arm64` release binary.
+- Install Pebble **2.3.1**: Ubuntu 22.04 package `2.3.1+ds-1`. On macOS, from the
+  Pebble `v2.3.1` source directory, build with
+  `GOTOOLCHAIN=go1.22.12 CGO_ENABLED=1 go build -ldflags=-linkmode=external ./cmd/pebble`
+  (requires the Xcode command-line tools).
+- Install BIND, including `named`, `dig`, and `tsig-keygen`: Ubuntu
+  `bind9 bind9-dnsutils` (9.18), macOS `brew install bind` (9.20; add
+  `$(brew --prefix)/sbin` to `PATH` if needed).
 - Put these binaries, OpenSSL, curl, Rex, Spot, and Go (see `server/go.mod`) on
   PATH. Override binaries with `HEADSCALE`, `PEBBLE`, `BIND_NAMED`, `REX`, `SPOT`.
 
 1. Run `./up.sh` in this directory. It creates local TLS/TSIG/enrollment keys,
    starts the three services, and generates `trust.pem`.
 2. In separate terminals run `./run-rex.sh` and `./run-spot.sh`.
-3. Run `./verify.sh`. A third node checks trusted HTTPS and WSS on both servers.
+3. Run `./verify.sh`. A third node checks trusted HTTPS, WSS, and same- and
+   cross-origin requests on both servers.
 4. Stop the foreground servers, then run `./down.sh`.
 
 State defaults to `./.lab` in this directory. Use the same absolute `LAB_DIR`

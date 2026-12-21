@@ -11,3 +11,6 @@ PEBBLE=${PEBBLE:-pebble}
 BIND_NAMED=${BIND_NAMED:-named}
 control_url=http://127.0.0.1:$CONTROL_PORT
 export TS_DEBUG_ACME_DIRECTORY_URL=https://127.0.0.1:$ACME_PORT/dir
+if [[ $(uname -s) == Darwin ]]; then
+  export GODEBUG="${GODEBUG:+$GODEBUG,}x509sslcertoverrideplatform=1"
+fi

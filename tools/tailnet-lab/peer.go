@@ -44,6 +44,7 @@ func verify(dir, controlURL string, domains []string) error {
 	if _, err := ts.Up(ctx); err != nil {
 		return fmt.Errorf("join verifier node: %w", err)
 	}
+	fmt.Println("Verifier joined tailnet")
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, DialContext: ts.Dial}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
@@ -51,6 +52,35 @@ func verify(dir, controlURL string, domains []string) error {
 		if err := check(ctx, client, domain); err != nil {
 			return fmt.Errorf("%s: %w", domain, err)
 		}
+		if err := checkOrigins(ctx, client, domain); err != nil {
+			return fmt.Errorf("%s: %w", domain, err)
+		}
+	}
+	return nil
+}
+
+func checkOrigins(ctx context.Context, client *http.Client, domain string) error {
+	for _, tc := range []struct {
+		origin string
+		status int
+	}{
+		{"https://" + domain, http.StatusSwitchingProtocols},
+		{"https://untrusted.example.test", http.StatusForbidden},
+	} {
+		conn, res, err := websocket.Dial(ctx, "wss://"+domain+"/api/control", &websocket.DialOptions{
+			HTTPClient: client, Subprotocols: []string{"rex.control.v1"},
+			HTTPHeader: http.Header{"Origin": {tc.origin}},
+		})
+		if conn != nil {
+			conn.CloseNow()
+		}
+		if res == nil {
+			return fmt.Errorf("origin %q: %w", tc.origin, err)
+		}
+		if res.StatusCode != tc.status {
+			return fmt.Errorf("origin %q: HTTP %d, expected %d", tc.origin, res.StatusCode, tc.status)
+		}
+		fmt.Printf("%s Origin %s: HTTP %d\n", domain, tc.origin, res.StatusCode)
 	}
 	return nil
 }
