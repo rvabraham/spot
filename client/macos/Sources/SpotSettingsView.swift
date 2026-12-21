@@ -1540,7 +1540,7 @@ struct SpotSettingsView: View {
                     .padding(.horizontal, -10)
                     rule
                     menu("Show app icon", $appIconVisibility, AppIconVisibility.allCases.map { ($0.rawValue, $0.rawValue) },
-                         roundIndicator: true, popupTitlePadding: 52)
+                         roundIndicator: true, popupTitlePadding: 38)
                         .help("With Menu bar only, the Dock icon is hidden only while all Spot windows are closed.")
                 }
             }
