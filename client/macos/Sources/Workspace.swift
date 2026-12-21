@@ -333,6 +333,13 @@ final class Workspace: ObservableObject {
         localServerStatus != nil && runtime.serverRoot != nil && currentRemoteHost == nil && !modifying
     }
 
+    func setClientLabel(_ label: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        worker.async { [runtime] in
+            let result = Result { try runtime.setClientLabel(label) }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
     func stopLocalServer() {
         guard canStopLocalServer else { return }
         modifying = true
@@ -1113,6 +1120,9 @@ final class Workspace: ObservableObject {
 
         func attach(_ id: String) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
+            if let label = UserDefaults.standard.string(forKey: WorkspacePreference.clientLabel), !label.isEmpty {
+                try? setClientLabel(label)
+            }
             let result = try control.request("session.attach", ["session_id": id])
             do {
                 guard let view = result["view"] as? [String: Any] else { throw SpotError.message("Missing session view") }
@@ -1174,6 +1184,11 @@ final class Workspace: ObservableObject {
                                   openTree(second, control: control, session: session, labels: labels))
             }
             throw SpotError.message("Invalid terminal layout")
+        }
+
+        func setClientLabel(_ label: String) throws {
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            _ = try control.request("client.set_label", ["label": label])
         }
 
         func request(_ method: String, _ args: [String: Any]) throws -> [String: Any] {

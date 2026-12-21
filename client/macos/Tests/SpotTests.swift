@@ -933,6 +933,27 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(primary.localServerStatus?.pid, additional.localServerStatus?.pid)
     }
 
+    func testWorkspaceClientLabelUsesServerValidation() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.currentSession == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNotNil(workspace.currentSession)
+        let assigned = expectation(description: "Client label set")
+        let rejected = expectation(description: "Invalid client label rejected")
+        workspace.setClientLabel("Studio") { result in
+            if case let .failure(error) = result { XCTFail(error.localizedDescription) }
+            assigned.fulfill()
+        }
+        workspace.setClientLabel(String(repeating: "x", count: 65)) { result in
+            if case .success = result { XCTFail("Server accepted an invalid client label") }
+            rejected.fulfill()
+        }
+        wait(for: [assigned, rejected], timeout: 5)
+    }
+
     func testFloatedPaneRemainsUsableAndReopens() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

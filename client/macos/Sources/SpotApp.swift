@@ -5,12 +5,19 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
     private var actions: [String: () -> Void] = [:]
     private var badgeCount = 0
     private var activitySound: NSSound?
+    var reopenWorkspace: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { clearBadge() }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag, let reopenWorkspace else { return true }
+        reopenWorkspace()
+        return false
+    }
 
     func clearBadge() {
         badgeCount = 0
@@ -89,6 +96,8 @@ struct SpotApp: App {
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
     @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
     @AppStorage(NotificationPreference.badge) private var notificationBadge = true
+    @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
+    @State private var didOpenWorkspace = false
     @State private var settingsDestination = SettingsDestination.general
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.workspace) private var focusedWorkspace
@@ -126,6 +135,12 @@ struct SpotApp: App {
     var body: some Scene {
         Window("Spot", id: "workspace") {
             workspaceContent(workspace)
+                .onAppear {
+                    if !showWindowAtLaunch && !didOpenWorkspace {
+                        DispatchQueue.main.async { workspace.window?.orderOut(nil) }
+                    }
+                    didOpenWorkspace = true
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 720)
@@ -139,7 +154,13 @@ struct SpotApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 menuAction("New Session", "session.new", shortcut: "cmd+n")
-                menuAction("New Window", "client.window.new", shortcut: "cmd+shift+n")
+                Button("New Window") {
+                    if activeWorkspace.currentSession == nil || workspace.window?.isVisible != true {
+                        openWindow(id: "workspace")
+                    }
+                    else { activeWorkspace.perform("client.window.new") }
+                }
+                .keyboardShortcut(menuShortcut("client.window.new", "cmd+shift+n"))
                 menuAction("Add Remote Host…", "client.host.add")
                 menuAction("New Tab", "client.tab.new", shortcut: "cmd+t")
                 Button("Go to Directory…") {
@@ -214,9 +235,13 @@ struct SpotApp: App {
                              updateServerChannel: { workspace.updateServerChannel($0) },
                              serverUpdateFailure: workspace.serverUpdateFailure,
                              stopServer: workspace.canStopLocalServer ? workspace.stopLocalServer : nil,
-                             startServer: workspace.serverStopped ? workspace.startStoppedServer : nil)
+                             startServer: workspace.serverStopped ? workspace.startStoppedServer : nil,
+                             setClientLabel: workspace.currentSession != nil ? workspace.setClientLabel : nil)
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
+                .onAppear {
+                    notifications.reopenWorkspace = { openWindow(id: "workspace") }
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 740, height: 520)
@@ -253,6 +278,7 @@ struct SpotApp: App {
             .focusedSceneValue(\.workspace, target)
             .preferredColorScheme(appearance.colorScheme)
             .onAppear {
+                notifications.reopenWorkspace = { openWindow(id: "workspace") }
                 target.fontSize = fontSize
                 target.openSettings = showSettings
                 target.openNewWindow = { openWindow(id: "additional-workspace") }

@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 private struct ActivityNotificationToggle: View {
@@ -189,6 +190,8 @@ enum WorkspacePreference {
     static let terminalBaseItalic = "Workspace.terminalBaseItalic"
     static let terminalFontWeight = "Workspace.terminalFontWeight"
     static let terminalLineHeight = "Workspace.terminalLineHeight"
+    static let showWindowAtLaunch = "Workspace.showWindowAtLaunch"
+    static let clientLabel = "Workspace.clientLabel"
     static let terminalFallbacks = "Workspace.terminalFallbackFontNames"
     static let paneBorder = "Workspace.showsActivePaneBorder"
     static let paneDensity = "Workspace.paneDensity"
@@ -265,6 +268,13 @@ struct SpotSettingsView: View {
     var serverUpdateFailure: String? = nil
     var stopServer: (() -> Void)? = nil
     var startServer: (() -> Void)? = nil
+    var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
+    @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
+    @State private var loginItemMessage: String?
+    @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
+    @AppStorage(WorkspacePreference.clientLabel) private var clientLabel = ""
+    @State private var clientLabelDraft: String?
+    @State private var clientLabelMessage: String?
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
     @State private var confirmBundledServer = false
@@ -679,6 +689,45 @@ struct SpotSettingsView: View {
                 }
                 .frame(minHeight: 56)
             }
+            section("Startup") {
+                card {
+                    toggleRow("Open Spot at login", value: Binding(get: { loginItemEnabled }, set: setLoginItem))
+                    if let loginItemMessage {
+                        Text(loginItemMessage).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
+                    rule
+                    toggleRow("Show a window when Spot opens", value: $showWindowAtLaunch)
+                }
+            }
+            section("App Icon") {
+                card {
+                    row("App icon") {
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable().frame(width: 30, height: 30).accessibilityHidden(true)
+                        Text("Spot – Default").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            section("Client Info") {
+                card {
+                    row("Client label") {
+                        TextField("Client label", text: Binding(
+                            get: { clientLabelDraft ?? clientLabel },
+                            set: { clientLabelDraft = $0 }
+                        ))
+                        .labelsHidden()
+                        .frame(width: 190)
+                        .onSubmit(saveClientLabel)
+                        Button("Apply", action: saveClientLabel)
+                            .disabled(setClientLabel == nil || clientLabelDraft == nil)
+                    }
+                    if let clientLabelMessage {
+                        Text(clientLabelMessage).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
+                }
+            }
         case .remoteHosts:
             card {
                 if remoteHosts.hosts.isEmpty {
@@ -1067,6 +1116,34 @@ struct SpotSettingsView: View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
         let symbol = option == .system ? "circle.lefthalf.filled" : option == .light ? "sun.max" : "moon.stars"
         return appearanceOption(title, symbol: symbol, selected: appearance == option) { appearance = option }
+    }
+
+    private func setLoginItem(_ enabled: Bool) {
+        loginItemMessage = nil
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            loginItemMessage = error.localizedDescription
+        }
+        let status = SMAppService.mainApp.status
+        loginItemEnabled = status == .enabled
+        if status == .requiresApproval { loginItemMessage = "Approve Spot in System Settings → Login Items." }
+    }
+
+    private func saveClientLabel() {
+        guard let draft = clientLabelDraft, let setClientLabel else { return }
+        let label = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        setClientLabel(label) { result in
+            switch result {
+            case .success:
+                clientLabel = label
+                if clientLabelDraft == draft { clientLabelDraft = nil }
+                clientLabelMessage = nil
+            case let .failure(error):
+                clientLabelMessage = error.localizedDescription
+            }
+        }
     }
 
     private func appearanceOption(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
