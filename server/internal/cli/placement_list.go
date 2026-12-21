@@ -15,8 +15,9 @@ type listSession struct {
 }
 
 type placementListOptions struct {
-	session, window         string
+	session, window, host   string
 	all, json, quiet, short bool
+	local                   bool
 }
 
 type listSessionCountError struct{ count int }
@@ -70,8 +71,8 @@ func (t *endpoint) listPlacement(cmd *cobra.Command, opts placementListOptions, 
 				return err
 			}
 		}
-		if opts.window != "" {
-			rows, err = filterRawBlocks(rows, opts.window)
+		if opts.window != "" || opts.local || opts.host != "" {
+			rows, err = filterRawBlocks(rows, opts)
 			if err != nil {
 				return err
 			}
@@ -151,18 +152,24 @@ func (t *endpoint) listSessionIDs(cmd *cobra.Command, selector string, all bool)
 	return ids, nil
 }
 
-func filterRawBlocks(items []json.RawMessage, window string) ([]json.RawMessage, error) {
+func filterRawBlocks(items []json.RawMessage, opts placementListOptions) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, 0, len(items))
 	for _, item := range items {
 		var block struct {
 			Window string `json:"window_id"`
+			Host   string `json:"host"`
 		}
 		if err := json.Unmarshal(item, &block); err != nil {
 			return nil, err
 		}
-		if block.Window == window || !strings.HasPrefix(window, "window:") && strings.HasSuffix(block.Window, window) {
-			out = append(out, item)
+		if opts.window != "" && block.Window != opts.window &&
+			(strings.HasPrefix(opts.window, "window:") || !strings.HasSuffix(block.Window, opts.window)) {
+			continue
 		}
+		if opts.host != "" && block.Host != opts.host || opts.local && block.Host != "" {
+			continue
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

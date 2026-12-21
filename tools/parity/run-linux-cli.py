@@ -209,6 +209,15 @@ def workflows(client, server, root, flags=(), preview=False):
         probe("window-rename", ("window", "rename", *s, window, "original"))
         probe("window-list-renamed", ("window", "list", *s), has("original"))
         probe("block-list", ("block", "list", *s, "--json"), has(block))
+        if preview:
+            probe("block-list-local", ("block", "list", *s, "--local", "--json"), has(block))
+            probe("block-list-unknown-host", ("block", "list", *s, "--host", "missing"),
+                  lambda p: 'the server has no host "missing"' in p.stderr, code=3)
+            probe("block-list-conflicting-filters", ("block", "list", *s, "--host", "missing", "--local"),
+                  lambda p: "group [host local]" in p.stderr, code=2)
+            probe("block-list-filter-add-host", ("hosts", "add", "OtherTest", "127.0.0.1:7297"))
+            probe("block-list-other-host", ("block", "list", *s, "-H", "othertest", "--json"), member("blocks", []))
+            probe("block-list-filter-remove-host", ("hosts", "remove", "OtherTest"))
         probe("block-inspect", ("block", "inspect", *s, block), has(block))
         probe("block-rename", ("block", "rename", *s, block, "original"))
         probe("block-types", ("block", "types", "--json"), has("com.superlogical.terminal"))
