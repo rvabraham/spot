@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import Metal
 import SwiftUI
 import XCTest
 
@@ -42,11 +43,22 @@ final class SpotTests: XCTestCase {
             let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark), fontSize: .constant(14))
                 .environment(\.colorScheme, .dark)
                 .frame(width: 740, height: 570)
-            let renderer = ImageRenderer(content: content)
-            let image = try XCTUnwrap(renderer.cgImage)
-            XCTAssertEqual(image.width, 740)
-            XCTAssertEqual(image.height, 570)
-            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            let hosting = NSHostingView(rootView: content)
+            hosting.frame = CGRect(x: 0, y: 0, width: 740, height: 570)
+            hosting.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            XCTAssertEqual(bitmap.pixelsWide, 740)
+            XCTAssertEqual(bitmap.pixelsHigh, 570)
+            let detail = try XCTUnwrap(bitmap.colorAt(x: 600, y: 220)?.usingColorSpace(.sRGB))
+            let hasDetail = stride(from: 221, to: 715, by: 2).contains { x in
+                stride(from: 12, to: 155, by: 2).contains { y in
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                    return abs(pixel.redComponent - detail.redComponent) > 0.15
+                }
+            }
+            XCTAssertTrue(hasDetail, "Missing detail content for \(page.rawValue)")
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
             attachment.name = "spot-settings-\(page.rawValue.lowercased())"
             attachment.lifetime = .keepAlways
@@ -131,5 +143,23 @@ final class SpotTests: XCTestCase {
         attachment.name = "spot-terminal-offscreen"
         attachment.lifetime = .keepAlways
         add(attachment)
+
+        try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[48;2;255;0;0m \u{1b}[0;7m \u{1b}[0m".utf8))
+        let renderer = try TerminalMetalRenderer(device: XCTUnwrap(MTLCreateSystemDefaultDevice()))
+        let frameTexture = try renderer.renderBackgrounds(surface: surface, width: 32, height: 16,
+                                                           cellSize: CGSize(width: 8, height: 8),
+                                                           origin: CGPoint(x: 2, y: 2),
+                                                           foreground: .white, background: .black)
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: 4)
+            frameTexture.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+            return bytes
+        }
+        XCTAssertEqual(pixel(1, 2), [0, 0, 0, 255])
+        XCTAssertEqual(pixel(2, 2), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(9, 9), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(10, 2), [255, 255, 255, 255])
+        XCTAssertEqual(pixel(18, 2), [0, 0, 0, 255])
+        XCTAssertEqual(pixel(2, 10), [0, 0, 0, 255])
     }
 }
