@@ -39,6 +39,9 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
+    @AppStorage(WorkspacePreference.terminalDisplayP3) private var displayP3 = false
+    @AppStorage(WorkspacePreference.terminalMinimumContrast) private var minimumContrast = true
+    @AppStorage(WorkspacePreference.terminalForceThemePalette) private var forceThemePalette = false
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
@@ -64,6 +67,9 @@ struct NativeTerminalView: NSViewRepresentable {
         view.fontSize = workspace.fontSize
         view.darkTheme = darkTheme
         view.lightTheme = lightTheme
+        view.displayP3 = displayP3
+        view.minimumContrast = minimumContrast
+        view.forceThemePalette = forceThemePalette
         view.importedThemes = SettingsTheme.imported(from: importedThemes)
         view.darkGlassTint = glassTint
         view.showsBackdrop = showsBackdrop
@@ -116,6 +122,9 @@ final class PlatformRenderView: NSView {
     var fontSize: CGFloat = 12
     var darkTheme = "merino-dark"
     var lightTheme = "merino-light"
+    var displayP3 = false
+    var minimumContrast = true
+    var forceThemePalette = false
     var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
     var showsBackdrop = false {
@@ -237,7 +246,7 @@ final class PlatformRenderView: NSView {
         let layer = CAMetalLayer()
         layer.device = MTLCreateSystemDefaultDevice()
         layer.pixelFormat = .bgra8Unorm
-        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        layer.colorspace = TerminalColorOptions(displayP3: displayP3).colorSpace
         layer.isOpaque = isOpaque
         return layer
     }
@@ -275,6 +284,8 @@ final class PlatformRenderView: NSView {
             return
         }
         let scale = window.backingScaleFactor
+        var colors = TerminalColorOptions(displayP3: displayP3, minimumContrast: minimumContrast)
+        if layer.colorspace != colors.colorSpace { layer.colorspace = colors.colorSpace }
         layer.contentsScale = scale
         let drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
         if layer.drawableSize != drawableSize { layer.drawableSize = drawableSize }
@@ -293,11 +304,16 @@ final class PlatformRenderView: NSView {
                 let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 let selected = dark ? darkTheme : lightTheme
                 let imported = importedThemes.first { $0.id == selected }
-                surface?.themePalette = imported?.palette ?? []
-                if let theme = imported ?? (dark ? SettingsTheme.dark : SettingsTheme.light).first(where: { $0.id == selected }) {
+                let builtIn = dark ? SettingsTheme.dark : SettingsTheme.light
+                if let theme = imported ?? builtIn.first(where: { $0.id == selected }) {
                     fg = SettingsTheme.color(theme.foreground)
                     bg = SettingsTheme.color(theme.background)
                 }
+                if forceThemePalette {
+                    let theme = imported ?? builtIn.first(where: { $0.id == selected }) ?? builtIn[0]
+                    colors.textPalette = TerminalColorOptions.ansiPalette(theme.palette)
+                }
+                surface?.themePalette = imported?.palette ?? []
             }
             bg = renderBackground(theme: bg)
             let animating = try renderer.present(surface: surface, drawable: drawable,
@@ -308,7 +324,7 @@ final class PlatformRenderView: NSView {
                                                 transparentBackground: showsBackdrop &&
                                                     !(fillPaddingWithProgramColor && surface?.programBackground != nil),
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
-                                                cometEnabled: cometEnabled, fontOptions: fontOptions,
+                                                cometEnabled: cometEnabled, fontOptions: fontOptions, colorOptions: colors,
                                                 observeDrawable: observeDrawable)
             updateCursorTimer(blinking: cursorShouldBlink)
             if animating && !resizeUpdatePending {

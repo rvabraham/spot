@@ -101,7 +101,8 @@ final class TerminalMetalRenderer {
     func renderOffscreen(surface: TerminalSurface, width: Int, height: Int, cellSize: CGSize, fontSize: CGFloat,
                          origin: CGPoint = .zero, foreground: NSColor, background: NSColor,
                          focused: Bool = true, blinkVisible: Bool = true,
-                         cursorComet: [CursorComet.Segment] = [], fontOptions: TerminalFontOptions = .init()) throws -> MTLTexture {
+                         cursorComet: [CursorComet.Segment] = [], fontOptions: TerminalFontOptions = .init(),
+                         colorOptions: TerminalColorOptions = .init()) throws -> MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
                                                                     width: width, height: height, mipmapped: false)
         descriptor.storageMode = .shared
@@ -111,7 +112,8 @@ final class TerminalMetalRenderer {
         }
         let command = try encode(surface: surface, target: target, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
-                                 focused: focused, blinkVisible: blinkVisible, cursorComet: cursorComet, fontOptions: fontOptions)
+                                 focused: focused, blinkVisible: blinkVisible, cursorComet: cursorComet, fontOptions: fontOptions,
+                                 colorOptions: colorOptions)
         command.commit()
         command.waitUntilCompleted()
         if let error = command.error { throw error }
@@ -122,6 +124,7 @@ final class TerminalMetalRenderer {
                  origin: CGPoint, foreground: NSColor, background: NSColor,
                  transparentBackground: Bool = false,
                  focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init(),
+                 colorOptions: TerminalColorOptions = .init(),
                  observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)? = nil) throws -> Bool {
         let target = drawable.texture
         let now = CACurrentMediaTime()
@@ -147,7 +150,7 @@ final class TerminalMetalRenderer {
         let command = try encode(surface: surface, target: scene, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
                                  focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions,
-                                 clearColor: clear)
+                                 clearColor: clear, colorOptions: colorOptions)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -178,7 +181,7 @@ final class TerminalMetalRenderer {
                         origin: CGPoint, foreground: NSColor, background: NSColor,
                         focused: Bool, blinkVisible: Bool, cursorComet: [CursorComet.Segment],
                         fontOptions: TerminalFontOptions = .init(),
-                        clearColor: SIMD4<Float>? = nil) throws -> MTLCommandBuffer {
+                        clearColor: SIMD4<Float>? = nil, colorOptions: TerminalColorOptions) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
         }
@@ -202,18 +205,36 @@ final class TerminalMetalRenderer {
             SIMD4(Float(origin.x + CGFloat(column) * cellSize.width),
                   Float(origin.y + CGFloat(row) * cellSize.height), Float(cellSize.width), Float(cellSize.height))
         }
-        var glyphCells: [(column: Int, row: Int, string: String, tint: NSColor, flags: UInt16, columns: Int)] = []
-        surface?.forEachCell { column, row, string, fg, bg, flags, columns in
+        struct ColorPair: Hashable {
+            let text: SIMD4<Float>
+            let background: SIMD4<Float>
+            let usePalette: Bool
+            let ansiIndex: Int?
+        }
+        var resolved: [ColorPair: SIMD4<Float>] = [:]
+        var glyphCells: [(column: Int, row: Int, string: String, tint: SIMD4<Float>, flags: UInt16, columns: Int)] = []
+        surface?.forEachRenderCell { column, row, string, fg, bg, flags, columns, selected, ansiIndex in
             let rect = bounds(column, row)
             guard rect.x < Float(target.width), rect.y < Float(target.height) else { return }
             let inverse = flags & 16 != 0
-            if let fill = inverse ? (fg ?? foreground) : bg {
-                cells.append(CellBackground(bounds: rect, color: Self.components(fill)))
-            }
+            let fill = (inverse ? (fg ?? foreground) : bg).map(Self.components)
+            if let fill { cells.append(CellBackground(bounds: rect, color: fill)) }
             guard !string.isEmpty, flags & 32 == 0 else { return }
-            let tint = inverse ? (bg ?? background) : (fg ?? foreground)
-            glyphCells.append((column, row, string, tint, flags, columns))
-            let color = Self.components(tint)
+            let source = inverse ? bg : fg
+            var color = Self.components(source ?? (inverse ? background : foreground))
+            let usePalette = !colorOptions.textPalette.isEmpty && !selected && source != nil
+            if colorOptions.minimumContrast || usePalette {
+                let pair = ColorPair(text: color, background: fill ?? clear, usePalette: usePalette,
+                                     ansiIndex: usePalette ? ansiIndex : nil)
+                if let result = resolved[pair] {
+                    color = result
+                } else {
+                    color = colorOptions.resolvedText(color, background: pair.background, usePalette: usePalette,
+                                                      ansiIndex: pair.ansiIndex)
+                    resolved[pair] = color
+                }
+            }
+            glyphCells.append((column, row, string, color, flags, columns))
             if flags & 0x700 != 0 {
                 cells.append(CellBackground(bounds: SIMD4(rect.x, rect.y + rect.w - 2, rect.z, 1), color: color))
             }
@@ -271,7 +292,7 @@ final class TerminalMetalRenderer {
                 }
             }
             guard let entry = glyphAtlas.glyph(glyph.string, flags: glyph.flags, columns: glyph.columns) else { continue }
-            var color = Self.components(glyph.tint)
+            var color = glyph.tint
             if glyph.flags & 4 != 0 { color.w *= 0.6 }
             let bytes = SIMD4<UInt8>(clamping: SIMD4<Int32>((color * 255).rounded(.toNearestOrAwayFromZero)))
             let batch = entry.page * 2 + (entry.color ? 1 : 0)

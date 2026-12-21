@@ -611,6 +611,35 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.cursorGlideOffset), 168)
     }
 
+    func testTerminalColorOptionsApplyANSIOverridesAndMinimumContrast() {
+        let theme: [UInt32] = [0, 0x00ff00, 0x0000ff, 0xffffff, 0, 0, 0, 0]
+        let palette = TerminalColorOptions.ansiPalette(theme)
+        XCTAssertEqual(palette.count, 16)
+        XCTAssertEqual(TerminalColorOptions.ansiPalette(palette), palette)
+        let white = SIMD4<Float>(1, 1, 1, 1)
+        let gray = SIMD4<Float>(0.8, 0.8, 0.8, 1)
+        let options = TerminalColorOptions(textPalette: palette)
+        XCTAssertEqual(options.resolvedText(gray, background: white, usePalette: true, ansiIndex: 9),
+                       SIMD4(0, 1, 0, 1))
+        XCTAssertEqual(options.resolvedText(SIMD4(0.1, 0.1, 0.9, 1), background: white, usePalette: true),
+                       SIMD4(0, 0, 1, 1))
+        XCTAssertEqual(options.resolvedText(gray, background: white, usePalette: false), gray)
+        let contrast = TerminalColorOptions(minimumContrast: true)
+        XCTAssertLessThan(contrast.resolvedText(gray, background: white, usePalette: false).x, 0.466)
+        XCTAssertGreaterThan(contrast.resolvedText(SIMD4(0.1, 0.1, 0.1, 1),
+                                                   background: SIMD4(0, 0, 0, 1), usePalette: false).x, 0.455)
+        XCTAssertEqual(contrast.resolvedText(SIMD4(0, 0, 0, 1), background: white, usePalette: false),
+                       SIMD4(0, 0, 0, 1))
+    }
+
+    @MainActor
+    func testTerminalMetalLayerUsesSelectedColorSpace() {
+        let view = PlatformRenderView()
+        XCTAssertEqual((view.makeBackingLayer() as? CAMetalLayer)?.colorspace?.name, CGColorSpace.sRGB)
+        view.displayP3 = true
+        XCTAssertEqual((view.makeBackingLayer() as? CAMetalLayer)?.colorspace?.name, CGColorSpace.displayP3)
+    }
+
     func testGlyphAtlasSeparatesColorGlyphsFromTextMasks() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let atlas = TerminalGlyphAtlas(device: device, fontSize: 16, cellSize: CGSize(width: 10, height: 22))
@@ -2362,6 +2391,9 @@ final class SpotTests: XCTestCase {
             ("client.setting.interface.splits_focus.autobalance", "Workspace.balancesSplitsOnCreation", true),
             ("client.setting.themes.light.extended_palette", "Workspace.lightUsesExtendedThemePalette", true),
             ("client.setting.themes.dark.extended_palette", "Workspace.darkUsesExtendedThemePalette", true),
+            ("client.setting.terminal.colors.display_p3", WorkspacePreference.terminalDisplayP3, false),
+            ("client.setting.terminal.colors.contrast", WorkspacePreference.terminalMinimumContrast, true),
+            ("client.setting.terminal.colors.palette", WorkspacePreference.terminalForceThemePalette, false),
             ("client.setting.interface.splits_focus.focus_follows_mouse", WorkspacePreference.focusFollowsMouse, false),
             ("client.setting.terminal.advanced_fonts.ligatures", WorkspacePreference.terminalLigatures, true),
             ("client.setting.terminal.advanced_fonts.smoothing", WorkspacePreference.terminalSmoothing, false),
@@ -3264,6 +3296,26 @@ final class SpotTests: XCTestCase {
         attachment.name = "spot-terminal-offscreen"
         attachment.lifetime = .keepAlways
         add(attachment)
+
+        try surface.append(Data("\u{1b}[0m\u{1b}[2J\u{1b}[H\u{1b}[31;44m█\u{1b}[0;38;2;204;204;204m█\u{1b}[0m\u{1b}[?25l".utf8))
+        func colorFrame(_ options: TerminalColorOptions) throws -> [UInt8] {
+            let texture = try renderer.renderOffscreen(surface: surface, width: 24, height: 18,
+                                                       cellSize: CGSize(width: 8, height: 18), fontSize: 12,
+                                                       foreground: .black, background: .white, colorOptions: options)
+            var pixels = [UInt8](repeating: 0, count: 24 * 18 * 4)
+            texture.getBytes(&pixels, bytesPerRow: 24 * 4, from: MTLRegionMake2D(0, 0, 24, 18), mipmapLevel: 0)
+            return pixels
+        }
+        let standard = try colorFrame(.init())
+        var palette = Array(repeating: UInt32(0), count: 16)
+        palette[1] = 0x00ff00
+        let overridden = try colorFrame(.init(textPalette: palette))
+        let legible = try colorFrame(.init(minimumContrast: true))
+        let first = (0..<18).flatMap { row in (0..<8).map { (row * 24 + $0) * 4 } }
+        let second = first.map { $0 + 8 * 4 }
+        XCTAssertTrue(first.contains { Int(overridden[$0 + 1]) > Int(standard[$0 + 1]) + 30 })
+        XCTAssertTrue(first.contains { standard[$0 + 2] > 40 && overridden[$0...$0 + 3] == standard[$0...$0 + 3] })
+        XCTAssertTrue(second.contains { Int(legible[$0]) + 50 < Int(standard[$0]) })
 
         try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[48;2;255;0;0m \u{1b}[0;7m \u{1b}[0m\u{1b}[6 q\u{1b}[?25h".utf8))
         let frameTexture = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
