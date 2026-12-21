@@ -189,7 +189,7 @@ struct RemoteHostEditor: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    Text("Spot saves the address and connects to it from this Mac.")
+                    Text("Spot connects to the address and saves it on this Mac.")
                         .font(.system(size: 13)).foregroundStyle(footnoteColor)
                 }
             }
@@ -255,7 +255,9 @@ struct RemoteHostEditor: View {
                         self.error = error.localizedDescription
                     }
                 }
-                .buttonStyle(FooterButton(width: draft.isNew ? 53 : 60, foreground: .white, background: actionTint))
+                .buttonStyle(FooterButton(width: draft.isNew ? 53 : 60,
+                    foreground: scheme == .dark ? Color(.sRGB, red: 13 / 255, green: 17 / 255, blue: 23 / 255) : .white,
+                    background: actionTint))
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 16)
@@ -269,12 +271,14 @@ struct RemoteHostEditor: View {
 
     private struct HostTextFieldBezel: ViewModifier {
         let focused: Bool
+        @Environment(\.colorScheme) private var scheme
 
         func body(content: Content) -> some View {
             content
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(Color(nsColor: .textBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                .background(scheme == .dark ? Color(.sRGB, red: 30 / 255, green: 32 / 255, blue: 35 / 255)
+                            : Color(nsColor: .textBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5)
                         .strokeBorder(Color.primary.opacity(0.12))
