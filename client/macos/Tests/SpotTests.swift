@@ -947,6 +947,39 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true), 0.570)
         XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false), 0.563)
         XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true))
+        XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .off))
+        XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true, speed: .custom))
+        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false, speed: .custom, interval: 550), 0.55)
+        XCTAssertLessThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .fast) ?? 1, 0.570)
+        XCTAssertGreaterThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .slow) ?? 0, 0.570)
+    }
+
+    @MainActor
+    func testPaletteCursorBlinkPreferences() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let speed = "client.setting.terminal.cursor.blink"
+        let interval = "client.setting.terminal.cursor.interval"
+        let speedKey = TerminalCursorBlinkSpeed.preferenceKey
+        let intervalKey = TerminalCursorBlinkSpeed.intervalKey
+
+        XCTAssertTrue(workspace.perform(speed, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: speedKey), "fast")
+        XCTAssertFalse(workspace.perform(speed, value: "invalid", preferences: defaults))
+        XCTAssertTrue(workspace.perform(speed, value: "custom", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: speedKey), "custom")
+        XCTAssertTrue(workspace.perform(interval, value: "increase 1", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 550)
+        XCTAssertTrue(workspace.perform(interval, value: "decrease 2", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 450)
+        XCTAssertTrue(workspace.perform(interval, value: "600", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 600)
+        XCTAssertTrue(workspace.perform(interval, value: "99999", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), TerminalCursorBlinkSpeed.intervalRange.upperBound)
+        XCTAssertTrue(workspace.perform(interval, value: "reset", preferences: defaults))
+        XCTAssertNil(defaults.object(forKey: intervalKey))
     }
 
     func testInitiallyUnboundShortcutCanBeRecordedAndDispatched() throws {

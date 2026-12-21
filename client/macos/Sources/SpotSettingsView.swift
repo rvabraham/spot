@@ -645,6 +645,16 @@ enum TerminalCursorShape: String, CaseIterable {
     }
 }
 
+enum TerminalCursorBlinkSpeed: String, CaseIterable {
+    case off, slow, normal, fast, custom
+
+    static let preferenceKey = "Workspace.terminalCursorBlinkSpeed"
+    static let intervalKey = "Workspace.terminalCursorBlinkIntervalMilliseconds"
+    static let defaultInterval = 500
+    static let intervalRange = 50...2000
+    static let intervalStep = 50
+}
+
 enum GlobalShortcutSettings {
     static func titles(matching query: String) -> [String] {
         ActionCatalog.actions.filter {
@@ -733,6 +743,8 @@ struct SpotSettingsView: View {
     @AppStorage(NotificationPreference.volume) private var notificationVolume = NotificationPreference.defaultVolume
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
+    @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
+    @AppStorage(TerminalCursorBlinkSpeed.intervalKey) private var cursorBlinkInterval = TerminalCursorBlinkSpeed.defaultInterval
     @AppStorage(WorkspacePreference.prefersGeneratedTitles) private var prefersGeneratedTitles = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
@@ -1734,6 +1746,23 @@ struct SpotSettingsView: View {
                             }
                         }
                         .labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 209)
+                    }
+                    rule
+                    row("Blink speed") {
+                        Picker("Blink speed", selection: $cursorBlinkSpeed) {
+                            ForEach(TerminalCursorBlinkSpeed.allCases, id: \.self) { speed in
+                                Text(speed.rawValue.capitalized).tag(speed)
+                            }
+                        }
+                        .labelsHidden().frame(width: 120)
+                    }
+                    if cursorBlinkSpeed == .custom {
+                        rule
+                        row("Blink interval") {
+                            typographyNumber("Blink interval", value: $cursorBlinkInterval,
+                                             range: TerminalCursorBlinkSpeed.intervalRange, step: TerminalCursorBlinkSpeed.intervalStep,
+                                             symbol: "timer", unit: "ms", fieldWidth: 38)
+                        }
                     }
                     rule
                     toggleRow("Force style", value: $forceCursorShape)

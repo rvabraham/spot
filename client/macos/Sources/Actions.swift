@@ -661,6 +661,9 @@ struct PaletteInput {
                 }
                 return result
             },
+        "client.setting.terminal.cursor.interval":
+            adjustableNumber(TerminalCursorBlinkSpeed.intervalKey, TerminalCursorBlinkSpeed.intervalRange,
+                             step: TerminalCursorBlinkSpeed.intervalStep, initial: Double(TerminalCursorBlinkSpeed.defaultInterval)),
         "client.setting.terminal.cursor.shader": Self(prompt: "Off or Comet") { text, _ in
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard value == "off" || value == "comet" else { return nil }
@@ -882,6 +885,18 @@ private struct PalettePreference {
             defaults.set(next.1, forKey: WorkspacePreference.terminalItalic)
         },
         "client.setting.terminal.cursor.style": cycle(TerminalCursorShape.preferenceKey, TerminalCursorShape.allCases.map(\.rawValue)),
+        "client.setting.terminal.cursor.blink": Self(assign: { value, defaults in
+            guard let speed = TerminalCursorBlinkSpeed(rawValue: value) else { return false }
+            defaults.set(speed.rawValue, forKey: TerminalCursorBlinkSpeed.preferenceKey)
+            return true
+        }) { defaults in
+            let key = TerminalCursorBlinkSpeed.preferenceKey
+            let speed = defaults.string(forKey: key).flatMap(TerminalCursorBlinkSpeed.init(rawValue:)) ?? .normal
+            let choices = TerminalCursorBlinkSpeed.allCases
+            if let index = choices.firstIndex(of: speed) {
+                defaults.set(choices[(index + 1) % choices.count].rawValue, forKey: key)
+            }
+        },
         "client.setting.terminal.keyboard.option":
             cycle(TerminalOptionKey.preferenceKey, TerminalOptionKey.allCases.map(\.rawValue),
                   values: Dictionary(uniqueKeysWithValues: TerminalOptionKey.allCases.map {
