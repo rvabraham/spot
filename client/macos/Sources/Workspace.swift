@@ -7,6 +7,7 @@ final class TerminalPane: ObservableObject, Identifiable {
     @Published var failure: String?
     @Published var label: String
     @Published private(set) var automaticTitle = "zsh ~"
+    @Published private(set) var programName = "zsh"
     var title: String { label.isEmpty ? automaticTitle : label }
     private let home: String?
     private let resolvedHome: String?
@@ -76,6 +77,7 @@ final class TerminalPane: ObservableObject, Identifiable {
             reportedTitle = nil
         }
         let name = foreground?["name"] as? String ?? "zsh"
+        if programName != name { programName = name }
         let cwd = (foreground?["cwd"] ?? child?["cwd"]) as? String ?? "~"
         let directory: String
         if let base = [home, resolvedHome].compactMap({ $0 }).first(where: { cwd == $0 || cwd.hasPrefix($0 + "/") }) {

@@ -386,7 +386,7 @@ struct WorkspaceView: View {
 
     private var toolbar: some View {
         HStack(spacing: 9) {
-            if toolbarPlacement == .above && !fullScreen { Color.clear.frame(width: 87) }
+            if toolbarPlacement == .above && !fullScreen { Color.clear.frame(width: 88) }
             Button { workspace.showSessionPicker() } label: {
                 Label(workspace.sessions.first { $0.id == workspace.currentSession }?.title ?? "Sessions",
                       systemImage: "macwindow")
@@ -402,9 +402,10 @@ struct WorkspaceView: View {
             }
             if !workspace.sidebar {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 0) {
                         ForEach(workspace.tabs) { tab in tabButton(tab, width: 240, inline: true) }
                     }
+                    .background(.primary.opacity(0.04), in: Capsule())
                 }
                 .scrollIndicators(.hidden)
                 .accessibilityElement(children: .contain)
@@ -444,7 +445,7 @@ struct WorkspaceView: View {
                         Color.clear.contentShape(Rectangle())
                     }
                 }
-                .frame(height: 32)
+                .frame(height: 50)
                 .onHover { hoveringToolbar = $0 }
             }
             if !toolbarPlacement.vertical || workspace.sidebar {
@@ -481,11 +482,15 @@ struct WorkspaceView: View {
                 if active { workspace.setSessionCollapsed(!collapsed) }
                 else { workspace.switchSession(session.id) }
             } label: {
-                Label(session.label.isEmpty ? "Session" : session.label,
-                      systemImage: active && !collapsed ? "chevron.down" : "chevron.right")
+                if toolbarPlacement.vertical {
+                    Text(session.title).foregroundStyle(.secondary)
+                } else {
+                    Label(session.title, systemImage: active && !collapsed ? "chevron.down" : "chevron.right")
+                }
             }
             .buttonStyle(.plain).font(.caption)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, toolbarPlacement.vertical ? 20 : 9)
+            .padding(.vertical, toolbarPlacement.vertical ? 2 : 0)
             .contextMenu {
                 Button("Rename Session…", systemImage: "pencil") {
                     workspace.renameSession(session)
@@ -514,7 +519,10 @@ struct WorkspaceView: View {
                 }
             ))
             if active {
-                ForEach(workspace.sidebarTabs) { tab in tabButton(tab, width: sidebarWidth - 16) }
+                ForEach(workspace.sidebarTabs) { tab in
+                    tabButton(tab, width: sidebarWidth - 16)
+                        .padding(.leading, toolbarPlacement.vertical ? 8 : 0)
+                }
             }
         }
     }
@@ -600,7 +608,7 @@ struct WorkspaceView: View {
                 .buttonStyle(.plain)
                 .help("Restore Default Title")
             }
-            .frame(width: width, height: 24)
+            .frame(width: width, height: 32)
             .onExitCommand { workspace.rename = nil }
         } else {
             tabSelectionButton(tab, width: width, inline: inline)
@@ -609,8 +617,10 @@ struct WorkspaceView: View {
 
     private func tabSelectionButton(_ tab: WorkspaceTab, width: CGFloat, inline: Bool) -> some View {
         Button { workspace.select(tab.id) } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "terminal")
+            HStack(spacing: 8) {
+                if let pane = tab.panes.first(where: { $0.id == tab.focus }) ?? tab.panes.first {
+                    ProgramIcon(pane: pane, badge: true)
+                }
                 Text(tab.title)
                 Spacer(minLength: 0)
                 if workspace.unreadTabs.contains(tab.id) {
@@ -640,10 +650,15 @@ struct WorkspaceView: View {
                         .background(.primary.opacity(0.06), in: Capsule())
                 }
             }
-            .font(.system(size: 11))
-            .padding(.horizontal, 9)
-            .frame(width: width, height: 24)
-            .background(.primary.opacity(tab.id == workspace.selection ? 0.09 : 0), in: Capsule())
+            .font(.system(size: 13))
+            .padding(.horizontal, inline ? 12 : 10)
+            .frame(width: width, height: inline ? 32 : 28)
+            .background {
+                if tab.id == workspace.selection {
+                    Capsule().fill(.background)
+                        .overlay { Capsule().strokeBorder(.primary.opacity(0.10)) }
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -831,6 +846,10 @@ struct WorkspaceView: View {
                         if focused {
                             chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
                             chromeButton("rectangle.split.1x2", label: "Split Down") { workspace.split(.down) }
+                            chromeButton("rectangle.on.rectangle", label: "Float Pane") { workspace.floatPane(pane) }
+                                .disabled(workspace.tab?.floatingIndex(containing: pane.id) != nil)
+                            chromeButton(workspace.zoom ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                                         label: workspace.zoom ? "Unzoom Pane" : "Zoom Pane") { workspace.zoom.toggle() }
                             chromeButton("xmark", label: "Close Pane") { workspace.closePane() }
                         }
                         if let tab = workspace.tab, let index = tab.floatingIndex(containing: pane.id) {
@@ -930,8 +949,35 @@ struct WorkspaceView: View {
         @ObservedObject var pane: TerminalPane
 
         var body: some View {
-            Label(pane.title, systemImage: "chevron.right")
-                .font(.system(size: 10, weight: .medium))
+            HStack(spacing: 5) {
+                ProgramIcon(pane: pane, badge: false)
+                Text(pane.title)
+            }
+            .font(.system(size: 13, weight: .medium))
+        }
+    }
+
+    private struct ProgramIcon: View {
+        @ObservedObject var pane: TerminalPane
+        let badge: Bool
+
+        var body: some View {
+            let glyph = switch pane.programName {
+            case "zsh": "WorkspaceZshGlyph"
+            case "sleep": "WorkspaceSleepGlyph"
+            default: "WorkspaceTerminalGlyph"
+            }
+            Image(glyph)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 14, height: 14)
+                .padding(.horizontal, badge ? 3 : 0)
+                .background {
+                    if badge {
+                        RoundedRectangle(cornerRadius: 4).fill(pane.programName == "zsh" ? Color(white: 0.14) : Color.primary.opacity(0.07))
+                    }
+                }
+                .accessibilityHidden(true)
         }
     }
 
