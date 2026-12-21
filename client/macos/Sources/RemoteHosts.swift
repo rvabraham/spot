@@ -328,7 +328,7 @@ struct RemoteHostEditor: View {
                             .modifier(HostTextFieldBezel(focused: false))
                     }
                     Divider()
-                    field("Icon", spacing: 13) {
+                    field("Icon", spacing: 13, height: 36) {
                         Picker("Host icon", selection: $draft.icon) {
                             ForEach(SSHRemoteHost.Icon.allCases, id: \.self) { icon in
                                 Label(icon.rawValue, systemImage: icon.symbol).tag(icon)
@@ -337,7 +337,12 @@ struct RemoteHostEditor: View {
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .buttonStyle(.borderless)
-                        .frame(width: 101)
+                        .frame(width: 101, height: 24)
+                        .background(alignment: .trailing) {
+                            Circle().fill(.primary.opacity(0.08))
+                                .frame(width: 20, height: 20)
+                                .padding(.trailing, 3)
+                        }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
@@ -353,7 +358,7 @@ struct RemoteHostEditor: View {
                     .padding(.leading, 10)
             }
             .padding([.horizontal, .top], 20)
-            .padding(.bottom, 16)
+            .padding(.bottom, 18)
             sheetDivider.offset(y: 1)
             HStack(spacing: 8) {
                 Spacer()
@@ -461,12 +466,13 @@ struct RemoteHostEditor: View {
         }
     }
 
-    private func field(_ title: String, spacing: CGFloat = 8, @ViewBuilder content: () -> some View) -> some View {
+    private func field(_ title: String, spacing: CGFloat = 8, height: CGFloat = 38,
+                       @ViewBuilder content: () -> some View) -> some View {
         HStack(spacing: spacing) {
             Text(title).frame(width: 64, alignment: .leading)
             content()
         }
         .font(.system(size: 13))
-        .frame(height: 38)
+        .frame(height: height)
     }
 }

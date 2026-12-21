@@ -2492,8 +2492,8 @@ struct SpotSettingsView: View {
         ))
         let detail = Color(nsColor: SettingsTheme.color(dark ? (glass ? 0x10141b : 0x0d1117) : (lightClassic ? 0xfcfcfc : 0xffffff)))
         let shell = Color(nsColor: SettingsTheme.color(dark ? 0x090d13 : 0xf9f9f9))
-        let top = glass && !dark ? Color(nsColor: SettingsTheme.color(0xd7dde3)) : shell
-        let bottom = glass && !dark ? Color(nsColor: SettingsTheme.color(0xcad1d9)) : shell
+        let top = glass && !dark ? Color(nsColor: SettingsTheme.color(scheme == .light ? 0xdbe8f2 : 0xd7dde3)) : shell
+        let bottom = glass && !dark ? Color(nsColor: SettingsTheme.color(scheme == .light ? 0xc4d1dc : 0xcad1d9)) : shell
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 1.5) {
                 ForEach([Color(red: 1, green: 0.33, blue: 0.29), .yellow, .green], id: \.self) { color in
@@ -2503,7 +2503,7 @@ struct SpotSettingsView: View {
             VStack(spacing: 2) {
                 RoundedRectangle(cornerRadius: 2).fill(detail)
                     .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(divider, lineWidth: 0.7) }
-                    .frame(height: 14)
+                    .frame(height: scheme == .light ? 16 : 14)
                 HStack(spacing: 2) {
                     ForEach(0..<2) { _ in
                         RoundedRectangle(cornerRadius: 2).fill(detail)
@@ -2520,9 +2520,9 @@ struct SpotSettingsView: View {
 
     private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
-        let top = appIcon ? color(dark: (0, 68, 132), light: (0, 160, 255))
+        let top = appIcon ? color(dark: (0, 68, 132), light: (0, 171, 255))
             : color(dark: (0, 70, 136), light: (0, 165, 255))
-        let bottom = appIcon ? color(dark: (0, 39, 89), light: (0, 80, 183))
+        let bottom = appIcon ? color(dark: (0, 39, 89), light: (0, 89, 193))
             : color(dark: (0, 41, 91), light: (0, 87, 197))
         let highlight = appIcon ? color(dark: (0, 117, 187), light: (0, 194, 255))
             : color(dark: (0, 115, 191), light: (0, 193, 255))
@@ -2859,7 +2859,7 @@ struct SpotSettingsView: View {
                             .offset(y: 1)
                         Spacer(minLength: 0)
                         Text("~/")
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
                             .background(selected ? foreground : promptAccent.opacity(dark ? 0.30 : 0.22),
@@ -2873,11 +2873,11 @@ struct SpotSettingsView: View {
                             }
                     }
                     .padding(.leading, 5).padding(.trailing, 9)
-                    HStack(spacing: -2) {
+                    HStack(spacing: -1.5) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb)))
                                 .frame(width: 14, height: 14)
-                                .background(Circle().fill(background).padding(-2))
+                                .background(Circle().fill(background).padding(-1))
                                 .zIndex(-Double(index))
                         }
                     }
