@@ -368,6 +368,11 @@ final class PlatformRenderView: NSView {
         resetCursorBlink()
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
         let escape = "\u{1b}"
+        let modifiers = event.modifierFlags.intersection([.control, .option, .shift])
+        if modifiers == .control, event.keyCode == 36 || event.keyCode == 76 {
+            input?(escape + "[27;5;13~")
+            return
+        }
         let special: [UInt16: String] = [36: "\r", 76: "\r", 48: "\t", 51: "\u{7f}", 53: escape,
                                          123: escape + "[D", 124: escape + "[C", 125: escape + "[B",
                                          126: escape + "[A", 115: escape + "[H", 119: escape + "[F",

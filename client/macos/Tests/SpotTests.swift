@@ -186,6 +186,25 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalSendsControlReturnSeparatelyFromPlainReturn() throws {
+        let view = PlatformRenderView()
+        var input = ""
+        view.input = { input += $0 }
+        for keyCode: UInt16 in [36, 76] {
+            input = ""
+            for flags: NSEvent.ModifierFlags in [.control, []] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags,
+                    timestamp: 0, windowNumber: 0, context: nil, characters: "\r",
+                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: keyCode
+                ))
+                view.keyDown(with: event)
+            }
+            XCTAssertEqual(Array(input.utf8), [27, 91, 50, 55, 59, 53, 59, 49, 51, 126, 13])
+        }
+    }
+
+    @MainActor
     func testInactiveTerminalDrawableLetsBackdropShowThrough() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
@@ -503,11 +522,21 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.paneTopInset(placement: .below, fullScreen: true), 0)
         XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .left), CGPoint(x: 18, y: 18))
         XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .above), CGPoint(x: 16, y: 16))
+        XCTAssertEqual(WorkspaceView.workspaceControlSpacing(placement: .above), 16)
+        XCTAssertEqual(WorkspaceView.workspaceControlSpacing(placement: .left), 10)
     }
 
     func testPaneHeaderHeightPreservesCompactDensity() {
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: true), 18)
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: false), 28)
+    }
+
+    func testRightLayoutReservesTrafficLightSpaceForTheLeadingOrZoomedPane() {
+        XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: false, zoomed: false, leadingPane: true), 94)
+        XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: false, zoomed: false, leadingPane: false), 14)
+        XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: false, zoomed: true, leadingPane: false), 94)
+        XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: true, zoomed: true, leadingPane: false), 14)
+        XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .left, fullScreen: false, zoomed: true, leadingPane: false), 14)
     }
 
     @MainActor
@@ -2505,6 +2534,39 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(report.contains("\nServer: "))
         XCTAssertTrue(report.hasSuffix("\nHost: Local\nTabs: 1"))
         creditPaletteEffects("client.debug.copy")
+    }
+
+    @MainActor
+    func testOpeningPaletteTransfersFocusFromTheTerminal() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 660, height: 460),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: WorkspaceView(workspace: workspace))
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+
+        func terminal(in view: NSView) -> PlatformRenderView? {
+            (view as? PlatformRenderView) ?? view.subviews.lazy.compactMap { terminal(in: $0) }.first
+        }
+        let startupDeadline = Date().addingTimeInterval(8)
+        while terminal(in: host) == nil, workspace.failure == nil, Date() < startupDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let renderer = try XCTUnwrap(terminal(in: host))
+        XCTAssertTrue(window.makeFirstResponder(renderer))
+        XCTAssertTrue(window.firstResponder === renderer)
+        workspace.palette.toggle()
+
+        let focusDeadline = Date().addingTimeInterval(2)
+        while !(window.firstResponder is NSTextView), Date() < focusDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertTrue(editor.isFieldEditor)
+        editor.insertText("Copy Version Info", replacementRange: editor.selectedRange())
+        XCTAssertEqual(editor.string, "Copy Version Info")
     }
 
     @MainActor
