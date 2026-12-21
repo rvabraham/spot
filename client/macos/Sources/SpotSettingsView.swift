@@ -1194,6 +1194,9 @@ struct SpotSettingsView: View {
                                 }
                             }
                         }
+                        Text("The Quick Terminal shortcut works from any app, even when Spot isn’t in front.")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
                     }
                 }
             }
