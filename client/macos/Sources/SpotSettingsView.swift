@@ -336,6 +336,7 @@ struct SpotSettingsView: View {
     var stopServer: (() -> Void)? = nil
     var startServer: (() -> Void)? = nil
     var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
+    var copyVersionInfo: (() -> Void)? = nil
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginItemMessage: String?
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
@@ -753,12 +754,22 @@ struct SpotSettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
                         Text(version.map { "Spot \($0)" } ?? "Spot").font(.system(size: 13, weight: .semibold))
+                        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                            Text("Build \(build)").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
-                    Link("Releases", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
-                        .font(.system(size: 13))
+                    Button("What’s new") {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
+                    }
                 }
                 .frame(minHeight: 56)
+                rule
+                row("Version info") {
+                    Button("Copy Version Info") { copyVersionInfo?() }
+                        .disabled(copyVersionInfo == nil)
+                }
+                .padding(.bottom, 6)
             }
             section("Startup") {
                 card {

@@ -240,7 +240,8 @@ struct SpotApp: App {
                              serverUpdateFailure: workspace.serverUpdateFailure,
                              stopServer: workspace.canStopLocalServer ? workspace.stopLocalServer : nil,
                              startServer: workspace.serverStopped ? workspace.startStoppedServer : nil,
-                             setClientLabel: workspace.currentSession != nil ? workspace.setClientLabel : nil)
+                             setClientLabel: workspace.currentSession != nil ? workspace.setClientLabel : nil,
+                             copyVersionInfo: { workspace.perform("client.version.copy") })
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
