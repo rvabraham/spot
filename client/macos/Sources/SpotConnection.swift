@@ -119,7 +119,8 @@ final class LocalSpotServer {
         try self.init(executable: binary)
     }
 
-    init(executable binary: URL, runtimeDirectory: URL? = nil, referenceRex: Bool = false) throws {
+    init(executable binary: URL, runtimeDirectory: URL? = nil, referenceRex: Bool = false,
+         verifyOrphan: ((pid_t) throws -> Void)? = nil) throws {
         let directory: URL
         if let runtimeDirectory {
             directory = runtimeDirectory
@@ -156,12 +157,20 @@ final class LocalSpotServer {
         self.process = process
         let exited = DispatchGroup()
         exited.enter()
-        process.terminationHandler = { _ in exited.leave() }
         self.exited = exited
         do {
+            let launchLock: FileHandle?
             if !ephemeral {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
+                launchLock = try Self.lockRuntime(directory)
+                try Self.clearPreviousSocket(path, verifyOrphan: verifyOrphan)
+            } else {
+                launchLock = nil
+            }
+            process.terminationHandler = { _ in
+                try? launchLock?.close()
+                exited.leave()
             }
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true,
@@ -170,6 +179,53 @@ final class LocalSpotServer {
         } catch {
             if ephemeral { try? FileManager.default.removeItem(at: directory) }
             throw error
+        }
+    }
+
+    private static func lockRuntime(_ directory: URL) throws -> FileHandle {
+        var info = stat()
+        guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              info.st_mode & 0o777 == 0o700, info.st_uid == getuid() else {
+            throw SpotError.message("The bundled Spot server requires a private runtime directory")
+        }
+        let fd = open(directory.appendingPathComponent("client.lock").path,
+                      O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_RDWR, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { throw SpotError.message("Could not lock the Spot server runtime directory") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            throw SpotError.message("Another Spot instance is using this server")
+        }
+        return handle
+    }
+
+    private static func clearPreviousSocket(_ path: String, verifyOrphan: ((pid_t) throws -> Void)?) throws {
+        var old = stat()
+        if lstat(path, &old) != 0, errno == ENOENT { return }
+        let occupied = SpotError.message("The Spot server socket is already in use by another process")
+        guard old.st_mode & S_IFMT == S_IFSOCK, old.st_uid == getuid() else { throw occupied }
+        if let pid = try UnixWebSocket.localPeerPID(path) {
+            guard let verifyOrphan else { throw occupied }
+            try verifyOrphan(pid)
+            let connection = try ControlConnection(path: path, expectedPeerPID: pid, onEvent: { _ in })
+            defer { connection.close() }
+            let status = try connection.request("server.status")
+            guard status["pid"] as? Int == Int(pid) else { throw occupied }
+            _ = try connection.request("server.stop")
+            connection.close()
+            let deadline = ProcessInfo.processInfo.systemUptime + 8
+            while lstat(path, &old) == 0 {
+                guard ProcessInfo.processInfo.systemUptime < deadline else {
+                    throw SpotError.message("The previous Spot server did not release its socket")
+                }
+                Thread.sleep(forTimeInterval: 0.025)
+            }
+            guard errno == ENOENT else { throw occupied }
+        } else {
+            var current = stat()
+            if lstat(path, &current) != 0, errno == ENOENT { return }
+            guard current.st_dev == old.st_dev, current.st_ino == old.st_ino, unlink(path) == 0 else {
+                throw occupied
+            }
         }
     }
 

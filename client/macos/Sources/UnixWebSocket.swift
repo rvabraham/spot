@@ -20,39 +20,65 @@ final class UnixWebSocket {
     private static let frameLimit = 64 << 20
 
     init(path: String, route: String, subprotocol: String, expectedPeerPID: pid_t? = nil) throws {
-        fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Self.systemError("socket") }
+        fd = try Self.connectSocket(path)
         do {
             var noSignal: Int32 = 1
             _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             setTimeout(seconds: 8)
-            var address = sockaddr_un()
-            let bytes = Array(path.utf8CString)
-            guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
-                throw SpotError.message("Unix socket path is too long")
-            }
-            address.sun_family = sa_family_t(AF_UNIX)
-            address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes.map(UInt8.init(bitPattern:))) }
-            let connected = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-                }
-            }
-            guard connected == 0 else { throw Self.systemError("connect") }
-            if let expectedPeerPID {
-                var peer: pid_t = 0
-                var length = socklen_t(MemoryLayout<pid_t>.size)
-                guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &length) == 0,
-                      length == MemoryLayout<pid_t>.size, peer == expectedPeerPID else {
-                    throw SpotError.message("Unix socket peer is not the launched Spot server")
-                }
+            if let expectedPeerPID, Self.peerPID(fd) != expectedPeerPID {
+                throw SpotError.message("Unix socket peer is not the launched Spot server")
             }
             try upgrade(route: route, subprotocol: subprotocol)
         } catch {
             Darwin.close(fd)
             throw error
         }
+    }
+
+    static func localPeerPID(_ path: String) throws -> pid_t? {
+        let fd: Int32
+        do {
+            fd = try connectSocket(path)
+        } catch let error as POSIXError where error.code == .ENOENT || error.code == .ECONNREFUSED {
+            return nil
+        }
+        defer { Darwin.close(fd) }
+        guard let pid = peerPID(fd) else { throw systemError("LOCAL_PEERPID") }
+        return pid
+    }
+
+    private static func peerPID(_ fd: Int32) -> pid_t? {
+        var peer: pid_t = 0
+        var length = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &length) == 0,
+              length == MemoryLayout<pid_t>.size, peer > 0 else { return nil }
+        return peer
+    }
+
+    private static func connectSocket(_ path: String) throws -> Int32 {
+        var address = sockaddr_un()
+        let bytes = Array(path.utf8CString)
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
+            throw SpotError.message("Unix socket path is too long")
+        }
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes.map(UInt8.init(bitPattern:))) }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw systemError("socket") }
+        var timeout = timeval(tv_sec: 8, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            Darwin.close(fd)
+            throw error
+        }
+        return fd
     }
 
     deinit { Darwin.close(fd) }
