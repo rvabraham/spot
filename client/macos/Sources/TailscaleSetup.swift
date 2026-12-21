@@ -107,7 +107,7 @@ struct TailscaleBadge: View {
                 GridRow {
                     ForEach(0..<3) { column in
                         Circle()
-                            .fill(ink.opacity(column == 1 || (row == 1 && column == 2) ? 0.8 : 0.25))
+                            .fill(ink.opacity(row == 1 || (row == 2 && column == 1) ? 1 : 0.25))
                             .frame(width: 4, height: 4)
                     }
                 }

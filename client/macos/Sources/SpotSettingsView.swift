@@ -430,6 +430,28 @@ enum SettingsDestination: String, CaseIterable {
 struct LocalServerStatus {
     let pid: Int
     let apiRevision: Int
+    let version: String?
+    let startedAt: Date?
+
+    init(pid: Int, apiRevision: Int, version: String?, startedAt: String?) {
+        self.pid = pid
+        self.apiRevision = apiRevision
+        self.version = version.flatMap { $0.isEmpty || $0 == "fixture" ? nil : $0 }
+        self.startedAt = startedAt.flatMap {
+            (try? Date($0, strategy: .iso8601)) ??
+            (try? Date($0, strategy: .iso8601.time(includingFractionalSeconds: true)))
+        }
+    }
+
+    func uptime(at now: Date) -> String? {
+        guard let startedAt else { return nil }
+        let elapsed = max(0, now.timeIntervalSince(startedAt))
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = elapsed < 60 ? [.second] : [.day, .hour, .minute]
+        formatter.maximumUnitCount = 2
+        return formatter.string(from: elapsed.rounded(.down))
+    }
 }
 
 enum WorkspacePreference {
@@ -1069,9 +1091,24 @@ struct SpotSettingsView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Spot Server").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(serverTitleColor)
                         HStack(spacing: 6) {
-                            Text(startServer != nil ? "Stopped" : serverStatus == nil ? "Not connected" : "Running")
-                                .font(.caption)
+                            Group {
+                                if startServer != nil {
+                                    Text("Stopped")
+                                } else if let serverStatus {
+                                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                                        if let uptime = serverStatus.uptime(at: context.date) {
+                                            Text("Running for \(uptime)")
+                                        } else {
+                                            Text("Running")
+                                        }
+                                    }
+                                } else {
+                                    Text("Not connected")
+                                }
+                            }
+                            .font(.caption)
                             if serverStatus != nil { serverDetailsButton }
                         }
                         .foregroundStyle(settingsSecondaryLabelColor)
@@ -1099,6 +1136,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(tailscaleStatus?.isRunning == true ? "Tailscale Connected" : "Set Up Required")
                                 .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(serverTitleColor)
                             Text(tailscaleStatus?.isRunning == true
                                  ? "This doesn’t publish Spot Server to your tailnet."
                                  : "Sign in to Tailscale to get a remote address.")
@@ -1122,7 +1160,7 @@ struct SpotSettingsView: View {
                 card {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Installed").font(.system(size: 13))
+                            Text("Installed").font(.system(size: 13)).foregroundStyle(serverTitleColor)
                             Text("Bundled with Spot.").foregroundStyle(settingsSecondaryLabelColor)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
@@ -1133,7 +1171,7 @@ struct SpotSettingsView: View {
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
-                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
+                        Text(serverStatus.map { $0.version ?? "API revision \($0.apiRevision)" } ?? "Not connected")
                             .font(.system(size: 13)).foregroundStyle(settingsSecondaryLabelColor)
                         if updateServerChannel != nil {
                             Button {
@@ -1165,6 +1203,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(tailscaleStatus?.isRunning == true ? "Tailscale is connected" : "Sign in to Tailscale")
                                 .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(serverTitleColor)
                             Text(tailscaleStatus?.isRunning == true
                                  ? tailscaleStatus?.address ?? "This Mac is on your tailnet."
                                  : "Access Spot securely from your other devices.")
@@ -1456,8 +1495,10 @@ struct SpotSettingsView: View {
                             .fixedSize()
                     }
                     rule
-                    menu("Toolbar behavior", $toolbarBehavior, [("Always show", ""), ("Show on hover", "onHover")],
-                         roundIndicator: true)
+                    row("Toolbar behavior") {
+                        roundPopUp("Toolbar behavior", $toolbarBehavior,
+                                   [("Always show", ""), ("Show on hover", "onHover")], width: 138)
+                    }
                     rule
                     settingsLink("Customize tabs", to: .customizeTabs)
                 }
@@ -1751,10 +1792,11 @@ struct SpotSettingsView: View {
                                 .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         Spacer()
-                        Grid(horizontalSpacing: 3, verticalSpacing: 13) {
+                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(0..<2) { row in
                                 GridRow {
-                                    ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
+                                    ForEach(0..<3) { column in
+                                        let position = NoticePosition.allCases[row * 3 + column]
                                         Button { noticePosition = position } label: {
                                             Capsule()
                                                 .fill(noticePosition == position ? settingsControlTint : Color.primary.opacity(0.045))
@@ -1762,11 +1804,13 @@ struct SpotSettingsView: View {
                                                     if noticePosition == position {
                                                         Image(systemName: "checkmark")
                                                             .font(.system(size: 7, weight: .semibold))
-                                                            .foregroundStyle(.white)
+                                                            .foregroundStyle(scheme == .dark ? sidebarColor : .white)
                                                     }
                                                 }
                                                 .frame(width: 28, height: 14)
-                                                .frame(width: 34, height: 25)
+                                                .offset(x: CGFloat(column - 1) * 3,
+                                                        y: row == 0 ? -6 : 6)
+                                                .frame(width: 34, height: 27)
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -1776,7 +1820,7 @@ struct SpotSettingsView: View {
                                 }
                             }
                         }
-                        .frame(width: 112)
+                        .frame(width: 112, height: 64)
                         .background(Color(nsColor: .controlBackgroundColor).opacity(0.52), in: RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
                         .accessibilityElement(children: .contain)
@@ -2497,12 +2541,14 @@ struct SpotSettingsView: View {
         let font = options.font(size: fontSize)
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            Text("~/spot").foregroundColor(.blue) + Text(" ⑂ ").foregroundColor(.purple) + Text("main").foregroundColor(.purple)
+            Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
+                + Text(" ⑂ main").foregroundColor(scheme == .dark ? Color(red: 188/255, green: 140/255, blue: 1) : .purple)
                 + Text(" $ swift build && swift test")
-            Text("main.swift:4: ") + Text("warning:").foregroundColor(.orange)
+            Text("main.swift:4: ") + Text("warning:")
+                .foregroundColor(scheme == .dark ? Color(red: 210/255, green: 153/255, blue: 34/255) : .orange)
                 + Text(" 'run() -> Bool' is deprecated")
-            Text("Build complete!").bold().foregroundColor(color(dark: (125, 215, 143), light: (0, 104, 48)))
-                + Text(" (1.24 sec)").italic().foregroundColor(.secondary)
+            Text("Build complete!").bold().foregroundColor(color(dark: (63, 185, 80), light: (0, 104, 48)))
+                + Text(" (1.24 sec)").italic().foregroundColor(settingsFootnoteColor)
         }
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2584,7 +2630,9 @@ struct SpotSettingsView: View {
             }
             card {
                 row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.") {
-                    Button("Add…") { addingFallbackFont = true }
+                    Button { addingFallbackFont = true } label: {
+                        Text("Add…").padding(.horizontal, -2)
+                    }
                         .buttonBorderShape(.capsule)
                         .popover(isPresented: $addingFallbackFont) {
                             ScrollView {
@@ -3076,6 +3124,10 @@ struct SpotSettingsView: View {
     private var serverActionTint: Color { color(dark: (36, 128, 255), light: (0, 89, 233)) }
 
     private var serverActionForeground: Color { scheme == .dark ? sidebarColor : .white }
+
+    private var serverTitleColor: Color {
+        scheme == .dark ? Color(red: 230/255, green: 237/255, blue: 243/255) : .primary
+    }
 
     private func iconColor(_ page: SettingsDestination) -> Color {
         switch page {
