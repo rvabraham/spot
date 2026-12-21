@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -57,8 +58,12 @@ func TestFixture(t *testing.T) {
 	if _, err := dial(ssh.Password("fixture-only"), func(string, net.Addr, ssh.PublicKey) error { return untrusted }); !errors.Is(err, untrusted) {
 		t.Fatalf("unknown host: %v", err)
 	}
+	hostKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(ep.HostKey))
+	if err != nil || ssh.FingerprintSHA256(hostKey) != ep.Fingerprint {
+		t.Fatalf("invalid advertised host key: %v", err)
+	}
 	trust := func(_ string, _ net.Addr, presented ssh.PublicKey) error {
-		if ssh.FingerprintSHA256(presented) != ep.Fingerprint {
+		if !bytes.Equal(presented.Marshal(), hostKey.Marshal()) {
 			return untrusted
 		}
 		return nil

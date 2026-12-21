@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,6 +34,7 @@ type options struct {
 type endpoint struct {
 	Address     string `json:"address"`
 	Fingerprint string `json:"fingerprint"`
+	HostKey     string `json:"hostKey"`
 }
 
 func main() {
@@ -100,7 +102,10 @@ func serve(ctx context.Context, home string, opts options, ready func(endpoint) 
 	defer listener.Close()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
-	if err := ready(endpoint{listener.Addr().String(), ssh.FingerprintSHA256(host.PublicKey())}); err != nil {
+	if err := ready(endpoint{
+		Address: listener.Addr().String(), Fingerprint: ssh.FingerprintSHA256(host.PublicKey()),
+		HostKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(host.PublicKey()))),
+	}); err != nil {
 		return err
 	}
 	for {

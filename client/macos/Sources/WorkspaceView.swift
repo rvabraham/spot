@@ -43,6 +43,26 @@ struct WorkspaceView: View {
         }
         .overlay(alignment: .top) {
             if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 64) }
+            if case let .failed(host, message) = workspace.remoteSignIn {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Couldn’t Connect", systemImage: "exclamationmark.circle")
+                        .font(.headline)
+                    Text(host.title).font(.caption).foregroundStyle(.secondary)
+                    Text(message).font(.caption).foregroundStyle(.red).lineLimit(3)
+                    Button("Retry") { workspace.connectHost(host) }
+                        .keyboardShortcut(.defaultAction)
+                    Button("Show in Settings") {
+                        workspace.remoteSignIn = nil
+                        if let openSettings = workspace.openSettings { openSettings(.remoteHosts) }
+                        else { workspace.remoteHostEditor = .init(host) }
+                    }
+                }
+                .padding(10)
+                .frame(width: 318, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.top, 64)
+                .onExitCommand { workspace.remoteSignIn = nil }
+            }
         }
         .popover(isPresented: $workspace.sessionPicker) {
             SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
@@ -51,11 +71,17 @@ struct WorkspaceView: View {
         .sheet(item: $workspace.remoteHostEditor) { draft in
             RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
         }
-        .sheet(item: $workspace.remoteSignIn) { prompt in
-            RemoteSignInView(prompt: prompt, trust: workspace.trustHost, connect: workspace.connectHost) { host in
-                workspace.remoteSignIn = nil
-                if let openSettings = workspace.openSettings { openSettings(.remoteHosts) }
-                else { workspace.remoteHostEditor = .init(host) }
+        .sheet(item: Binding(
+            get: {
+                if case .password = workspace.remoteSignIn { return workspace.remoteSignIn }
+                return nil
+            },
+            set: { _ in
+                if case .password = workspace.remoteSignIn { workspace.remoteSignIn = nil }
+            }
+        )) { prompt in
+            if case let .password(host, wrong) = prompt {
+                RemotePasswordView(host: host, wrong: wrong, connect: workspace.connectHost)
             }
         }
         .alert(workspace.rename?.target.title ?? "", isPresented: Binding(

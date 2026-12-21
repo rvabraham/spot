@@ -159,12 +159,14 @@ final class Workspace: ObservableObject {
     private var modifying = false
     private let worker = DispatchQueue(label: "spot.control", qos: .userInitiated)
     private let runtime: Runtime
+    private let sshKnownHosts: URL?
 
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
     var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
 
-    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts()) {
+    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil) {
         self.remoteHosts = remoteHosts
+        self.sshKnownHosts = sshKnownHosts
         runtime = Runtime(bundle: bundle)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in
@@ -194,23 +196,20 @@ final class Workspace: ObservableObject {
         modifying = true
         connectingHost = host.id
         remoteSignIn = nil
-        let trusted = remoteHosts.trustedKey(for: host)
-        worker.async { [weak self, runtime] in
-            let result = Result { () -> RemoteOpen in
+        worker.async { [weak self, runtime, sshKnownHosts] in
+            let result = Result {
                 let endpoint = try SSHEndpoint(host.address)
-                guard let trusted else { return .trust(try endpoint.scanKey()) }
-                let transport = try SSHRemoteTransport(endpoint: endpoint, key: trusted, password: password)
-                return .opened(try runtime.openRemote(transport) { [weak self] event in
+                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password)
+                return try runtime.openRemote(transport) { [weak self] event in
                     DispatchQueue.main.async { self?.receiveActivity(event) }
-                })
+                }
             }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.modifying = false
                 self.connectingHost = nil
                 switch result {
-                case let .success(.trust(key)): self.remoteSignIn = .trust(host, key)
-                case let .success(.opened(opened)):
+                case let .success(opened):
                     self.currentRemoteHost = host.id
                     self.show(opened)
                 case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
@@ -218,15 +217,6 @@ final class Workspace: ObservableObject {
                 case let .failure(error): self.remoteSignIn = .failed(host, error.localizedDescription)
                 }
             }
-        }
-    }
-
-    func trustHost(_ host: SSHRemoteHost, key: SSHHostKey) {
-        do {
-            try remoteHosts.trust(key, for: host)
-            connectHost(host)
-        } catch {
-            remoteSignIn = .failed(host, error.localizedDescription)
         }
     }
 
@@ -488,11 +478,6 @@ final class Workspace: ObservableObject {
                 }
             }
         }
-    }
-
-    private enum RemoteOpen {
-        case trust(SSHHostKey)
-        case opened(Runtime.OpenedSession)
     }
 
     private final class Runtime {

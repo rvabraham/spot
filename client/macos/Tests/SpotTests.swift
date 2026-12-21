@@ -226,7 +226,7 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
-    func testPrivateSSHTrustPasswordAndRemotePane() throws {
+    func testPrivateSSHHostKeyFailurePasswordAndRemotePane() throws {
         let env = ProcessInfo.processInfo.environment
         guard let fixturePath = env["SPOT_SSH_FIXTURE"] ?? env["TEST_RUNNER_SPOT_SSH_FIXTURE"] else {
             throw XCTSkip("Set TEST_RUNNER_SPOT_SSH_FIXTURE to a built tools/ssh-fixture")
@@ -264,7 +264,13 @@ final class SpotTests: XCTestCase {
         draft.address = "ssh://fixture@\(target)\(probe.path)"
         try hosts.save(draft)
         let host = try XCTUnwrap(hosts.hosts.first)
-        let workspace = Workspace(bundle: bundle, remoteHosts: hosts)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let knownHosts = directory.appendingPathComponent("known_hosts")
+        try Data().write(to: knownHosts)
+        let workspace = Workspace(bundle: bundle, remoteHosts: hosts, sshKnownHosts: knownHosts)
         func waitFor(_ state: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             while !state(), Date() < deadline {
@@ -276,16 +282,25 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.activePane != nil }
         let localSession = try XCTUnwrap(workspace.currentSession)
         workspace.connectHost(host)
-        waitFor { workspace.remoteSignIn != nil }
-        guard case let .trust(_, key) = workspace.remoteSignIn else { return XCTFail("Expected host trust prompt") }
-        XCTAssertEqual(key.fingerprint, response["fingerprint"])
-        XCTAssertNil(hosts.trustedKey(for: host))
-        workspace.trustHost(host, key: key)
+        func hostKeyRejected() -> Bool {
+            if case let .failed(rejected, message) = workspace.remoteSignIn {
+                return rejected.id == host.id && message == "Host key verification failed."
+            }
+            return false
+        }
+        waitFor(hostKeyRejected)
+        workspace.connectHost(host)
+        waitFor(hostKeyRejected)
+        XCTAssertEqual(try Data(contentsOf: knownHosts), Data())
+        XCTAssertEqual(workspace.currentSession, localSession)
+        let key = try XCTUnwrap(response["hostKey"])
+        let endpoint = try SSHEndpoint(host.address)
+        try Data("[\(endpoint.host)]:\(endpoint.port) \(key)\n".utf8).write(to: knownHosts)
+        workspace.connectHost(host)
         waitFor {
             if case .password(_, wrong: false) = workspace.remoteSignIn { return true }
             return false
         }
-        XCTAssertEqual(RemoteHosts(defaults: defaults).trustedKey(for: host), key)
         workspace.connectHost(host, password: "wrong")
         waitFor {
             if case .password(_, wrong: true) = workspace.remoteSignIn { return true }

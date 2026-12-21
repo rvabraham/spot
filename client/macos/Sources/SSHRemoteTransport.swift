@@ -1,17 +1,4 @@
-import CryptoKit
 import Foundation
-
-struct SSHHostKey: Codable, Equatable {
-    let endpoint: String
-    let type: String
-    let key: Data
-
-    var fingerprint: String {
-        "SHA256:" + Data(SHA256.hash(data: key)).base64EncodedString().replacingOccurrences(of: "=", with: "")
-    }
-
-    var knownHost: String { "\(endpoint) \(type) \(key.base64EncodedString())\n" }
-}
 
 enum SSHRemoteError: LocalizedError {
     case passwordRequired
@@ -33,8 +20,6 @@ struct SSHEndpoint {
     let user: String
     let port: Int
     let socket: String
-
-    var knownHost: String { port == 22 ? host : "[\(host)]:\(port)" }
 
     init(_ address: URL) throws {
         guard let parts = URLComponents(url: address, resolvingAgainstBaseURL: false),
@@ -61,30 +46,6 @@ struct SSHEndpoint {
 
     private static let userCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
     private static let hostCharacters = userCharacters.union(CharacterSet(charactersIn: ":"))
-
-    func scanKey() throws -> SSHHostKey {
-        let scan = Process()
-        let output = Pipe()
-        scan.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keyscan")
-        scan.arguments = ["-T", "3", "-p", String(port), "-t", "ed25519,ecdsa,rsa", host]
-        scan.standardInput = FileHandle.nullDevice
-        scan.standardError = FileHandle.nullDevice
-        scan.standardOutput = output
-        try scan.run()
-        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        scan.waitUntilExit()
-        let keys = text.split(whereSeparator: \.isNewline).compactMap { line -> SSHHostKey? in
-            let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count == 3, let key = Data(base64Encoded: String(fields[2])), !key.isEmpty else { return nil }
-            let type = String(fields[1])
-            guard type == "ssh-ed25519" || type == "ssh-rsa" || type.hasPrefix("ecdsa-sha2-") else { return nil }
-            return SSHHostKey(endpoint: knownHost, type: type, key: key)
-        }
-        guard let key = keys.first(where: { $0.type == "ssh-ed25519" }) ?? keys.first else {
-            throw SSHRemoteError.connection("Couldn't Connect")
-        }
-        return key
-    }
 }
 
 final class SSHRemoteTransport {
@@ -92,13 +53,11 @@ final class SSHRemoteTransport {
     private let process = Process()
     private let path: String
 
-    init(endpoint: SSHEndpoint, key: SSHHostKey, password: String?) throws {
-        guard key.endpoint == endpoint.knownHost else { throw SSHRemoteError.hostKey("Host key verification failed.") }
+    init(endpoint: SSHEndpoint, knownHosts: URL?, password: String?) throws {
         var template = Array("/tmp/spot-ssh.XXXXXXXX".utf8CString)
         guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private SSH directory") }
         directory = URL(fileURLWithPath: String(cString: template))
         path = directory.appendingPathComponent("socket").path
-        let knownHosts = directory.appendingPathComponent("known_hosts")
         let diagnostics = directory.appendingPathComponent("stderr")
         let secret = directory.appendingPathComponent("password")
         var keepDirectory = false
@@ -109,8 +68,8 @@ final class SSHRemoteTransport {
                 try? FileManager.default.removeItem(at: directory)
             }
         }
-        try Data(key.knownHost.utf8).write(to: knownHosts)
         var env = ProcessInfo.processInfo.environment
+        env["LC_ALL"] = "C"
         env.removeValue(forKey: "SSH_ASKPASS")
         env.removeValue(forKey: "SSH_ASKPASS_REQUIRE")
         if let password {
@@ -135,15 +94,17 @@ final class SSHRemoteTransport {
         let log = try FileHandle(forWritingTo: diagnostics)
         defer { try? log.close() }
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = [
-            "-F", "/dev/null", "-N", "-T", "-p", String(endpoint.port), "-l", endpoint.user,
+        var arguments = [
+            "-N", "-T", "-p", String(endpoint.port), "-l", endpoint.user,
             "-o", "BatchMode=\(password == nil ? "yes" : "no")", "-o", "NumberOfPasswordPrompts=1",
             "-o", "KbdInteractiveAuthentication=no", "-o", "ConnectTimeout=5", "-o", "ExitOnForwardFailure=yes",
-            "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=\(knownHosts.path)",
-            "-o", "GlobalKnownHostsFile=/dev/null", "-o", "CheckHostIP=no",
-            "-o", "HostKeyAlgorithms=\(key.type == "ssh-rsa" ? "rsa-sha2-512,rsa-sha2-256" : key.type)",
-            "-L", "\(path):\(endpoint.socket)", "--", endpoint.host
+            "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no"
         ]
+        if let knownHosts {
+            arguments += ["-F", "/dev/null", "-o", "UserKnownHostsFile=\(knownHosts.path)",
+                          "-o", "GlobalKnownHostsFile=/dev/null"]
+        }
+        process.arguments = arguments + ["-L", "\(path):\(endpoint.socket)", "--", endpoint.host]
         process.environment = env
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -162,7 +123,8 @@ final class SSHRemoteTransport {
             if message.contains("Host key verification failed") || message.contains("HOST IDENTIFICATION HAS CHANGED") {
                 throw SSHRemoteError.hostKey("Host key verification failed.")
             }
-            throw SSHRemoteError.connection("Couldn't Connect")
+            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw SSHRemoteError.connection(detail.isEmpty ? "Connection failed." : detail)
         }
         keepDirectory = true
     }
