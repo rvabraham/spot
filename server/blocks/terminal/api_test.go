@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -728,6 +729,37 @@ func TestClipboardEventUsesEncodedSize(t *testing.T) {
 	reply, err := results.ClipboardRead(ClipboardReadReq{ID: event.ID, MaxBytes: MaxCaptureBytes})
 	if err != nil || !reply.EOF || reply.Data != text {
 		t.Fatal(err, reply.EOF, len(reply.Data))
+	}
+}
+
+func TestClipboardResultExpiresBeforeCaptureResult(t *testing.T) {
+	dir := t.TempDir()
+	results := NewResults(dir)
+	defer results.Close()
+	now := time.Now()
+	recent, err := results.store("clipboard", "recent", now.Add(-45*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := results.store("clipboard", "old", now.Add(-65*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := results.store("capture", "history", now.Add(-65*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := results.ClipboardRead(ClipboardReadReq{ID: old}); !errors.Is(err, errResultNotFound) {
+		t.Fatalf("expired clipboard read: %v", err)
+	}
+	if reply, err := results.ClipboardRead(ClipboardReadReq{ID: recent}); err != nil || reply.Data != "recent" {
+		t.Fatalf("recent clipboard read: %q, %v", reply.Data, err)
+	}
+	if reply, err := results.BlobRead(BlobReadReq{ID: capture}); err != nil || reply.Data != "history" {
+		t.Fatalf("same-aged capture read: %q, %v", reply.Data, err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
+		t.Fatalf("expired clipboard file was not removed: %v, %v", files, err)
 	}
 }
 

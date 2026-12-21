@@ -421,16 +421,21 @@ struct WorkspaceView: View {
     }
 
     private var workspaceBody: some View {
-        WorkspaceSidebarLayout(width: toolbarPlacement.vertical || workspace.sidebar ? sidebarWidth : 0,
+        let paneInsets = Self.paneHorizontalInsets(placement: toolbarPlacement)
+        return WorkspaceSidebarLayout(width: toolbarPlacement.vertical || workspace.sidebar ? sidebarWidth : 0,
                                trailing: toolbarPlacement == .right) {
             sidebar
                 .disabled(!toolbarPlacement.vertical && !workspace.sidebar)
                 .accessibilityHidden(!toolbarPlacement.vertical && !workspace.sidebar)
-            content.padding(.horizontal, 5).padding(.bottom, 5)
+            content.padding(.leading, paneInsets.leading).padding(.trailing, paneInsets.trailing).padding(.bottom, 5)
                 .padding(.top, Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen))
         }
         .clipped()
         .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
+    }
+
+    static func paneHorizontalInsets(placement: WorkspaceToolbarPlacement) -> (leading: CGFloat, trailing: CGFloat) {
+        placement == .right ? (8, 0) : (5, 5)
     }
 
     private var toolbar: some View {

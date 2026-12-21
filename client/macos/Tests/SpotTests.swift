@@ -333,6 +333,91 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testProgramBackgroundColorsTerminalGridAndPaddingUntilReset() throws {
+        _ = NSApplication.shared
+        let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
+        let control = try server.connect()
+        defer { control.close() }
+        let result = try control.request("session.create", ["initial_windows": [
+            ["layout": ["block": ["flavor": "com.superlogical.terminal.shell"]]]
+        ]])
+        let session = try XCTUnwrap(result["session_id"] as? String)
+        let windows = try XCTUnwrap(result["initial_windows"] as? [[String: Any]])
+        let block = try XCTUnwrap((windows.first?["block_ids"] as? [String])?.first)
+        _ = try control.request("session.attach", ["session_id": session])
+        let stream = try TerminalStream(control: control, session: session, block: block)
+        defer { stream.shutdown() }
+        let surface = TerminalSurface(nonce: stream.nonce) {}
+        _ = try control.request("com.superlogical.terminal.write", [
+            "session_id": session, "block_id": block,
+            "args": ["data": "printf 'OSC_%s\\n' READY\r"]
+        ])
+        let watchdog = DispatchWorkItem { stream.shutdown() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: watchdog)
+        defer { watchdog.cancel() }
+        var visible = ""
+        while !visible.contains("OSC_READY") {
+            try surface.append(stream.receive())
+            visible = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in visible += cell }
+        }
+        watchdog.cancel()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.orderOut(nil) }
+        let view = PlatformRenderView(frame: window.contentView!.bounds)
+        view.surface = surface
+        view.showsBackdrop = true
+        window.contentView?.addSubview(view)
+        let layer = try XCTUnwrap(view.layer as? CAMetalLayer)
+        layer.framebufferOnly = false
+        defer { view.observeDrawable = nil }
+        window.orderFront(nil)
+
+        func check(_ sequence: String, padding expectedPadding: [UInt8], grid expectedGrid: [UInt8]) throws {
+            try surface.append(Data(sequence.utf8))
+            let rendered = expectation(description: "Read padding and grid from the terminal drawable")
+            let inset = Int((view.padding.width + 1) * window.backingScaleFactor)
+            view.observeDrawable = { drawable, command in
+                view.observeDrawable = nil
+                let texture = drawable.texture
+                let points = [MTLOrigin(x: 1, y: 1, z: 0), MTLOrigin(x: inset, y: inset, z: 0)]
+                let expected = [expectedPadding, expectedGrid]
+                guard let buffer = texture.device.makeBuffer(length: 256 * points.count, options: .storageModeShared),
+                      let blit = command.makeBlitCommandEncoder() else {
+                    XCTFail("Could not read terminal drawable")
+                    rendered.fulfill()
+                    return
+                }
+                for (index, point) in points.enumerated() {
+                    blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: point,
+                              sourceSize: .init(width: 1, height: 1, depth: 1), to: buffer,
+                              destinationOffset: 256 * index, destinationBytesPerRow: 256, destinationBytesPerImage: 256)
+                }
+                blit.endEncoding()
+                command.addCompletedHandler { command in
+                    XCTAssertNil(command.error)
+                    for index in points.indices {
+                        let bytes = buffer.contents().advanced(by: 256 * index).assumingMemoryBound(to: UInt8.self)
+                        XCTAssertEqual(Array(UnsafeBufferPointer(start: bytes, count: 4)), expected[index])
+                    }
+                    rendered.fulfill()
+                }
+            }
+            view.requestRender()
+            wait(for: [rendered], timeout: 5)
+        }
+        let navy: [UInt8] = [0x4a, 0x28, 0x10, 255]
+        let transparent: [UInt8] = [0, 0, 0, 0]
+        try check("\u{1b}[?25l\u{1b}[2J\u{1b}[H\u{1b}]11;#10284a\u{7}", padding: navy, grid: navy)
+        try check("\u{1b}]111\u{7}", padding: transparent, grid: transparent)
+        try check("\u{1b}[48;2;16;40;74m \u{1b}[0m", padding: transparent, grid: navy)
+        view.extendCellBackgroundsIntoPadding = true
+        try check("", padding: navy, grid: navy)
+    }
+
+    @MainActor
     func testDarkGlassPaneBackgroundFollowsFocus() throws {
         let base = SettingsTheme.merinoDarkBackground
         let view = PlatformRenderView()
@@ -610,6 +695,10 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.paneTopInset(placement: .left, fullScreen: false), 8)
         XCTAssertEqual(WorkspaceView.paneTopInset(placement: .right, fullScreen: false), 8)
         XCTAssertEqual(WorkspaceView.paneTopInset(placement: .below, fullScreen: true), 0)
+        XCTAssertEqual(WorkspaceView.paneHorizontalInsets(placement: .right).leading, 8)
+        XCTAssertEqual(WorkspaceView.paneHorizontalInsets(placement: .right).trailing, 0)
+        XCTAssertEqual(WorkspaceView.paneHorizontalInsets(placement: .left).leading, 5)
+        XCTAssertEqual(WorkspaceView.paneHorizontalInsets(placement: .left).trailing, 5)
         XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .left), CGPoint(x: 18, y: 18))
         XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .above), CGPoint(x: 16, y: 16))
         XCTAssertEqual(WorkspaceView.workspaceControlSpacing(placement: .above), 16)
@@ -1411,6 +1500,7 @@ final class SpotTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = Workspace(bundle: try appBundle(), serverRoot: root, sidebarPreferences: defaults)
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3649,22 +3739,6 @@ final class SpotTests: XCTestCase {
                                                       background: .black, cursorComet: trail)
         XCTAssertNotEqual(pixel(8, 6, in: trailFrame), pixel(8, 6))
         XCTAssertTrue(comet.update(CGPoint(x: 2, y: 0), at: 1.24).isEmpty)
-
-        let paddedView = PlatformRenderView()
-        paddedView.surface = surface
-        try surface.append(Data("\u{1b}]11;#123456\u{7}".utf8))
-        XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
-        paddedView.darkGlassTint = 0.05
-        let tinted = try XCTUnwrap(paddedView.renderBackground(theme: .black).usingColorSpace(.sRGB))
-        XCTAssertEqual(tinted.redComponent, 0.05, accuracy: 0.01)
-        paddedView.fillPaddingWithProgramColor = true
-        let fill = try XCTUnwrap(paddedView.renderBackground(theme: .black).usingColorSpace(.sRGB))
-        XCTAssertEqual(fill.redComponent, 18.0 / 255, accuracy: 0.001)
-        XCTAssertEqual(fill.greenComponent, 52.0 / 255, accuracy: 0.001)
-        XCTAssertEqual(fill.blueComponent, 86.0 / 255, accuracy: 0.001)
-        try surface.append(Data("\u{1b}]111\u{7}".utf8))
-        paddedView.darkGlassTint = 0
-        XCTAssertEqual(paddedView.renderBackground(theme: .black), .black)
 
         try surface.append(Data("\u{1b}[1 q\u{1b}[?12h".utf8))
         let hidden = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,

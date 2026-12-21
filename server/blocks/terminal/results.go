@@ -12,6 +12,7 @@ import (
 )
 
 const MaxCaptureBytes = 960 << 10
+const clipboardResultTTL = time.Minute
 
 var errResultNotFound = errors.New("not_found: terminal data not found")
 
@@ -103,7 +104,13 @@ func (r *Results) store(kind, data string, now time.Time) (uint64, error) {
 			Dir: r.dir, Key: key, MaxBytes: 8 << 20, MaxBlobs: 64, TTL: 5 * time.Minute,
 		})
 	}
-	blob, err := r.spool.PutAt(kind, strings.NewReader(data), now)
+	var blob dataspool.Blob
+	var err error
+	if kind == "clipboard" {
+		blob, err = r.spool.PutWithTTL(kind, strings.NewReader(data), now, clipboardResultTTL)
+	} else {
+		blob, err = r.spool.PutAt(kind, strings.NewReader(data), now)
+	}
 	return blob.ID, err
 }
 

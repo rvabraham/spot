@@ -84,6 +84,10 @@ func (s *Spool) Put(kind string, src io.Reader) (Blob, error) {
 }
 
 func (s *Spool) PutAt(kind string, src io.Reader, now time.Time) (Blob, error) {
+	return s.PutWithTTL(kind, src, now, s.cfg.TTL)
+}
+
+func (s *Spool) PutWithTTL(kind string, src io.Reader, now time.Time, ttl time.Duration) (Blob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -116,7 +120,7 @@ func (s *Spool) PutAt(kind string, src io.Reader, now time.Time) (Blob, error) {
 	for len(s.blobs) >= s.cfg.MaxBlobs || b.info.Size > s.cfg.MaxBytes-s.total {
 		s.removeLocked(0)
 	}
-	b.deadline = now.Add(s.cfg.TTL)
+	b.deadline = now.Add(ttl)
 	b.timer = time.AfterFunc(b.deadline.Sub(s.cfg.Now()), func() { s.expireBlob(b) })
 	s.blobs = append(s.blobs, b)
 	s.total += b.info.Size

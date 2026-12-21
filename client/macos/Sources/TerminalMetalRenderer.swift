@@ -123,6 +123,7 @@ final class TerminalMetalRenderer {
     func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
                  origin: CGPoint, foreground: NSColor, background: NSColor,
                  transparentBackground: Bool = false,
+                 extendCellBackgroundsIntoPadding: Bool = false,
                  focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init(),
                  colorOptions: TerminalColorOptions = .init(),
                  observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)? = nil) throws -> Bool {
@@ -150,7 +151,8 @@ final class TerminalMetalRenderer {
         let command = try encode(surface: surface, target: scene, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
                                  focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions,
-                                 clearColor: clear, colorOptions: colorOptions)
+                                 clearColor: clear, extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
+                                 colorOptions: colorOptions)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -181,7 +183,8 @@ final class TerminalMetalRenderer {
                         origin: CGPoint, foreground: NSColor, background: NSColor,
                         focused: Bool, blinkVisible: Bool, cursorComet: [CursorComet.Segment],
                         fontOptions: TerminalFontOptions = .init(),
-                        clearColor: SIMD4<Float>? = nil, colorOptions: TerminalColorOptions) throws -> MTLCommandBuffer {
+                        clearColor: SIMD4<Float>? = nil, extendCellBackgroundsIntoPadding: Bool = false,
+                        colorOptions: TerminalColorOptions) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
         }
@@ -213,13 +216,23 @@ final class TerminalMetalRenderer {
         }
         var resolved: [ColorPair: SIMD4<Float>] = [:]
         let textOpacity = min(1, max(0, colorOptions.textOpacity))
+        let grid = extendCellBackgroundsIntoPadding ? surface?.gridSize : nil
         var glyphCells: [(column: Int, row: Int, string: String, tint: SIMD4<Float>, flags: UInt16, columns: Int)] = []
         surface?.forEachRenderCell { column, row, string, fg, bg, flags, columns, selected, ansiIndex in
             let rect = bounds(column, row)
             guard rect.x < Float(target.width), rect.y < Float(target.height) else { return }
             let inverse = flags & 16 != 0
             let fill = (inverse ? (fg ?? foreground) : bg).map(Self.components)
-            if let fill { cells.append(CellBackground(bounds: rect, color: fill)) }
+            if let fill {
+                var fillBounds = rect
+                if let grid, !selected {
+                    if column == 0 { fillBounds.x = 0; fillBounds.z += rect.x }
+                    if row == 0 { fillBounds.y = 0; fillBounds.w += rect.y }
+                    if column == grid.columns - 1 { fillBounds.z = Float(target.width) - fillBounds.x }
+                    if row == grid.rows - 1 { fillBounds.w = Float(target.height) - fillBounds.y }
+                }
+                cells.append(CellBackground(bounds: fillBounds, color: fill))
+            }
             guard !string.isEmpty, flags & 32 == 0 else { return }
             let source = inverse ? bg : fg
             var color = Self.components(source ?? (inverse ? background : foreground))

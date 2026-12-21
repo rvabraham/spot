@@ -201,6 +201,14 @@ final class TerminalSurface {
         return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS
     }
 
+    var gridSize: (columns: Int, rows: Int)? {
+        guard let terminal else { return nil }
+        var columns: UInt16 = 0, rows: UInt16 = 0
+        guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLS, &columns) == GHOSTTY_SUCCESS,
+              ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows) == GHOSTTY_SUCCESS else { return nil }
+        return (Int(columns), Int(rows))
+    }
+
     var findResult: (position: Int, total: Int) {
         guard let search else { return (0, 0) }
         var total = 0, index = 0
