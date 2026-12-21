@@ -33,6 +33,17 @@ struct WorkspaceView: View {
             SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
                               select: workspace.switchSession, create: workspace.newSession)
         }
+        .alert(workspace.rename?.target.title ?? "", isPresented: Binding(
+            get: { workspace.rename != nil },
+            set: { if !$0 { workspace.rename = nil } }
+        )) {
+            TextField("Name", text: Binding(
+                get: { workspace.rename?.label ?? "" },
+                set: { workspace.rename?.label = $0 }
+            ))
+            Button("Rename") { workspace.submitRename() }
+            Button("Cancel", role: .cancel) { workspace.rename = nil }
+        }
         .onAppear {
             workspace.start()
             if keyboardMonitor == nil {
@@ -96,7 +107,7 @@ struct WorkspaceView: View {
         Button { workspace.select(tab.id) } label: {
             HStack(spacing: 7) {
                 Image(systemName: "terminal")
-                Text("zsh ~")
+                Text(tab.title)
                 Spacer(minLength: 0)
                 if showsInTabs, let status = workspace.activity
                     .filter({ item in item.state != "idle" && tab.tree.panes.contains { $0.id == item.block } })
@@ -150,8 +161,7 @@ struct WorkspaceView: View {
     private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
-                Label("zsh ~", systemImage: "chevron.right")
-                    .font(.system(size: 10, weight: .medium))
+                PaneTitle(pane: pane)
                 Spacer()
                 if focused {
                     chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
@@ -175,6 +185,15 @@ struct WorkspaceView: View {
             RoundedRectangle(cornerRadius: 7)
                 .strokeBorder(.primary.opacity(focused ? 0.11 : 0.07))
                 .allowsHitTesting(false)
+        }
+    }
+
+    private struct PaneTitle: View {
+        @ObservedObject var pane: TerminalPane
+
+        var body: some View {
+            Label(pane.title, systemImage: "chevron.right")
+                .font(.system(size: 10, weight: .medium))
         }
     }
 

@@ -194,6 +194,46 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testPaletteRenamesSessionTabAndPaneOnPrivateServer() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        waitFor { workspace.sessions.contains { $0.id == session } }
+        let actions = [
+            ("session.rename", workspace.sessions.first { $0.id == session }?.label, "Build session"),
+            ("client.tab.rename", workspace.tab?.label, "Build tab"),
+            ("pane.rename", workspace.activePane?.label, "Build pane")
+        ]
+        for (action, original, label) in actions {
+            XCTAssertTrue(workspace.perform(action))
+            XCTAssertEqual(workspace.rename?.label, original)
+            workspace.rename?.label = label
+            workspace.submitRename()
+            switch action {
+            case "session.rename": waitFor { workspace.sessions.first { $0.id == session }?.label == label }
+            case "client.tab.rename": waitFor { workspace.tab?.title == label }
+            default: waitFor { workspace.activePane?.title == label }
+            }
+        }
+        workspace.newSession()
+        waitFor { workspace.currentSession != session }
+        workspace.switchSession(session)
+        waitFor { workspace.currentSession == session }
+        XCTAssertEqual(workspace.sessions.first { $0.id == session }?.label, "Build session")
+        XCTAssertEqual(workspace.tab?.title, "Build tab")
+        XCTAssertEqual(workspace.activePane?.title, "Build pane")
+    }
+
+    @MainActor
     func testActivityReceivesPrivateTerminalStatusAndClear() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

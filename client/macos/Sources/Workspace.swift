@@ -5,13 +5,16 @@ final class TerminalPane: ObservableObject, Identifiable {
     let id: String
     @Published var revision = 0
     @Published var failure: String?
+    @Published var label: String
+    var title: String { label.isEmpty ? "zsh ~" : label }
     private(set) var surface: TerminalSurface?
     private var stream: TerminalStream?
     private var grid: [String: Int]?
 
-    init(_ id: String, stream: TerminalStream) {
+    init(_ id: String, stream: TerminalStream, label: String = "") {
         self.id = id
         self.stream = stream
+        self.label = label
         surface = TerminalSurface(nonce: stream.nonce) { [weak self] in self?.revision &+= 1 }
         DispatchQueue.global(qos: .userInitiated).async { [weak self, stream] in
             do {
@@ -101,6 +104,9 @@ struct WorkspaceTab: Identifiable {
     let id: String
     var tree: PaneTree
     var focus: String
+    var label = ""
+
+    var title: String { label.isEmpty ? "zsh ~" : label }
 }
 
 struct WorkspaceSession: Identifiable {
@@ -108,6 +114,23 @@ struct WorkspaceSession: Identifiable {
     let label: String
 
     var title: String { label.isEmpty ? "Untitled Session" : label }
+}
+
+struct WorkspaceRename {
+    enum Target {
+        case session(String), tab(String), pane(String)
+
+        var title: String {
+            switch self {
+            case .session: "Rename Session"
+            case .tab: "Rename Tab"
+            case .pane: "Rename Pane"
+            }
+        }
+    }
+
+    let target: Target
+    var label: String
 }
 
 final class Workspace: ObservableObject {
@@ -125,6 +148,7 @@ final class Workspace: ObservableObject {
     @Published var activityGrouping = ActivityGrouping.session
     @Published var activityPane: String?
     @Published private(set) var activity: [TerminalActivity] = []
+    @Published var rename: WorkspaceRename?
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
     private var modifying = false
@@ -185,6 +209,35 @@ final class Workspace: ObservableObject {
     func cycleSession(_ delta: Int) {
         guard sessions.count > 1, let index = sessions.firstIndex(where: { $0.id == currentSession }) else { return }
         switchSession(sessions[(index + delta + sessions.count) % sessions.count].id)
+    }
+
+    func submitRename() {
+        guard let rename, !modifying else { return }
+        modifying = true
+        self.rename = nil
+        let label = rename.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        update(taking: { runtime in
+            switch rename.target {
+            case let .session(id):
+                guard runtime.session == id else { throw SpotError.message("The session is no longer active") }
+                _ = try runtime.request("session.set_label", ["label": label])
+            case let .tab(id):
+                _ = try runtime.request("session.set_window_label", ["window_id": id, "label": label])
+            case let .pane(id):
+                _ = try runtime.request("session.set_block_label", ["block_id": id, "label": label])
+            }
+        }, finish: { [weak self] _ in
+            guard let self else { return }
+            switch rename.target {
+            case .session: self.refreshSessions()
+            case let .tab(id):
+                if let index = self.tabs.firstIndex(where: { $0.id == id }) {
+                    self.tabs[index].label = label
+                }
+            case let .pane(id):
+                self.tabs.lazy.flatMap { $0.tree.panes }.first { $0.id == id }?.label = label
+            }
+        })
     }
 
     private func show(_ opened: Runtime.OpenedSession) {
@@ -399,12 +452,18 @@ final class Workspace: ObservableObject {
                 let tabs = try windows.map { window -> WorkspaceTab in
                     guard let windowID = window["window_id"] as? String,
                           let layers = window["layers"] as? [[String: Any]],
-                          let layout = layers.first(where: { $0["kind"] as? String == "tiled" })?["layout"] as? [String: Any]
+                          let tiled = layers.first(where: { $0["kind"] as? String == "tiled" }),
+                          let layout = tiled["layout"] as? [String: Any]
                     else { throw SpotError.message("Missing tiled window layout") }
-                    let tree = try openTree(layout, control: control, session: id)
+                    var labels: [String: String] = [:]
+                    for block in tiled["blocks"] as? [[String: Any]] ?? [] {
+                        if let blockID = block["block_id"] as? String { labels[blockID] = block["label"] as? String }
+                    }
+                    let tree = try openTree(layout, control: control, session: id, labels: labels)
                     let focused = window["focused_block_id"] as? String
                     return WorkspaceTab(id: windowID, tree: tree,
-                                        focus: tree.panes.first(where: { $0.id == focused })?.id ?? tree.panes[0].id)
+                                        focus: tree.panes.first(where: { $0.id == focused })?.id ?? tree.panes[0].id,
+                                        label: window["label"] as? String ?? "")
                 }
                 let active = view["active_window_id"] as? String
                 if !session.isEmpty && session != id { _ = try control.request("session.detach", ["session_id": session]) }
@@ -422,15 +481,17 @@ final class Workspace: ObservableObject {
             }
         }
 
-        private func openTree(_ node: [String: Any], control: ControlConnection, session: String) throws -> PaneTree {
+        private func openTree(_ node: [String: Any], control: ControlConnection, session: String,
+                              labels: [String: String]) throws -> PaneTree {
             if let block = node["block_id"] as? String {
-                return .terminal(TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block)))
+                return .terminal(TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block),
+                                              label: labels[block] ?? ""))
             }
             if let split = node["split"] as? [String: Any],
                let first = split["before"] as? [String: Any], let second = split["after"] as? [String: Any] {
                 return try .split(split["direction"] as? String == "horizontal",
-                                  openTree(first, control: control, session: session),
-                                  openTree(second, control: control, session: session))
+                                  openTree(first, control: control, session: session, labels: labels),
+                                  openTree(second, control: control, session: session, labels: labels))
             }
             throw SpotError.message("Invalid terminal layout")
         }

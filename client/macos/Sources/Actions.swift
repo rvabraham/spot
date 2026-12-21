@@ -56,8 +56,12 @@ extension Workspace {
             return true
         case "pane.view_activity":
             return activePane != nil
-        case "session.switch", "session.select", "session.new", "session.refresh":
+        case "session.switch", "session.select", "session.new", "session.refresh", "session.rename":
             return currentSession != nil
+        case "client.tab.rename":
+            return tab != nil
+        case "pane.rename":
+            return activePane != nil
         case "session.next", "session.previous":
             return sessions.count > 1
         case "client.settings", "client.setting.interface.appearance.scheme", "client.setting.terminal.typography.size",
@@ -100,6 +104,14 @@ extension Workspace {
         case "session.switch", "session.select": showSessionPicker()
         case "session.new": newSession()
         case "session.refresh": refreshSessions()
+        case "session.rename":
+            if let id = currentSession {
+                rename = .init(target: .session(id), label: sessions.first { $0.id == id }?.label ?? "")
+            }
+        case "client.tab.rename":
+            if let tab { rename = .init(target: .tab(tab.id), label: tab.label) }
+        case "pane.rename":
+            if let activePane { rename = .init(target: .pane(activePane.id), label: activePane.label) }
         case "session.next": cycleSession(1)
         case "session.previous": cycleSession(-1)
         case "client.palette.toggle": palette.toggle(); return true
