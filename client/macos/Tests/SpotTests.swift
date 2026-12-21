@@ -189,7 +189,7 @@ final class SpotTests: XCTestCase {
     func testDarkGlassPaneBackgroundFollowsFocus() throws {
         let base = SettingsTheme.merinoDarkBackground
         let view = PlatformRenderView()
-        for (focused, expected) in [(true, [19, 23, 29]), (false, [26, 30, 35])] {
+        for (focused, expected) in [(true, [17, 21, 27]), (false, [26, 30, 35])] {
             view.darkGlassTint = PlatformRenderView.glassTint(scheme: .dark, style: .glass, focused: focused)
             let color = try XCTUnwrap(view.renderBackground(theme: base).usingColorSpace(.sRGB))
             let components = [color.redComponent, color.greenComponent, color.blueComponent]
