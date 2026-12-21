@@ -2,10 +2,95 @@ package http
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
 	"github.com/rvabraham/spot/server/blocks/terminal"
 )
+
+func TestPreviewTerminalDataWithoutGhostty(t *testing.T) {
+	if terminal.SnapshotsAvailable {
+		t.Skip("requires the non-Ghostty build")
+	}
+	store, handler, err := NewSessionControlRevision(func(*http.Request) bool { return true }, PreviewRevision, TerminalCreator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	control, err := OpenControl(ctx, srv.URL+"/api/control", nil, PreviewRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	call := func(method string, args, result any) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := control.Call(ctx, method, raw)
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		if result != nil {
+			if err := json.Unmarshal(out, result); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var sess sessionTarget
+	call("session.create", struct{}{}, &sess)
+	call("session.attach", sess, nil)
+	var target blockTarget
+	call("session.new_block", map[string]any{
+		"session_id": sess.SessionID, "flavor": terminal.ShellFlavor,
+		"options": map[string]any{"shell": "none", "command": []string{"/bin/cat"}},
+	}, &target)
+	target.SessionID = sess.SessionID
+	var ticket fileTicketResult
+	call("data.connect", map[string]any{
+		"session_id": sess.SessionID, "block_id": target.BlockID,
+		"data_ref_id": "terminal", "subprotocol": TerminalProtocol,
+	}, &ticket)
+	token, err := base64.RawURLEncoding.DecodeString(ticket.Ticket)
+	if err != nil || len(token) != 16 || ticket.Expires != blockDataTicketTTL.Milliseconds() {
+		t.Fatalf("invalid ticket: token length %d, expiry %d", len(token), ticket.Expires)
+	}
+	conn, _, err := websocket.Dial(ctx, srv.URL+"/api/data", &websocket.DialOptions{Subprotocols: []string{TerminalProtocol}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := conn.Write(ctx, websocket.MessageBinary, append([]byte{1}, token...)); err != nil {
+		t.Fatal(err)
+	}
+	kind, welcome, err := conn.Read(ctx)
+	if err != nil || kind != websocket.MessageBinary || len(welcome) != 32 || welcome[0] != 0x81 {
+		t.Fatalf("invalid terminal welcome: type %v, frame length %d, error %v", kind, len(welcome), err)
+	}
+	call(previewTerminalInput, map[string]any{
+		"session_id": sess.SessionID, "block_id": target.BlockID,
+		"args": map[string]any{"parts": []map[string]string{{"text": "live-terminal-marker"}, {"key": "enter"}}},
+	}, nil)
+	var output []byte
+	for !bytes.Contains(output, []byte("live-terminal-marker")) {
+		kind, chunk, err := conn.Read(ctx)
+		if err != nil || kind != websocket.MessageBinary {
+			t.Fatalf("terminal output: type %v, error %v", kind, err)
+		}
+		output = append(output, chunk...)
+	}
+}
 
 func TestTerminalReplayOffsets(t *testing.T) {
 	mux := terminal.NewOutputMux(func() ([]byte, error) { return []byte("snap"), nil }, nil)
