@@ -321,11 +321,38 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testProgramBackgroundColorsTerminalGridAndPaddingUntilReset() throws {
         _ = NSApplication.shared
+        let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
+        let control = try server.connect()
+        defer { control.close() }
+        let result = try control.request("session.create", ["initial_windows": [
+            ["layout": ["block": ["flavor": "com.superlogical.terminal.shell"]]]
+        ]])
+        let session = try XCTUnwrap(result["session_id"] as? String)
+        let windows = try XCTUnwrap(result["initial_windows"] as? [[String: Any]])
+        let block = try XCTUnwrap((windows.first?["block_ids"] as? [String])?.first)
+        _ = try control.request("session.attach", ["session_id": session])
+        let stream = try TerminalStream(control: control, session: session, block: block)
+        defer { stream.shutdown() }
+        let surface = TerminalSurface(nonce: stream.nonce) {}
+        _ = try control.request("com.superlogical.terminal.write", [
+            "session_id": session, "block_id": block,
+            "args": ["data": "printf 'OSC_%s\\n' READY\r"]
+        ])
+        let watchdog = DispatchWorkItem { stream.shutdown() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: watchdog)
+        defer { watchdog.cancel() }
+        var visible = ""
+        while !visible.contains("OSC_READY") {
+            try surface.append(stream.receive())
+            visible = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in visible += cell }
+        }
+        watchdog.cancel()
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
                               styleMask: .borderless, backing: .buffered, defer: false)
         defer { window.orderOut(nil) }
         let view = PlatformRenderView(frame: window.contentView!.bounds)
-        let surface = TerminalSurface(nonce: 0) {}
         view.surface = surface
         view.showsBackdrop = true
         window.contentView?.addSubview(view)
@@ -334,13 +361,15 @@ final class SpotTests: XCTestCase {
         defer { view.observeDrawable = nil }
         window.orderFront(nil)
 
-        func check(_ sequence: String, expected: [UInt8]) throws {
-            let rendered = expectation(description: "Read padding and grid from the terminal drawable")
+        func check(_ sequence: String, padding expectedPadding: [UInt8], grid expectedGrid: [UInt8]) throws {
             try surface.append(Data(sequence.utf8))
+            let rendered = expectation(description: "Read padding and grid from the terminal drawable")
+            let inset = Int((view.padding.width + 1) * window.backingScaleFactor)
             view.observeDrawable = { drawable, command in
                 view.observeDrawable = nil
                 let texture = drawable.texture
-                let points = [MTLOrigin(x: 1, y: 1, z: 0), MTLOrigin(x: texture.width / 2, y: texture.height / 2, z: 0)]
+                let points = [MTLOrigin(x: 1, y: 1, z: 0), MTLOrigin(x: inset, y: inset, z: 0)]
+                let expected = [expectedPadding, expectedGrid]
                 guard let buffer = texture.device.makeBuffer(length: 256 * points.count, options: .storageModeShared),
                       let blit = command.makeBlitCommandEncoder() else {
                     XCTFail("Could not read terminal drawable")
@@ -357,7 +386,7 @@ final class SpotTests: XCTestCase {
                     XCTAssertNil(command.error)
                     for index in points.indices {
                         let bytes = buffer.contents().advanced(by: 256 * index).assumingMemoryBound(to: UInt8.self)
-                        XCTAssertEqual(Array(UnsafeBufferPointer(start: bytes, count: 4)), expected)
+                        XCTAssertEqual(Array(UnsafeBufferPointer(start: bytes, count: 4)), expected[index])
                     }
                     rendered.fulfill()
                 }
@@ -365,8 +394,13 @@ final class SpotTests: XCTestCase {
             view.requestRender()
             wait(for: [rendered], timeout: 5)
         }
-        try check("\u{1b}[?25l\u{1b}]11;#10284a\u{7}", expected: [0x4a, 0x28, 0x10, 255])
-        try check("\u{1b}]111\u{7}", expected: [0, 0, 0, 0])
+        let navy: [UInt8] = [0x4a, 0x28, 0x10, 255]
+        let transparent: [UInt8] = [0, 0, 0, 0]
+        try check("\u{1b}[?25l\u{1b}[2J\u{1b}[H\u{1b}]11;#10284a\u{7}", padding: navy, grid: navy)
+        try check("\u{1b}]111\u{7}", padding: transparent, grid: transparent)
+        try check("\u{1b}[48;2;16;40;74m \u{1b}[0m", padding: transparent, grid: navy)
+        view.extendCellBackgroundsIntoPadding = true
+        try check("", padding: navy, grid: navy)
     }
 
     @MainActor
@@ -1540,6 +1574,10 @@ final class SpotTests: XCTestCase {
 
         workspace.refreshLocalServerStatus()
         waitFor { workspace.localServerStatus != nil }
+        defer {
+            workspace.stopLocalServer()
+            waitFor { workspace.localServerStatus == nil }
+        }
         let pid = try XCTUnwrap(workspace.localServerStatus?.pid)
         let control = try ControlConnection(path: root.appendingPathComponent("run/s").path,
                                             expectedPeerPID: pid_t(pid), onEvent: { _ in })

@@ -31,6 +31,7 @@ struct NativeTerminalView: NSViewRepresentable {
     let showsBackdrop: Bool
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
+    @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
     @AppStorage(WorkspacePreference.inactiveContent) private var inactiveContent = 0.7
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
@@ -82,6 +83,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.lineHeight = lineHeight
         view.optionKey = optionKey
         view.padding = CGSize(width: paddingX, height: paddingY)
+        view.extendCellBackgroundsIntoPadding = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
         view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker
         view.input = { [weak workspace] in workspace?.terminal("write", pane: pane.id, args: ["data": $0]) }
@@ -149,6 +151,7 @@ final class PlatformRenderView: NSView {
         }
     }
     var padding = CGSize(width: 8, height: 8)
+    var extendCellBackgroundsIntoPadding = false
     var cometEnabled = false
     var focusFollowsMouse = false
     private var focusTracking: NSTrackingArea?
@@ -325,6 +328,7 @@ final class PlatformRenderView: NSView {
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,
                                                 transparentBackground: showsBackdrop && programBackground == nil,
+                                                extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions, colorOptions: colors,
                                                 observeDrawable: observeDrawable)
