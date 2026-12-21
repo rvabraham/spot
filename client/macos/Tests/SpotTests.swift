@@ -27,7 +27,7 @@ private final class PaletteEffectReport: NSObject, XCTestObservation {
     }
 }
 
-final class SpotTests: XCTestCase {
+final class SpotTests: HelperOwningTestCase {
     fileprivate var verifiedPaletteEffects = Set<String>()
 
     override class func setUp() {
@@ -453,14 +453,17 @@ final class SpotTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let run = root.appendingPathComponent("run")
         let server = try LocalSpotServer(executable: script, runtimeDirectory: run)
+        defer { server.stop() }
         let ready = run.appendingPathComponent("ready").path
         let deadline = ProcessInfo.processInfo.systemUptime + 3
         while !FileManager.default.fileExists(atPath: ready), ProcessInfo.processInfo.systemUptime < deadline {
             Thread.sleep(forTimeInterval: 0.01)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: ready))
+        XCTAssertTrue(try TestHelperProcesses.running().contains(pid_t(server.pid)))
         server.stop()
         server.stop()
+        XCTAssertFalse(try TestHelperProcesses.running().contains(pid_t(server.pid)))
         XCTAssertTrue(FileManager.default.fileExists(atPath: run.appendingPathComponent("stopped").path))
         XCTAssertEqual(Darwin.kill(pid_t(server.pid), 0), -1)
         XCTAssertEqual(errno, ESRCH)
@@ -516,6 +519,7 @@ final class SpotTests: XCTestCase {
 
     func testTabNavigationActionsFollowVisitsAndToolbarActionsSetPlacement() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -868,6 +872,7 @@ final class SpotTests: XCTestCase {
         let root = URL(fileURLWithPath: "/tmp/spot-stop-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
         let workspace = Workspace(bundle: bundle, serverRoot: root)
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             while !predicate(), Date() < deadline {
@@ -921,6 +926,16 @@ final class SpotTests: XCTestCase {
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         let path = run.appendingPathComponent("s").path
+        var orphanPIDs = [pid_t]()
+        defer {
+            for pid in orphanPIDs where (try? TestHelperProcesses.running().contains(pid)) == true {
+                Darwin.kill(pid, SIGTERM)
+                let deadline = Date().addingTimeInterval(5)
+                while kill(pid, 0) == 0, Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+            }
+        }
         func orphan(_ binary: URL) throws -> (pid_t, ControlConnection) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -934,6 +949,8 @@ final class SpotTests: XCTestCase {
             process.waitUntilExit()
             let pid = try XCTUnwrap(pid_t(String(decoding: output.fileHandleForReading.readDataToEndOfFile(),
                                                 as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+            TestHelperProcesses.shared.trackDetached(pid, socket: path)
+            orphanPIDs.append(pid)
             let deadline = Date().addingTimeInterval(5)
             while try UnixWebSocket.localPeerPID(path) != pid, Date() < deadline {
                 Thread.sleep(forTimeInterval: 0.02)
@@ -968,6 +985,7 @@ final class SpotTests: XCTestCase {
         old.close()
 
         let workspace = Workspace(bundle: bundle, serverRoot: root)
+        defer { workspace.shutdown() }
         workspace.start()
         let startupDeadline = Date().addingTimeInterval(10)
         while workspace.localServerStatus == nil, workspace.serverStartupFailure == nil, Date() < startupDeadline {
@@ -987,6 +1005,7 @@ final class SpotTests: XCTestCase {
         let root = URL(fileURLWithPath: "/tmp/spot-upd-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
         let workspace = Workspace(bundle: bundle, serverRoot: root)
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -1053,6 +1072,7 @@ final class SpotTests: XCTestCase {
         try files.createSymbolicLink(atPath: current.path, withDestinationPath: legacyKey)
 
         let workspace = Workspace(bundle: bundle, serverRoot: root)
+        defer { workspace.shutdown() }
         workspace.start()
         let deadline = Date().addingTimeInterval(10)
         while workspace.localServerStatus == nil, workspace.serverStartupFailure == nil, Date() < deadline {
@@ -1130,6 +1150,7 @@ final class SpotTests: XCTestCase {
         }
 
         let workspace = Workspace(bundle: bundle, serverRoot: root)
+        defer { workspace.shutdown() }
         let versions = ServerVersions(directory: root.appendingPathComponent("Versions"),
                                       bundledHelper: ServerVersions.bundledHelper(in: bundle))
         let current = versions.directory.appendingPathComponent("Current")
@@ -1181,6 +1202,7 @@ final class SpotTests: XCTestCase {
         try files.createSymbolicLink(atPath: current.path, withDestinationPath: selected)
 
         let workspace = Workspace(bundle: bundle, serverRoot: root)
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             while !predicate(), Date() < deadline {
@@ -1364,6 +1386,7 @@ final class SpotTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         workspace.start()
         let deadline = Date().addingTimeInterval(8)
         while workspace.activePane == nil, workspace.failure == nil, Date() < deadline {
@@ -1432,6 +1455,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testMergeTabIntoCurrentPreservesBothSplitTrees() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -1473,6 +1497,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testTransferTabMovesSplitWindowBetweenSessions() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -1744,6 +1769,7 @@ final class SpotTests: XCTestCase {
         }
         let bundle = try appBundle()
         let remote = try LocalSpotServer(bundle: bundle)
+        defer { remote.stop() }
         let probe = try remote.connect()
         defer { probe.close() }
         let tcpParameters = NWParameters.tcp
@@ -1828,6 +1854,7 @@ final class SpotTests: XCTestCase {
         let knownHosts = directory.appendingPathComponent("known_hosts")
         try Data().write(to: knownHosts)
         let workspace = Workspace(bundle: bundle, remoteHosts: hosts, sshKnownHosts: knownHosts)
+        defer { workspace.shutdown() }
         func waitFor(file: StaticString = #filePath, line: UInt = #line, _ state: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             while !state(), Date() < deadline {
@@ -1884,6 +1911,7 @@ final class SpotTests: XCTestCase {
         XCTAssertNotEqual(workspace.currentSession, localSession)
         do {
             let additional = Workspace(bundle: bundle, remoteHosts: workspace.remoteHosts)
+            defer { additional.shutdown() }
             additional.start(sharingLocalServerWith: workspace)
             waitFor { additional.currentSession != nil || additional.serverStartupFailure != nil }
             XCTAssertNil(additional.serverStartupFailure)
@@ -2029,6 +2057,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testPaletteClosesOtherTabsAndPanesAndPastesIntoSurvivor() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2071,6 +2100,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testMuteAndUnreadAreScopedToTheTab() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         workspace.start()
         let deadline = Date().addingTimeInterval(8)
         while workspace.activePane == nil, workspace.failure == nil, Date() < deadline {
@@ -2089,6 +2119,7 @@ final class SpotTests: XCTestCase {
 
     func testCloseSessionReturnsToAnExistingSessionOrCreatesOne() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2114,7 +2145,9 @@ final class SpotTests: XCTestCase {
     func testNewWindowAttachesToTheSelectedSessionOnOriginalServer() throws {
         let bundle = try appBundle()
         let primary = Workspace(bundle: bundle)
+        defer { primary.shutdown() }
         let additional = Workspace(bundle: bundle, remoteHosts: primary.remoteHosts)
+        defer { additional.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), primary.failure == nil, additional.failure == nil, Date() < deadline {
@@ -2149,7 +2182,9 @@ final class SpotTests: XCTestCase {
     func testSessionReorderUpdatesAlreadyAttachedWorkspaces() throws {
         let bundle = try appBundle()
         let primary = Workspace(bundle: bundle)
+        defer { primary.shutdown() }
         let additional = Workspace(bundle: bundle, remoteHosts: primary.remoteHosts)
+        defer { additional.shutdown() }
         func waitFor(_ predicate: () -> Bool, line: UInt = #line) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), primary.failure == nil, additional.failure == nil, Date() < deadline {
@@ -2253,6 +2288,7 @@ final class SpotTests: XCTestCase {
 
     func testNewTabAndSplitInheritTheSourceWorkingDirectory() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) throws {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2311,6 +2347,7 @@ final class SpotTests: XCTestCase {
 
     func testWorkspaceClientLabelUsesServerValidation() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         workspace.start()
         let deadline = Date().addingTimeInterval(8)
         while workspace.currentSession == nil, workspace.failure == nil, Date() < deadline {
@@ -2332,6 +2369,7 @@ final class SpotTests: XCTestCase {
 
     func testFloatedPaneRemainsUsableAndReopens() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2362,6 +2400,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testMinimizedFloatingPaneKeepsItsShellAndRestoresAfterReattaching() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2402,6 +2441,7 @@ final class SpotTests: XCTestCase {
 
     func testClosingZoomedSplitRestoresOriginalPaneAndAllowsAnotherSplit() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2438,6 +2478,7 @@ final class SpotTests: XCTestCase {
 
     func testUndoCloseRestoresPaneTabAndSession() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2497,6 +2538,7 @@ final class SpotTests: XCTestCase {
         defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set(2, forKey: WorkspacePreference.undoCloseSeconds)
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2527,6 +2569,7 @@ final class SpotTests: XCTestCase {
         defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set("keepSession", forKey: WorkspacePreference.lastTabCloseBehavior)
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2558,6 +2601,7 @@ final class SpotTests: XCTestCase {
 
     func testPaletteTabOrderPaneFocusAndZoom() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2642,6 +2686,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testPalettePanePlacementChangesPrivateServerLayout() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2876,6 +2921,7 @@ final class SpotTests: XCTestCase {
         defer { pasteboard.releaseGlobally() }
         let bundle = try appBundle()
         let workspace = Workspace(bundle: bundle)
+        defer { workspace.shutdown() }
         XCTAssertFalse(workspace.perform("pane.copy_id", pasteboard: pasteboard))
         XCTAssertTrue(workspace.perform("client.version.copy", pasteboard: pasteboard))
         XCTAssertTrue(try XCTUnwrap(pasteboard.string(forType: .string)).hasPrefix("Spot "))
@@ -3032,6 +3078,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testPaletteScrollActionsMoveTheTerminalViewport() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3138,6 +3185,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testTerminalTitlesFollowForegroundAndRespectTabRename() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3173,6 +3221,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testTerminalNotificationFallsBackToOriginatingTabTitleAndActivatesIt() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3228,6 +3277,7 @@ final class SpotTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3269,6 +3319,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testPaletteClearTerminalClearsHistoryWithoutStoppingForegroundProcess() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3308,6 +3359,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testResetTerminalClearsOutputWithoutRestartingShell() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3337,6 +3389,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testActivityReceivesDelayedStatusFromBackgroundTab() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3476,6 +3529,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testBackgroundTerminalBellMarksItsTabUnreadAndRecordsActivity() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3504,6 +3558,7 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testBackgroundDoneMarksTabAndSessionUnreadUntilViewed() throws {
         let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -3642,6 +3697,7 @@ final class SpotTests: XCTestCase {
             else { unsetenv(endpoint) }
         }
         let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
         let control = try server.connect()
         defer { control.close() }
         XCTAssertTrue(control.path.hasPrefix("/tmp/spot."))
