@@ -178,9 +178,10 @@ final class PlatformRenderView: NSView {
     deinit { cursorTimer?.invalidate() }
 
     private var font: NSFont { fontOptions.font(size: fontSize) }
-    private var cell: CGSize {
-        CGSize(width: max(1, ("M" as NSString).size(withAttributes: [.font: font]).width + characterSpacing),
-               height: fontOptions.lineHeight(size: fontSize, percent: lineHeight))
+    private func cellPixels(scale: CGFloat) -> CGSize {
+        let advance = ("M" as NSString).size(withAttributes: [.font: font]).width
+        return CGSize(width: max(1, ((advance + characterSpacing) * scale).rounded()),
+                      height: (fontOptions.lineHeight(size: fontSize, percent: lineHeight) * scale).rounded())
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -263,11 +264,11 @@ final class PlatformRenderView: NSView {
 
     var gridGeometry: [String: Int]? {
         guard bounds.width > padding.width * 2, bounds.height > padding.height * 2 else { return nil }
-        let cell = cell
         let scale = window?.backingScaleFactor ?? 1
-        return ["columns": max(1, Int((bounds.width - padding.width * 2) / cell.width)),
-                        "rows": max(1, Int((bounds.height - padding.height * 2) / cell.height)),
-                        "cell_width_px": Int(cell.width * scale), "cell_height_px": Int(cell.height * scale)]
+        let cell = cellPixels(scale: scale)
+        return ["columns": max(1, Int((bounds.width - padding.width * 2) * scale / cell.width)),
+                        "rows": max(1, Int((bounds.height - padding.height * 2) * scale / cell.height)),
+                        "cell_width_px": Int(cell.width), "cell_height_px": Int(cell.height)]
     }
 
     func requestRender() {
@@ -299,7 +300,7 @@ final class PlatformRenderView: NSView {
                 TerminalRenderDiagnostics.log("no drawable on \(device.name), size=\(layer.drawableSize)")
                 return
             }
-            let cell = cell
+            let cell = cellPixels(scale: scale)
             var fg = NSColor.black
             var bg = NSColor.white
             effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -323,7 +324,7 @@ final class PlatformRenderView: NSView {
             bg = programBackground ?? renderBackground(theme: bg)
             colors.textOpacity = textOpacity
             let animating = try renderer.present(surface: surface, drawable: drawable,
-                                                cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
+                                                cellSize: cell,
                                                 fontSize: fontSize * scale,
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,

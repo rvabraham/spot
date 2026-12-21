@@ -1233,13 +1233,16 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
-    func testLiveTerminalUsesMenloAtItsUnroundedAdvance() throws {
+    func testLiveTerminalUsesMenloAtItsPixelRoundedAdvance() throws {
         let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 306, height: 160))
         let menlo = try XCTUnwrap(NSFont(name: "Menlo-Regular", size: view.fontSize))
         XCTAssertEqual(view.fontOptions.font(size: view.fontSize), menlo)
         let advance = ("M" as NSString).size(withAttributes: [.font: menlo]).width
         let usableWidth = view.bounds.width - view.padding.width * 2
-        XCTAssertEqual(view.gridGeometry?["columns"], Int(usableWidth / advance))
+        XCTAssertEqual(view.gridGeometry?["columns"], Int(usableWidth / advance.rounded()))
+        view.characterSpacing = 3
+        XCTAssertEqual(view.gridGeometry?["cell_width_px"], Int((advance + 3).rounded()))
+        XCTAssertEqual(view.gridGeometry?["columns"], Int(usableWidth / (advance + 3).rounded()))
     }
 
     private func assertBlockCursorOnlyChangesPixelsInItsOwnCell(
