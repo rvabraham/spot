@@ -2618,7 +2618,7 @@ struct SpotSettingsView: View {
                 row("Show tab icons", minHeight: 39) {
                     Slider(value: Binding(get: { Double(tabIconCount) }, set: { tabIconCount = Int($0) }), in: 0...5, step: 1) {
                         Text("Show tab icons")
-                    }.labelsHidden().frame(width: 160)
+                    }.labelsHidden().controlSize(.mini).frame(width: 160).tint(settingsControlTint)
                     Text("\(tabIconCount)").foregroundStyle(.secondary)
                 }
                 rule
@@ -2655,13 +2655,13 @@ struct SpotSettingsView: View {
                             .fill(tabIconColor == "never" ? Color.gray : Color.cyan)
                             .frame(width: 17, height: 16)
                     }
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9))
-                        .foregroundStyle(tabIconColor == "never" ? Color.secondary : Color.green)
+                    Image("WorkspaceZshGlyph")
+                        .resizable()
+                        .saturation(tabIconColor == "never" ? 0 : 1)
                         .frame(width: 23, height: 16)
-                        .background(color(dark: (46, 50, 52), light: (42, 48, 46)),
-                                    in: RoundedRectangle(cornerRadius: 5))
+                        .zIndex(1)
                 }
+                .environment(\.layoutDirection, .rightToLeft)
                 .accessibilityHidden(true)
             }
             Text(title).font(.system(size: 13))
@@ -2767,7 +2767,7 @@ struct SpotSettingsView: View {
                     if let failure {
                         Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
                         Button("Couldn’t connect") { remoteHosts.selectedFailure = failure }
-                            .buttonStyle(.plain).foregroundStyle(.orange)
+                            .buttonStyle(.plain).foregroundStyle(color(dark: (255, 150, 50), light: (146, 77, 14)))
                             .accessibilityLabel("Couldn’t connect, connection details for \(host.title)")
                     }
                 }
