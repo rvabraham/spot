@@ -323,7 +323,7 @@ final class PlatformRenderView: NSView {
     }
 
     static func glassTint(scheme: ColorScheme, style: SettingsInterfaceStyle, focused: Bool) -> CGFloat {
-        scheme == .dark && style.isGlass ? (focused ? 0.024 : 0.053) : 0
+        scheme == .dark && style.isGlass ? (focused ? 0.016 : 0.053) : 0
     }
 
     static func tintedBackground(_ color: NSColor, tint: CGFloat) -> NSColor {

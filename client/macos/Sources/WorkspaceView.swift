@@ -66,6 +66,7 @@ struct WorkspaceView: View {
                     Color(nsColor: TerminalColors.background).opacity(1 - Double(quickTerminalTransparency) / 100)
                 } else if interfaceStyle == .glass {
                     Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
+                    Color.black.opacity(scheme == .dark ? 0.26 : 0.04)
                 } else if !interfaceStyle.isGlass {
                     chrome
                 }
@@ -709,8 +710,8 @@ struct WorkspaceView: View {
             .frame(width: width, height: inline ? 32 : 28)
             .background {
                 if tab.id == workspace.selection {
-                    Capsule().fill(.background)
-                        .overlay { Capsule().strokeBorder(.primary.opacity(0.10)) }
+                    Capsule().fill(selectedTabFill)
+                        .overlay { Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.8) }
                 }
             }
             .contentShape(Rectangle())
@@ -754,6 +755,13 @@ struct WorkspaceView: View {
             Divider()
             Button("Close Tab", systemImage: "xmark") { workspace.closeTab(tab.id) }
         }
+    }
+
+    private var selectedTabFill: AnyShapeStyle {
+        guard effectiveInterfaceStyle == .glass, !customQuickTerminalStyle else {
+            return AnyShapeStyle(.background)
+        }
+        return AnyShapeStyle(scheme == .dark ? Color.primary.opacity(0.08) : Color.white.opacity(0.55))
     }
 
     private func showsActivityState(_ state: String) -> Bool {
@@ -992,7 +1000,7 @@ struct WorkspaceView: View {
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(.primary.opacity(focused ? 0.11 : 0.07))
+                .strokeBorder(.primary.opacity(focused ? 0.11 : 0.07), lineWidth: 0.8)
                 .allowsHitTesting(false)
         }
     }

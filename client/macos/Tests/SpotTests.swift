@@ -189,7 +189,7 @@ final class SpotTests: XCTestCase {
     func testDarkGlassPaneBackgroundFollowsFocus() throws {
         let base = SettingsTheme.merinoDarkBackground
         let view = PlatformRenderView()
-        for (focused, expected) in [(true, [19, 23, 29]), (false, [26, 30, 35])] {
+        for (focused, expected) in [(true, [17, 21, 27]), (false, [26, 30, 35])] {
             view.darkGlassTint = PlatformRenderView.glassTint(scheme: .dark, style: .glass, focused: focused)
             let color = try XCTUnwrap(view.renderBackground(theme: base).usingColorSpace(.sRGB))
             let components = [color.redComponent, color.greenComponent, color.blueComponent]
@@ -1052,7 +1052,8 @@ final class SpotTests: XCTestCase {
                     hosting.layoutSubtreeIfNeeded()
                     let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: frame))
                     hosting.cacheDisplay(in: frame, to: bitmap)
-                    let backdrop = try XCTUnwrap(bitmap.colorAt(x: 228, y: 55)?.usingColorSpace(.sRGB))
+                    let backdropX = page == .customizeTabs ? 260 : 228
+                    let backdrop = try XCTUnwrap(bitmap.colorAt(x: backdropX, y: 55)?.usingColorSpace(.sRGB))
                     let expected = scheme == .light ? [249, 249, 249] : [9, 13, 19]
                     for (channel, value) in zip([backdrop.redComponent, backdrop.greenComponent, backdrop.blueComponent], expected) {
                         XCTAssertEqual(Double(channel) * 255, Double(value), accuracy: 2, "\(mode), \(page.rawValue)")
