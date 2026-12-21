@@ -73,6 +73,7 @@ class ReleaseTest(unittest.TestCase):
                 'generate_completions_from_executable "#{HOMEBREW_PREFIX}/bin/spot", "completion"',
                 'uninstall launchctl: "com.rvabraham.spot.server.*"',
                 'zap trash: [', 'conflicts_with cask: "spot-app@snapshot"',
+                'caveats <<~EOS', 'xattr -dr com.apple.quarantine "#{appdir}/Spot.app"',
             ):
                 self.assertIn(line, cask)
             self.assertNotIn("service do", cask)

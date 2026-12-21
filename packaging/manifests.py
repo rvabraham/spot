@@ -42,6 +42,12 @@ cask "{token}" do
     "~/Library/HTTPStorages/com.rvabraham.spot",
     "~/Library/Preferences/com.rvabraham.spot.plist",
   ]
+
+  caveats <<~EOS
+    Spot is ad-hoc signed and is not notarized. If macOS blocks the app,
+    run the following after verifying that you downloaded it from the official release:
+      xattr -dr com.apple.quarantine "#{appdir}/Spot.app"
+  EOS
 end
 '''
 
