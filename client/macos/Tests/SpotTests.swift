@@ -107,6 +107,7 @@ final class SpotTests: XCTestCase {
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         XCTAssertEqual(WorkspacePreference.undoCloseArguments(defaults)["undo_hold_seconds"] as? Int, 60)
+        XCTAssertEqual(WorkspacePreference.undoCloseTimes.first(where: { $0 > 0 }), 2)
         defaults.set(120, forKey: WorkspacePreference.undoCloseSeconds)
         XCTAssertEqual(WorkspacePreference.undoCloseArguments(defaults)["undo_hold_seconds"] as? Int, 120)
         defaults.set(0, forKey: WorkspacePreference.undoCloseSeconds)
@@ -1982,6 +1983,36 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.terminalNotice?.title == "End of undo history" }
         XCTAssertEqual(workspace.currentSession, session)
         XCTAssertEqual(workspace.tabs.count, 2)
+    }
+
+    func testTwoSecondUndoCloseRestoresImmediatelyButExpiresAfterTheHold() throws {
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(2, forKey: WorkspacePreference.undoCloseSeconds)
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        let tab = try XCTUnwrap(workspace.selection)
+        workspace.closeTab(tab, preferences: preferences)
+        workspace.undoClose()
+        waitFor { workspace.tabs.count == 2 && workspace.selection == tab }
+        workspace.closeTab(tab, preferences: preferences)
+        RunLoop.main.run(until: Date().addingTimeInterval(3.2))
+        workspace.undoClose()
+        waitFor { workspace.terminalNotice?.title == "End of undo history" }
+        XCTAssertEqual(workspace.tabs.count, 1)
+        XCTAssertNotEqual(workspace.selection, tab)
     }
 
     func testKeepingSessionAfterLastPaneClosesAllowsNewTab() throws {
