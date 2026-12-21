@@ -69,7 +69,7 @@ final class TerminalMetalRenderer {
     private var liveScene: MTLTexture?
     private var previousScene: (texture: MTLTexture, started: CFTimeInterval)?
     private var comet = CursorComet()
-    private var atlas: (fontSize: CGFloat, cellSize: CGSize, value: TerminalGlyphAtlas)?
+    private var atlas: (fontSize: CGFloat, cellSize: CGSize, options: TerminalFontOptions, value: TerminalGlyphAtlas)?
 
     init(device: MTLDevice, pixelFormat: MTLPixelFormat = .rgba8Unorm) throws {
         self.device = device
@@ -120,7 +120,7 @@ final class TerminalMetalRenderer {
 
     func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
                  origin: CGPoint, foreground: NSColor, background: NSColor,
-                 focused: Bool, blinkVisible: Bool, cometEnabled: Bool) throws -> Bool {
+                 focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init()) throws -> Bool {
         let target = drawable.texture
         let now = CACurrentMediaTime()
         if liveScene?.width != target.width || liveScene?.height != target.height {
@@ -143,7 +143,7 @@ final class TerminalMetalRenderer {
         let segments = comet.update(position, at: now)
         let command = try encode(surface: surface, target: scene, cellSize: cellSize, fontSize: fontSize,
                                  origin: origin, foreground: foreground, background: background,
-                                 focused: focused, blinkVisible: blinkVisible, cursorComet: segments)
+                                 focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -165,12 +165,14 @@ final class TerminalMetalRenderer {
 
     private func encode(surface: TerminalSurface?, target: MTLTexture, cellSize: CGSize, fontSize: CGFloat,
                         origin: CGPoint, foreground: NSColor, background: NSColor,
-                        focused: Bool, blinkVisible: Bool, cursorComet: [CursorComet.Segment]) throws -> MTLCommandBuffer {
+                        focused: Bool, blinkVisible: Bool, cursorComet: [CursorComet.Segment],
+                        fontOptions: TerminalFontOptions = .init()) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
         }
-        if atlas?.fontSize != fontSize || atlas?.cellSize != cellSize {
-            atlas = (fontSize, cellSize, TerminalGlyphAtlas(device: device, fontSize: fontSize, cellSize: cellSize))
+        if atlas?.fontSize != fontSize || atlas?.cellSize != cellSize || atlas?.options != fontOptions {
+            atlas = (fontSize, cellSize, fontOptions,
+                     TerminalGlyphAtlas(device: device, fontSize: fontSize, cellSize: cellSize, fontOptions: fontOptions))
         }
         guard let glyphAtlas = atlas?.value else { throw SpotError.message("Missing terminal glyph atlas") }
         glyphAtlas.beginFrame()

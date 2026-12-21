@@ -133,6 +133,15 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalFontPreferencesChooseTheRenderedFace() {
+        let options = TerminalFontOptions(bold: false, italicFace: "Regular")
+        XCTAssertEqual(options.style(for: 1), 0)
+        XCTAssertEqual(options.style(for: 3), 0)
+        XCTAssertEqual(TerminalFontOptions(boldItalicFace: "Regular").style(for: 3), 0)
+        XCTAssertEqual(TerminalFontOptions(boldFace: "Regular").style(for: 3), 3)
+    }
+
+    @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()
         var destination = SettingsDestination.general
@@ -228,7 +237,7 @@ final class SpotTests: XCTestCase {
                     }
                     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                     let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-                    attachment.name = "spot-settings-\(mode)-\(page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))"
+                    attachment.name = "spot-settings-\(mode)-\(page.captureName)"
                     attachment.lifetime = .keepAlways
                     add(attachment)
                 }

@@ -12,15 +12,73 @@ enum SpotAppearance: String, CaseIterable {
     }
 }
 
+struct SettingsTheme: Identifiable {
+    let id: String
+    let name: String
+    let background: UInt32
+    let foreground: UInt32
+    let palette: [UInt32]
+
+    init(_ id: String, _ name: String, _ background: UInt32, _ foreground: UInt32, _ palette: [UInt32]) {
+        self.id = id
+        self.name = name
+        self.background = background
+        self.foreground = foreground
+        self.palette = palette
+    }
+
+    static let light = [
+        Self("merino-light", "Merino Light", 0xffffff, 0x1f2328, [0x24292f, 0xcf222e, 0x116329, 0x9d5c00, 0x0969da, 0x8250df, 0x1b7c83, 0x6e7781]),
+        Self("alpine-milk", "Alpine Milk", 0xfafafa, 0x333940, [0x333940, 0xc94f46, 0x4a9256, 0xb28422, 0x3d7cc9, 0x8a5fb0, 0x2e8fa0, 0xd7dade]),
+        Self("buttercream-diner", "Buttercream Diner", 0xfbf3dd, 0x4d3f33, [0x4d3f33, 0xc8432f, 0x5c8a3c, 0xac7c14, 0x3f74a8, 0xa2538c, 0x38857a, 0xecdfc2]),
+        Self("coastal-linen", "Coastal Linen", 0xfaf6ee, 0x3d4652, [0x3d4652, 0xc25547, 0x57904d, 0xac8125, 0x3a74ad, 0x91589a, 0x2f8fa6, 0xe3dccb])
+    ]
+    static let dark = [
+        Self("merino-dark", "Merino Dark", 0x0d1117, 0xe6edf3, [0x484f58, 0xff7b72, 0x3fb950, 0xd29922, 0x58a6ff, 0xbc8cff, 0x39c5cf, 0xb1bac4]),
+        Self("abyssal-trench", "Abyssal Trench", 0x06101a, 0xb8cdd9, [0x0e1c29, 0xe26a6a, 0x52c79a, 0xd4b25e, 0x4a90c9, 0x9179c9, 0x3fbdc9, 0x9db4c2]),
+        Self("basalt-shore", "Basalt Shore", 0x14181a, 0xc8d3d3, [0x1f2527, 0xdd7a72, 0x7cbfa0, 0xd2b071, 0x729fc0, 0xa68fc0, 0x66c2b5, 0xa9b7b7]),
+        Self("cathode-amber", "Cathode Amber", 0x140f08, 0xf0c88a, [0x241a0e, 0xe8763f, 0xb8a83f, 0xffb642, 0xc98d4f, 0xcf8a62, 0xd4a852, 0xcfa972])
+    ]
+
+    static func color(_ rgb: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+}
+
 enum SettingsDestination: String, CaseIterable {
     case server = "Server"
     case general = "General"
     case remoteHosts = "Remote Hosts"
     case appearance = "Interface"
+    case themes = "Themes"
     case fontSize = "Terminal"
     case shortcuts = "Shortcuts"
+    case integrations = "Integrations"
     case notifications = "Notifications"
     case developer = "Developer"
+    case advancedFont = "Advanced Font Settings"
+    case customizePanes = "Panes"
+    case customizeQuickTerminal = "Quick Terminal"
+    case customizeTabs = "Tabs"
+
+    var parent: SettingsDestination? {
+        switch self {
+        case .advancedFont: .fontSize
+        case .customizePanes, .customizeQuickTerminal, .customizeTabs: .appearance
+        default: nil
+        }
+    }
+
+    var captureName: String {
+        switch self {
+        case .advancedFont: "advanced-font"
+        case .customizePanes: "customize-panes"
+        case .customizeQuickTerminal: "customize-quick-terminal"
+        case .customizeTabs: "customize-tabs"
+        default: rawValue.lowercased().replacingOccurrences(of: " ", with: "-")
+        }
+    }
 
     var systemImage: String {
         switch self {
@@ -28,10 +86,16 @@ enum SettingsDestination: String, CaseIterable {
         case .general: "gearshape"
         case .remoteHosts: "globe"
         case .appearance: "macwindow"
+        case .themes: "paintpalette"
         case .fontSize: "terminal"
         case .shortcuts: "keyboard"
+        case .integrations: "puzzlepiece.extension.fill"
         case .notifications: "bell"
         case .developer: "hammer"
+        case .advancedFont: "textformat"
+        case .customizePanes: "rectangle.split.2x1"
+        case .customizeQuickTerminal: "macwindow"
+        case .customizeTabs: "rectangle.on.rectangle"
         }
     }
 
@@ -67,6 +131,25 @@ enum WorkspacePreference {
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
+    static let darkTheme = "Workspace.darkThemeID"
+    static let lightTheme = "Workspace.lightThemeID"
+    static let characterSpacing = "Workspace.terminalCharacterSpacing"
+    static let terminalLigatures = "Workspace.terminalAllowsLigatures"
+    static let terminalBold = "Workspace.terminalUsesBoldFace"
+    static let terminalItalic = "Workspace.terminalUsesItalicFace"
+    static let terminalSmoothing = "Workspace.terminalFontSmoothing"
+    static let terminalBoldFace = "Workspace.terminalBoldFaceStyle"
+    static let terminalItalicFace = "Workspace.terminalItalicFaceStyle"
+    static let terminalBoldItalicFace = "Workspace.terminalBoldItalicFaceStyle"
+    static let terminalFallbacks = "Workspace.terminalFallbackFontNames"
+    static let paneBorder = "Workspace.showsActivePaneBorder"
+    static let inactiveContent = "Workspace.inactivePaneContentOpacity"
+    static let inactiveSurface = "Workspace.inactivePaneSurfaceOpacity"
+    static let fillTabs = "Workspace.tabsFillAvailableSpace"
+    static let tabIconCount = "Workspace.tabIconCount"
+    static let tabIconColor = "Workspace.tabIconColorMode"
+    static let shellIconTheme = "Workspace.shellIconTheme"
+    static let lastTabCloseBehavior = "Workspace.lastTabCloseBehavior"
 }
 
 enum SettingsInterfaceStyle: String, CaseIterable {
@@ -123,6 +206,39 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
+    @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
+    @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
+    @AppStorage("Workspace.darkUsesExtendedThemePalette") private var darkExtendedPalette = true
+    @AppStorage("Workspace.lightUsesExtendedThemePalette") private var lightExtendedPalette = true
+    @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
+    @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
+    @AppStorage(WorkspacePreference.terminalBold) private var bold = true
+    @AppStorage(WorkspacePreference.terminalItalic) private var italic = true
+    @AppStorage(WorkspacePreference.terminalSmoothing) private var fontSmoothing = false
+    @AppStorage(WorkspacePreference.terminalBoldFace) private var boldFace = ""
+    @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
+    @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
+    @State private var fallbackFonts: [String] = []
+    @AppStorage(WorkspacePreference.paneBorder) private var activePaneBorder = false
+    @AppStorage(WorkspacePreference.inactiveContent) private var inactiveContent = 0.7
+    @AppStorage(WorkspacePreference.inactiveSurface) private var inactiveSurface = 0.7
+    @AppStorage("Workspace.balancesSplitsOnCreation") private var autobalance = true
+    @AppStorage("Workspace.floatingTaskbarCorner") private var floatingCorner = "bottomRight"
+    @AppStorage(WorkspacePreference.fillTabs) private var fillTabs = false
+    @AppStorage(WorkspacePreference.tabIconCount) private var tabIconCount = 3
+    @AppStorage(WorkspacePreference.tabIconColor) private var tabIconColor = ""
+    @AppStorage(WorkspacePreference.shellIconTheme) private var shellIconTheme = ""
+    @AppStorage(WorkspacePreference.lastTabCloseBehavior) private var lastTabClose = ""
+    @AppStorage("Workspace.quickTerminalDisplay") private var quickDisplay = ""
+    @AppStorage("Workspace.quickTerminalToolbarBehavior") private var quickToolbar = ""
+    @AppStorage("Workspace.quickTerminalHidesDuringScreenSharing") private var quickHideSharing = false
+    @AppStorage("Workspace.quickTerminalPin") private var quickPin = ""
+    @AppStorage("Workspace.quickTerminalStyle") private var quickStyle = ""
+    @AppStorage("Workspace.quickTerminalPaneDensity") private var quickDensity = ""
+    @AppStorage("Workspace.quickTerminalTransparencyPercent") private var quickTransparency = 40
+    @State private var integrationEnabled = false
+    @State private var integrationBusy = false
+    @State private var integrationError: String?
 
     private var background: Color { color(dark: (9, 13, 19), light: (238, 238, 238)) }
     private var sidebarColor: Color { color(dark: (13, 17, 23), light: (255, 255, 255)) }
@@ -185,16 +301,13 @@ struct SpotSettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(SettingsDestination.allCases.filter { page in
-                        search.isEmpty || "\(page.rawValue) \(page.searchTerms)".localizedCaseInsensitiveContains(search)
+                        search.isEmpty ? page.parent == nil : "\(page.rawValue) \(page.searchTerms)".localizedCaseInsensitiveContains(search)
                     }, id: \.self) { page in
                         if search.isEmpty && [.general, .appearance, .fontSize, .developer].contains(page) {
                             Spacer().frame(height: 12)
                         }
                         Button {
-                            guard destination != page else { return }
-                            history.append(destination)
-                            forward.removeAll()
-                            destination = page
+                            navigate(to: page)
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: page.systemImage)
@@ -204,7 +317,7 @@ struct SpotSettingsView: View {
                                     .background(iconColor(page).gradient, in: RoundedRectangle(cornerRadius: 5))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(page.rawValue)
-                                        .font(.system(size: 13, weight: destination == page ? .semibold : .regular))
+                                        .font(.system(size: 13, weight: isSelected(page) ? .semibold : .regular))
                                     if page == .server, serverStatus != nil {
                                         Text("Running").font(.caption2).foregroundStyle(.secondary)
                                     }
@@ -212,13 +325,13 @@ struct SpotSettingsView: View {
                                 Spacer()
                             }
                             .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(destination == page ? Color.primary.opacity(0.06) : .clear,
+                            .frame(height: page == .server ? 42 : 30)
+                            .background(isSelected(page) ? Color.primary.opacity(0.06) : .clear,
                                         in: RoundedRectangle(cornerRadius: 8))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityAddTraits(destination == page ? .isSelected : [])
+                        .accessibilityAddTraits(isSelected(page) ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 10)
@@ -406,11 +519,26 @@ struct SpotSettingsView: View {
                     toggleRow("Include pane header", value: $tintPaneHeader)
                 }
             }
-            section("Splits & Focus") { card { toggleRow("Focus follows mouse", value: $focusFollowsMouse) } }
+            section("Customize") {
+                card {
+                    settingsLink("Panes", to: .customizePanes)
+                    rule
+                    settingsLink("Tabs", to: .customizeTabs)
+                    rule
+                    settingsLink("Quick Terminal", to: .customizeQuickTerminal)
+                }
+            }
+        case .themes:
+            themeSection("Light Mode", choices: SettingsTheme.light, selection: $lightTheme,
+                         extended: $lightExtendedPalette, active: scheme == .light)
+            themeSection("Dark Mode", choices: SettingsTheme.dark, selection: $darkTheme,
+                         extended: $darkExtendedPalette, active: scheme == .dark)
         case .fontSize:
             section("Typography") {
                 card {
                     row("Font size") { Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32) }
+                    rule
+                    settingsLink("Advanced Font Settings", to: .advancedFont)
                 }
             }
             section("Cursor") {
@@ -441,6 +569,11 @@ struct SpotSettingsView: View {
                     }
                 }
             }
+        case .advancedFont: advancedFontSettings
+        case .customizePanes: panesSettings
+        case .customizeQuickTerminal: quickTerminalSettings
+        case .customizeTabs: tabsSettings
+        case .integrations: integrationsSettings
         case .shortcuts:
             searchField("Filter Shortcuts…", text: $shortcutSearch)
             Text("Search for an action or a key, such as cmd+k, to see its shortcuts.")
@@ -537,6 +670,324 @@ struct SpotSettingsView: View {
         .background(.primary.opacity(0.07), in: Capsule())
     }
 
+    private func navigate(to page: SettingsDestination) {
+        guard destination != page else { return }
+        history.append(destination)
+        forward.removeAll()
+        destination = page
+    }
+
+    private func isSelected(_ page: SettingsDestination) -> Bool {
+        destination == page || destination.parent == page
+    }
+
+    private func settingsLink(_ title: String, to page: SettingsDestination) -> some View {
+        Button { navigate(to: page) } label: {
+            row(title) { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func menu(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)]) -> some View {
+        row(title) {
+            Picker(title, selection: selection) {
+                ForEach(choices, id: \.1) { choice in
+                    Text(choice.0).tag(choice.1)
+                }
+            }
+            .labelsHidden().fixedSize()
+        }
+    }
+
+    private func percent(_ title: String, _ value: Binding<Double>) -> some View {
+        row(title) {
+            Slider(value: value, in: 0...1, step: 0.05) { Text(title) }
+                .labelsHidden().frame(width: 120)
+            Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
+                .foregroundStyle(.secondary).monospacedDigit().frame(width: 44, alignment: .trailing)
+        }
+    }
+
+    private func themeSection(_ title: String, choices: [SettingsTheme], selection: Binding<String>,
+                              extended: Binding<Bool>, active: Bool) -> some View {
+        section(active ? title + " — Active" : title) {
+            card {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(Array(choices.enumerated()), id: \.element.id) { index, theme in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(index == 0 ? "Default" : index == 1 ? "Built-in" : " ")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                themeButton(theme, selection: selection)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 10).padding(.horizontal, 4)
+                }
+                .scrollIndicators(.hidden)
+                rule
+                toggleRow("Use extended theme palette", value: extended)
+            }
+        }
+    }
+
+    private func themeButton(_ theme: SettingsTheme, selection: Binding<String>) -> some View {
+        let selected = selection.wrappedValue == theme.id
+        return Button { selection.wrappedValue = theme.id } label: {
+            VStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Aa").font(.system(size: 19, weight: .semibold))
+                        Spacer()
+                        Image(systemName: "terminal.fill")
+                        Image(systemName: "rectangle.portrait.fill").foregroundStyle(Color(nsColor: SettingsTheme.color(theme.palette[4])))
+                    }
+                    HStack(spacing: -2) {
+                        ForEach(theme.palette, id: \.self) { rgb in
+                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
+                        }
+                    }
+                }
+                .padding(8)
+                .frame(width: 112, height: 68)
+                .foregroundStyle(Color(nsColor: SettingsTheme.color(theme.foreground)))
+                .background(Color(nsColor: SettingsTheme.color(theme.background)), in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2).padding(-3) }
+                Text(theme.name).font(.caption)
+                    .foregroundStyle(selected ? .primary : .secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(theme.name) theme")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var advancedFontSettings: some View {
+        VStack(spacing: 10) {
+            card {
+                VStack(alignment: .leading) {
+                    Text("~/spot ❯ main $ swift build && swift test")
+                    Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
+                    Text("Build complete!").foregroundStyle(.green)
+                }
+                .font(.system(size: 12, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8).background(background, in: RoundedRectangle(cornerRadius: 8))
+                .padding(.top, 6)
+                row("Character spacing") {
+                    Stepper("\(characterSpacing) px", value: Binding(
+                        get: { Int(characterSpacing) ?? 0 },
+                        set: { characterSpacing = String($0) }
+                    ), in: -3...16)
+                }
+                rule
+                toggleRow("Ligatures", value: $ligatures)
+                rule
+                row("Render bold and italic") {
+                    Picker("Render bold and italic", selection: Binding(
+                        get: { (bold ? 1 : 0) | (italic ? 2 : 0) },
+                        set: { bold = $0 & 1 != 0; italic = $0 & 2 != 0 }
+                    )) {
+                        Text("Both").tag(3)
+                        Text("Bold").tag(1)
+                        Text("Italic").tag(2)
+                        Text("Neither").tag(0)
+                    }.labelsHidden().fixedSize()
+                }
+                rule
+                menu("Bold face", $boldFace, [("Automatic (Bold)", ""), ("Regular", "Regular")])
+                rule
+                menu("Italic face", $italicFace, [("Automatic (Italic)", ""), ("Regular", "Regular")])
+                rule
+                menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")])
+            }
+            card { toggleRow("Font smoothing", value: $fontSmoothing) }
+            card {
+                row("Fallback fonts") {
+                    Menu("Add…") {
+                        ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
+                            Button(family) { saveFallbackFonts(fallbackFonts + [family]) }
+                                .disabled(fallbackFonts.contains(family))
+                        }
+                    }.fixedSize()
+                }
+                Text("Used in order for characters the terminal font doesn’t have.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                ForEach(fallbackFonts, id: \.self) { family in
+                    rule
+                    row(family) {
+                        Button { saveFallbackFonts(fallbackFonts.filter { $0 != family }) } label: {
+                            Image(systemName: "minus.circle")
+                        }.accessibilityLabel("Remove \(family)")
+                    }
+                }
+            }
+        }
+        .onAppear {
+            fallbackFonts = UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? []
+        }
+    }
+
+    private func saveFallbackFonts(_ fonts: [String]) {
+        UserDefaults.standard.set(fonts, forKey: WorkspacePreference.terminalFallbacks)
+        fallbackFonts = fonts
+    }
+
+    @ViewBuilder private var panesSettings: some View {
+        section("Padding") {
+            card {
+                row("Minimum size") {
+                    Stepper("\(Int(paddingX)) pt", value: $paddingX, in: 0...40).accessibilityLabel("Horizontal padding")
+                    Stepper("\(Int(paddingY)) pt", value: $paddingY, in: 0...40).accessibilityLabel("Vertical padding")
+                }
+                rule
+                menu("Fill with program colors", $paddingColor, [("Automatic", ""), ("Always", "extend-always")])
+                rule
+                toggleRow("Include pane header", value: $tintPaneHeader)
+            }
+        }
+        section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder) } }
+        section("Inactive Panes") {
+            card {
+                percent("Content opacity", $inactiveContent)
+                rule
+                percent("Surface opacity", $inactiveSurface)
+            }
+        }
+        section("Splits & Focus") {
+            card {
+                toggleRow("Autobalance splits", value: $autobalance)
+                rule
+                toggleRow("Focus follows mouse", value: $focusFollowsMouse)
+            }
+        }
+        section("Floating Windows") {
+            card {
+                menu("Minimized floating windows", $floatingCorner, [
+                    ("Top Left", "topLeft"), ("Top Right", "topRight"),
+                    ("Bottom Left", "bottomLeft"), ("Bottom Right", "bottomRight")
+                ])
+            }
+        }
+    }
+
+    @ViewBuilder private var quickTerminalSettings: some View {
+        section("Window") {
+            card {
+                menu("Open on", $quickDisplay, [("Display containing mouse", ""), ("Primary display", "primary")])
+                rule
+                menu("Toolbar", $quickToolbar, [("Always show", ""), ("Show on hover", "onHover"), ("Hidden", "hidden")])
+                rule
+                toggleRow("Hide during screen sharing", value: $quickHideSharing)
+                Text("Leave the quick terminal out of screen sharing, recordings, and screenshots.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            }
+        }
+        section("Position") {
+            card { menu("Pin to", $quickPin, [("Off", ""), ("Top", "top"), ("Bottom", "bottom")]) }
+        }
+        section("Style") {
+            card {
+                menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")])
+                rule
+                menu("Pane style", $quickDensity, [("Comfortable", ""), ("Compact", "compact")])
+                    .disabled(quickStyle != "custom")
+                rule
+                percent("Transparency", Binding(get: { Double(quickTransparency) / 100 },
+                                                 set: { quickTransparency = Int(($0 * 100).rounded()) }))
+            }
+        }
+    }
+
+    @ViewBuilder private var tabsSettings: some View {
+        section("Tab icons") {
+            card {
+                HStack {
+                    Label("Feature work", systemImage: "terminal.fill").padding(6).background(.quaternary, in: Capsule())
+                    Label("Code review", systemImage: "terminal.fill")
+                    Spacer()
+                }
+                .font(.callout).padding(8).background(background, in: RoundedRectangle(cornerRadius: 8)).padding(.top, 6)
+                row("Show tab icons") {
+                    Slider(value: Binding(get: { Double(tabIconCount) }, set: { tabIconCount = Int($0) }), in: 0...5, step: 1) {
+                        Text("Show tab icons")
+                    }.labelsHidden().frame(width: 160)
+                    Text("\(tabIconCount)").foregroundStyle(.secondary)
+                }
+                rule
+                menu("Use color for tab icons", $tabIconColor, [("Always", ""), ("Never", "never")])
+                rule
+                menu("Shell icon theme", $shellIconTheme, [("Default", ""), ("Use theme", "themed")])
+            }
+        }
+        section("Closing tabs") {
+            card { menu("Closing last tab", $lastTabClose, [("Close session", ""), ("Keep session", "keepSession")]) }
+            Text("Applies when you close a session’s last tab and when the program in it exits.")
+                .font(.caption).foregroundStyle(.secondary).padding(.leading, 10)
+        }
+        section("Horizontal tab behavior") { card { toggleRow("Tabs fill available space", value: $fillTabs) } }
+    }
+
+    private var integrationsSettings: some View {
+        section("Coding Agents") {
+            card {
+                HStack(spacing: 8) {
+                    ForEach(["sparkle", "hexagon", "rectangle", "p.square"], id: \.self) { Image(systemName: $0) }
+                    Spacer()
+                }
+                .foregroundStyle(.secondary).padding(.top, 10)
+                row("Integrate with available agents") {
+                    Toggle("Integrate with available agents", isOn: Binding(
+                        get: { integrationEnabled }, set: { enabled in
+                            Task { await updateIntegration(enabled ? "setup" : "remove") }
+                        }
+                    )).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(integrationBusy)
+                }
+                Text("Installs a Spot skill for supported agents.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            }
+            Text(integrationError ?? "Teach Claude Code, Codex, OpenCode and Pi how to use Spot.")
+                .font(.caption2).foregroundStyle(.secondary).padding(.leading, 10)
+        }
+        .task { await updateIntegration(nil) }
+    }
+
+    @MainActor private func updateIntegration(_ change: String?) async {
+        integrationBusy = true
+        defer { integrationBusy = false }
+        do {
+            integrationEnabled = try await Task.detached {
+                guard let binary = Bundle.main.url(forResource: "spot", withExtension: nil, subdirectory: "bin") else {
+                    throw SpotError.message("The Spot app is missing its bundled server")
+                }
+                func skill(_ command: String) throws -> Data {
+                    let process = Process()
+                    let output = Pipe()
+                    process.executableURL = binary
+                    process.arguments = ["skill", command, "--json"]
+                    process.standardOutput = output
+                    process.standardError = FileHandle.nullDevice
+                    try process.run()
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    guard process.terminationStatus == 0 else { throw SpotError.message("Could not \(command) the Spot skill.") }
+                    return data
+                }
+                if let change { _ = try skill(change) }
+                let response = try JSONSerialization.jsonObject(with: skill("status")) as? [String: Any]
+                let agents = response?["agents"] as? [[String: Any]] ?? []
+                return agents.contains { ($0["state"] as? String) == "current" }
+            }.value
+            integrationError = nil
+        } catch {
+            integrationError = error.localizedDescription
+        }
+    }
+
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.system(size: 13, weight: .semibold))
@@ -574,10 +1025,13 @@ struct SpotSettingsView: View {
         case .general: .gray
         case .remoteHosts: .purple
         case .appearance: .indigo
+        case .themes: .pink
         case .fontSize: .green
         case .shortcuts: .gray
+        case .integrations: .purple
         case .notifications: .orange
         case .developer: .blue
+        case .advancedFont, .customizePanes, .customizeQuickTerminal, .customizeTabs: .indigo
         }
     }
 }

@@ -26,6 +26,16 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
+    @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
+    @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
+    @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
+    @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
+    @AppStorage(WorkspacePreference.terminalBold) private var bold = true
+    @AppStorage(WorkspacePreference.terminalItalic) private var italic = true
+    @AppStorage(WorkspacePreference.terminalSmoothing) private var fontSmoothing = false
+    @AppStorage(WorkspacePreference.terminalBoldFace) private var boldFace = ""
+    @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
+    @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
@@ -35,6 +45,12 @@ struct NativeTerminalView: NSViewRepresentable {
         view.surface?.defaultCursorShape = cursorShape
         view.surface?.forceCursorShape = forceCursorShape
         view.fontSize = workspace.fontSize
+        view.darkTheme = darkTheme
+        view.lightTheme = lightTheme
+        view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
+        view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
+                                 boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
+                                 fallbackFonts: UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? [])
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.fillPaddingWithProgramColor = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
@@ -54,6 +70,10 @@ struct NativeTerminalView: NSViewRepresentable {
 final class PlatformRenderView: NSView {
     var surface: TerminalSurface?
     var fontSize: CGFloat = 12
+    var darkTheme = "merino-dark"
+    var lightTheme = "merino-light"
+    var characterSpacing: CGFloat = 0
+    var fontOptions = TerminalFontOptions()
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var resize: (([String: Int]) -> Void)?
@@ -95,7 +115,7 @@ final class PlatformRenderView: NSView {
 
     private var font: NSFont { NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
     private var cell: CGSize {
-        CGSize(width: ceil(("M" as NSString).size(withAttributes: [.font: font]).width),
+        CGSize(width: max(1, ceil(("M" as NSString).size(withAttributes: [.font: font]).width) + characterSpacing),
                height: ceil(font.ascender - font.descender + font.leading))
     }
 
@@ -182,6 +202,11 @@ final class PlatformRenderView: NSView {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 fg = TerminalColors.foreground.usingColorSpace(.sRGB) ?? fg
                 bg = TerminalColors.background.usingColorSpace(.sRGB) ?? bg
+                let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                if let theme = (dark ? SettingsTheme.dark : SettingsTheme.light).first(where: { $0.id == (dark ? darkTheme : lightTheme) }) {
+                    fg = SettingsTheme.color(theme.foreground)
+                    bg = SettingsTheme.color(theme.background)
+                }
             }
             bg = renderBackground(theme: bg)
             let animating = try renderer.present(surface: surface, drawable: drawable,
@@ -190,7 +215,7 @@ final class PlatformRenderView: NSView {
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
-                                                cometEnabled: cometEnabled)
+                                                cometEnabled: cometEnabled, fontOptions: fontOptions)
             updateCursorTimer(blinking: wantsFocus && window.isKeyWindow && surface?.cursor?.blinking == true)
             if animating && !resizeUpdatePending {
                 resizeUpdatePending = true

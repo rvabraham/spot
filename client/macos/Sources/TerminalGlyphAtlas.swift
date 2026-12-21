@@ -2,6 +2,25 @@ import AppKit
 import CoreText
 import Metal
 
+struct TerminalFontOptions: Equatable {
+    var ligatures = true
+    var bold = true
+    var italic = true
+    var smoothing = false
+    var boldFace = ""
+    var italicFace = ""
+    var boldItalicFace = ""
+    var fallbackFonts: [String] = []
+
+    func style(for flags: UInt16) -> UInt16 {
+        let style = flags & ((bold ? 1 : 0) | (italic ? 2 : 0))
+        switch style {
+        case 1 where boldFace == "Regular", 2 where italicFace == "Regular", 3 where boldItalicFace == "Regular": return 0
+        default: return style
+        }
+    }
+}
+
 final class TerminalGlyphAtlas {
     struct Entry {
         let page: Int
@@ -27,14 +46,16 @@ final class TerminalGlyphAtlas {
     private let device: MTLDevice
     private let fontSize: CGFloat
     private let cellSize: CGSize
+    private let fontOptions: TerminalFontOptions
     private var pages: [Page] = []
     private var colorPages: [Page] = []
     private var cache: [Key: Entry] = [:]
 
-    init(device: MTLDevice, fontSize: CGFloat, cellSize: CGSize) {
+    init(device: MTLDevice, fontSize: CGFloat, cellSize: CGSize, fontOptions: TerminalFontOptions = .init()) {
         self.device = device
         self.fontSize = fontSize
         self.cellSize = cellSize
+        self.fontOptions = fontOptions
     }
 
     func texture(page: Int, color: Bool) -> MTLTexture {
@@ -50,13 +71,22 @@ final class TerminalGlyphAtlas {
     }
 
     func glyph(_ text: String, flags: UInt16, columns: Int = 1) -> Entry? {
-        let key = Key(text: text, style: flags & 3, columns: columns)
+        let style = fontOptions.style(for: flags)
+        let key = Key(text: text, style: style, columns: columns)
         if let existing = cache[key] { return existing }
-        let defaultFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: flags & 1 == 0 ? .regular : .bold)
-        let font = flags & 2 == 0 ? defaultFont : NSFontManager.shared.convert(defaultFont, toHaveTrait: .italicFontMask)
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: NSColor.white, .ligature: 2
-        ]))
+        let defaultFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: style & 1 == 0 ? .regular : .bold)
+        let font = style & 2 == 0 ? defaultFont : NSFontManager.shared.convert(defaultFont, toHaveTrait: .italicFontMask)
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: NSColor.white, .ligature: fontOptions.ligatures ? 2 : 0
+        ]
+        if !fontOptions.fallbackFonts.isEmpty {
+            let cascade = fontOptions.fallbackFonts.map {
+                CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: $0] as CFDictionary)
+            }
+            let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontCascadeListAttribute: cascade] as CFDictionary)
+            attributes[.font] = CTFontCreateCopyWithAttributes(font as CTFont, fontSize, nil, descriptor)
+        }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         let textWidth = CTLineGetTypographicBounds(line, nil, nil, nil)
         let color = (CTLineGetGlyphRuns(line) as NSArray).contains { run in
             let attributes = CTRunGetAttributes(run as! CTRun) as NSDictionary
@@ -75,7 +105,7 @@ final class TerminalGlyphAtlas {
               let bytes = context.data else { return nil }
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(gray: 1, alpha: 1)
-        context.setShouldSmoothFonts(false)
+        context.setShouldSmoothFonts(fontOptions.smoothing)
         if textWidth > 0, textWidth > CGFloat(width) || text.utf8.count == columns && columns > 1 {
             context.scaleBy(x: CGFloat(width) / textWidth, y: 1)
         }
