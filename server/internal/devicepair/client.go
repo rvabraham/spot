@@ -64,7 +64,7 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 	defer cancel()
 	u, err := url.Parse(link)
 	if err != nil || u.Scheme != "rex" || u.Host != "pair" || u.Path != "" || u.User != nil || u.Fragment != "" {
-		return Peer{}, errors.New("invalid pairing link")
+		return Peer{}, InvalidLinkError("it doesn't start with rex://pair")
 	}
 	query := u.Query()
 	address, token, name := tailcat.Addr(query.Get("a")), query.Get("t"), query.Get("n")
@@ -72,8 +72,11 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 		return Peer{}, InvalidLinkError("it has no server address")
 	}
 	parsed, err := parseAddress(string(address))
+	if err != nil {
+		return Peer{}, InvalidLinkError("its server address is damaged")
+	}
 	tokenBytes, tokenErr := base64.RawURLEncoding.Strict().DecodeString(token)
-	if err != nil || tokenErr != nil || len(tokenBytes) != 16 || len(token) != 22 || !validLabel(name) {
+	if tokenErr != nil || len(tokenBytes) != 16 || len(token) != 22 || !validLabel(name) {
 		return Peer{}, errors.New("invalid pairing link")
 	}
 	if label == "" {

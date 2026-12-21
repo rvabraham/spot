@@ -117,6 +117,21 @@ func TestPairLinkWithoutAddressUsage(t *testing.T) {
 	}
 }
 
+func TestMalformedPairingLinkUsage(t *testing.T) {
+	for link, reason := range map[string]string{
+		"rex://bad":            "it doesn't start with rex://pair",
+		"rex://pair?a=garbage": "its server address is damaged",
+	} {
+		var stderr bytes.Buffer
+		app := App{IO: IO{Stderr: &stderr}}
+		err := app.Run(t.Context(), "spot", []string{"--color", "never", "pair", link})
+		want := "Error: not a valid Spot pairing link: " + reason + ". Copy the whole link again from the server\n\nUsage:\n  spot pair [LINK] [flags]\n\nRun \"spot pair --help\" for more information.\n"
+		if ExitStatus(err) != 2 || stderr.String() != want {
+			t.Fatalf("%s: %q (%v)", link, stderr.String(), err)
+		}
+	}
+}
+
 func TestPairOverSSH(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
@@ -289,6 +304,25 @@ func TestPairedHostsReplayWhenHomeReturns(t *testing.T) {
 	}
 	if pending, err := os.ReadDir(pairedHostChangesDir(root, home)); err != nil || len(pending) != 0 {
 		t.Fatalf("successful change was not cleared: %v, %v", pending, err)
+	}
+}
+
+func TestHeldHomeHostsFileFormat(t *testing.T) {
+	const want = "{\n  \"version\": 1,\n  \"entries\": [\n" +
+		"    {\"id\":\"host:1\",\"label\":\"offline\",\"endpoints\":[\"unix:///offline.sock\"],\"added_from\":\"client\"},\n" +
+		"    {\"added_from\":\"client\",\"endpoints\":[\"unix:///edit.sock\"],\"id\":\"host:2\",\"label\":\"edited\",\"updated_at\":\"2026-12-21T05:09:06Z\"}\n" +
+		"  ],\n  \"removals\": [\n    {\"id\":\"host:3\"}\n  ]\n}\n"
+	var waiting homeHostsFile
+	if err := json.Unmarshal([]byte(want), &waiting); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := writeHomeHostsFile(dir, homeHostsWaitingFile, waiting); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, homeHostsWaitingFile))
+	if err != nil || string(got) != want {
+		t.Fatalf("waiting file: %q (%v)", got, err)
 	}
 }
 

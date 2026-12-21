@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -62,19 +63,79 @@ func readHomeHostsFile(dir, name string) (homeHostsFile, error) {
 }
 
 func writeHomeHostsFile(dir, name string, content homeHostsFile) error {
+	data, err := formatHomeHostsFile(content)
+	if err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(dir, ".hosts-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	data, err := json.MarshalIndent(content, "", "  ")
-	if err == nil {
-		_, err = f.Write(append(data, '\n'))
-	}
+	_, err = f.Write(data)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), filepath.Join(dir, name))
+}
+
+func formatHomeHostsFile(content homeHostsFile) ([]byte, error) {
+	var out bytes.Buffer
+	fmt.Fprintf(&out, "{\n  \"version\": %d", content.Version)
+	writeArray := func(name string, rows [][]byte) {
+		if len(rows) != 0 {
+			fmt.Fprintf(&out, ",\n  %q: [\n    ", name)
+			out.Write(bytes.Join(rows, []byte(",\n    ")))
+			out.WriteString("\n  ]")
+		}
+	}
+	entries := make([][]byte, 0, len(content.Entries))
+	for _, entry := range content.Entries {
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return nil, err
+		}
+		if content.Seen == nil && entry["updated_at"] == nil {
+			var ordered bytes.Buffer
+			ordered.WriteByte('{')
+			remaining := len(entry)
+			for _, field := range []string{"id", "label", "endpoints", "icon", "added_from"} {
+				if value, ok := entry[field]; ok {
+					fmt.Fprintf(&ordered, "%q:%s", field, value)
+					if remaining--; remaining > 0 {
+						ordered.WriteByte(',')
+					}
+				}
+			}
+			if remaining == 0 {
+				ordered.WriteByte('}')
+				raw = ordered.Bytes()
+			}
+		}
+		entries = append(entries, raw)
+	}
+	writeArray("entries", entries)
+	removals := make([][]byte, 0, len(content.Removals))
+	for _, removal := range content.Removals {
+		raw, err := json.Marshal(removal)
+		if err != nil {
+			return nil, err
+		}
+		removals = append(removals, raw)
+	}
+	writeArray("removals", removals)
+	if content.Hash != "" {
+		fmt.Fprintf(&out, ",\n  \"hash\": %q", content.Hash)
+	}
+	if content.Seen != nil {
+		raw, err := json.Marshal(content.Seen)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&out, ",\n  \"seen\": %s", raw)
+	}
+	out.WriteString("\n}\n")
+	return out.Bytes(), nil
 }
 
 func (file *homeHostsFile) put(host hostRecord) {
