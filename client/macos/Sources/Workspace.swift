@@ -163,6 +163,7 @@ final class Workspace: ObservableObject {
     private let runtime: Runtime
     private let sshKnownHosts: URL?
     private var remoteConnection: UUID?
+    private var remoteRetry: UUID?
 
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
     var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
@@ -198,6 +199,7 @@ final class Workspace: ObservableObject {
         guard let currentSession, !modifying else { return }
         let resuming = reconnectingHost?.id == host.id
         guard currentRemoteHost != host.id || resuming else { return }
+        remoteRetry = nil
         let connectionID = UUID()
         modifying = true
         connectingHost = host.id
@@ -212,7 +214,8 @@ final class Workspace: ObservableObject {
                         guard let self, self.remoteConnection == connectionID,
                               self.currentRemoteHost == host.id else { return }
                         self.reconnectingHost = host
-                        self.connectHost(host)
+                        if self.modifying { self.scheduleRemoteRetry(host, password: password) }
+                        else { self.connectHost(host, password: password) }
                     }
                 }) { [weak self] event in
                     DispatchQueue.main.async { self?.receiveActivity(event) }
@@ -231,11 +234,23 @@ final class Workspace: ObservableObject {
                     self.show(opened)
                 case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
                 case .failure(SSHRemoteError.wrongPassword): self.remoteSignIn = .password(host, wrong: true)
+                case .failure(SSHRemoteError.connection) where resuming:
+                    self.scheduleRemoteRetry(host, password: password)
                 case let .failure(error):
                     self.remoteHosts.recordFailure(error.localizedDescription, for: host)
                     self.remoteSignIn = .failed(host, error.localizedDescription)
                 }
             }
+        }
+    }
+
+    private func scheduleRemoteRetry(_ host: SSHRemoteHost, password: String?) {
+        let attempt = UUID()
+        remoteRetry = attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.remoteRetry == attempt, self.reconnectingHost?.id == host.id else { return }
+            if self.modifying { self.scheduleRemoteRetry(host, password: password) }
+            else { self.connectHost(host, password: password) }
         }
     }
 
@@ -252,6 +267,7 @@ final class Workspace: ObservableObject {
             self?.currentRemoteHost = nil
             self?.remoteConnection = nil
             self?.reconnectingHost = nil
+            self?.remoteRetry = nil
             self?.show(opened)
         })
     }

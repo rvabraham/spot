@@ -444,13 +444,9 @@ final class SpotTests: XCTestCase {
         pane.surface?.forEachCell { _, _, cell, _, _, _, _ in preserved += cell }
         XCTAssertTrue(preserved.contains("SPOT_SSH_REMOTE_OUTPUT"))
         waitFor { workspace.connectingHost == nil }
+        XCTAssertEqual(workspace.reconnectingHost?.id, host.id)
+        XCTAssertNil(workspace.remoteSignIn)
         XCTAssertEqual(try startFixture(port: endpoint.port)["hostKey"], key)
-        workspace.connectHost(host)
-        waitFor {
-            if case .password(_, wrong: false) = workspace.remoteSignIn { return true }
-            return false
-        }
-        workspace.connectHost(host, password: "fixture-only")
         waitFor { workspace.reconnectingHost == nil }
         XCTAssertEqual(workspace.currentSession, remoteSession)
         XCTAssertNil(hosts.failures[host.id])
