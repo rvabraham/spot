@@ -2523,8 +2523,8 @@ struct SpotSettingsView: View {
         let glass = interfaceStyle.isGlass
         let lightClassic = scheme == .light && !glass
         let divider = Color(nsColor: SettingsTheme.color(
-            dark ? (glass ? (scheme == .light ? 0x2b3944 : 0x282e3a) : 0x25292e)
-                 : (glass ? 0xc7cdd1 : (lightClassic ? 0xe1e1e1 : 0xededed))
+            dark ? (glass ? (scheme == .light ? 0x30343a : 0x343740) : 0x303439)
+                 : (glass ? 0xc7d5df : (lightClassic ? 0xf3f3f3 : 0xededed))
         ))
         let darkDetail: UInt32 = glass ? (scheme == .light ? 0x10161c : 0x10141b) : 0x0d1117
         let darkShell: UInt32 = glass ? (scheme == .light ? 0x1e2831 : 0x1b202b) : 0x090d13
@@ -2647,7 +2647,7 @@ struct SpotSettingsView: View {
                 preview()
                     .frame(width: width, height: 60)
                     .background { previewBackdrop(radius: 12) }
-                    .overlay { selectionOutline(selected, radius: 15, tint: previewSelectionTint) }
+                    .overlay { selectionOutline(selected, radius: 15, tint: previewSelectionTint, softened: true) }
                 Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
@@ -2919,7 +2919,7 @@ struct SpotSettingsView: View {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(themePreviewAccent(rgb))
                                 .frame(width: 14, height: 14)
-                                .background(Circle().fill(background).padding(-2))
+                                .background(Circle().fill(background).padding(-3))
                                 .zIndex(-Double(index))
                         }
                     }
@@ -2954,14 +2954,15 @@ struct SpotSettingsView: View {
     private var previewSelectionTint: Color { color(dark: (43, 131, 255), light: (0, 97, 246)) }
 
     private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color, softened: Bool = false) -> some View {
-        Canvas { context, size in
+        let inset: CGFloat = softened ? 2 : 1
+        return Canvas { context, size in
             guard selected else { return }
-            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
             let ring = Path(roundedRect: rect, cornerRadius: radius - 1)
             if softened { context.stroke(ring, with: .color(tint.opacity(0.25)), lineWidth: 4) }
             context.stroke(ring, with: .color(tint), lineWidth: 2)
         }
-        .padding(-4)
+        .padding(-3 - inset)
         .accessibilityHidden(true)
         .allowsHitTesting(false)
     }
