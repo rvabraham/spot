@@ -2258,6 +2258,20 @@ func TestServerStatusCommand(t *testing.T) {
 	}
 }
 
+func TestMacOSServerStatusJSON(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS status output")
+	}
+	const payload = `{"config":{},"pairing":{"state":"off"},"terminal_snapshots":false,"device_policy":{"managed":false},"pid":42}`
+	var output bytes.Buffer
+	if err := renderServerStatusJSON(&output, json.RawMessage(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if got := output.String(); got != "{\"device_policy\":{\"managed\":false},\"pid\":42}\n" {
+		t.Fatalf("unexpected status: %s", got)
+	}
+}
+
 func TestVersionCommand(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
 		var output bytes.Buffer

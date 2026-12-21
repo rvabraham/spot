@@ -20,8 +20,8 @@ func (t *endpoint) newServerDevicePolicyCommand() *cobra.Command {
 	var check, asJSON bool
 	cmd := &cobra.Command{Use: "device-policy", Short: "Show the device policy on this machine.", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if runtime.GOOS != "linux" {
-				return errors.New("reading Spot device policy is only supported on Linux")
+			if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+				return errors.New("reading Spot device policy is only supported on Linux and macOS")
 			}
 			report := currentDevicePolicy()
 			if check {
@@ -93,7 +93,7 @@ func (t *endpoint) checkDevicePolicy(cmd *cobra.Command, local policyReport) *po
 		result.Problems = append(result.Problems, err.Error())
 		return result
 	}
-	if local.Managed {
+	if local.Managed || runtime.GOOS == "darwin" {
 		expected := local.serverReport()
 		result.Applies = reflect.DeepEqual(status.Policy, &expected)
 	} else {
@@ -162,6 +162,9 @@ func renderDevicePolicy(out io.Writer, report policyReport) error {
 
 func (r policyReport) serverReport() devicePolicy {
 	value := r.devicePolicy
+	if runtime.GOOS == "darwin" && !value.Managed {
+		value.Stores = nil
+	}
 	value.Stores = slices.Clone(value.Stores)
 	for i := range value.Stores {
 		value.Stores[i].Policy = nil
@@ -180,11 +183,7 @@ func installPolicyStatus(handler *control.Control, policy policyReport) {
 			return nil, err
 		}
 		report := result.(map[string]any)
-		value := policy.serverReport()
-		if runtime.GOOS == "darwin" && !value.Managed {
-			value.Stores = nil
-		}
-		report["device_policy"] = value
+		report["device_policy"] = policy.serverReport()
 		return report, nil
 	}
 }

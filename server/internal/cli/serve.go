@@ -356,13 +356,9 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	store.SetExitEmpty(exitEmpty)
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		policy := currentDevicePolicy()
-		if runtime.GOOS == "linux" {
-			listen.applyDevicePolicy(policy, logger)
-			if revision == control.PreviewRevision {
-				handler.Features = []string{"device_policy"}
-			}
-		}
+		listen.applyDevicePolicy(policy, logger)
 		if revision == control.PreviewRevision {
+			handler.Features = []string{"device_policy"}
 			installPolicyStatus(&handler, policy)
 		}
 	}
