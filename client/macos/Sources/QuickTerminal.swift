@@ -24,6 +24,7 @@ struct QuickTerminalShortcut: Codable, Equatable {
 }
 
 final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
+    static let hostKey = "Workspace.quickTerminalHost"
     static let hideOnBlurKey = "Workspace.quickTerminalHideOnBlur"
     static let displayKey = "Workspace.quickTerminalDisplay"
     static let pinKey = "Workspace.quickTerminalPin"
@@ -36,7 +37,7 @@ final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
     static let hideDuringSharingKey = "Workspace.quickTerminalHidesDuringScreenSharing"
 
     private let defaults: UserDefaults
-    private var panel: NSPanel?
+    private var panels: [UUID?: NSPanel] = [:]
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     var onShortcut: (() -> Void)?
@@ -73,11 +74,13 @@ final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func toggle(primary: Workspace, configure: (Workspace) -> Void) {
-        if let panel, panel.isVisible {
+        let host = Self.selectedHost(defaults.string(forKey: Self.hostKey), in: primary.remoteHosts.hosts)
+        if let panel = panels[host?.id], panel.isVisible {
             panel.orderOut(nil)
             return
         }
-        let panel = self.panel ?? createPanel(primary: primary, configure: configure)
+        panels.values.filter(\.isVisible).forEach { $0.orderOut(nil) }
+        let panel = panels[host?.id] ?? createPanel(primary: primary, host: host, configure: configure)
         panel.sharingType = defaults.bool(forKey: Self.hideDuringSharingKey) ? .none : .readOnly
         let pointer = NSEvent.mouseLocation
         let screen = defaults.string(forKey: Self.displayKey) == "primary" ? NSScreen.screens.first :
@@ -91,6 +94,11 @@ final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
                            display: true)
         }
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    static func selectedHost(_ value: String?, in hosts: [SSHRemoteHost]) -> SSHRemoteHost? {
+        guard let value, let id = UUID(uuidString: value) else { return nil }
+        return hosts.first { $0.id == id }
     }
 
     static func frame(in screen: CGRect, pin: String?, widthPercent: Int? = nil, heightPercent: Int? = nil) -> CGRect {
@@ -115,14 +123,20 @@ final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if defaults.object(forKey: Self.hideOnBlurKey) as? Bool ?? true { panel?.orderOut(nil) }
+        if defaults.object(forKey: Self.hideOnBlurKey) as? Bool ?? true {
+            (notification.object as? NSPanel)?.orderOut(nil)
+        }
     }
 
-    private func createPanel(primary: Workspace, configure: (Workspace) -> Void) -> NSPanel {
+    private func createPanel(primary: Workspace, host: SSHRemoteHost?, configure: (Workspace) -> Void) -> NSPanel {
         let workspace = Workspace(remoteHosts: primary.remoteHosts)
         configure(workspace)
-        primary.start()
-        workspace.start(sharingLocalServerWith: primary, creatingLocalSession: true)
+        if let host {
+            workspace.start(on: host)
+        } else {
+            primary.start()
+            workspace.start(sharingLocalServerWith: primary, creatingLocalSession: true)
+        }
         let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 850, height: 500),
                             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -137,7 +151,7 @@ final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: WorkspaceView(workspace: workspace, isQuickTerminal: true))
-        self.panel = panel
+        panels[host?.id] = panel
         return panel
     }
 }

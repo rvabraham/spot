@@ -25,7 +25,6 @@ enum SpotAppIcon: String, CaseIterable {
     static let preference = "Spot.appIcon"
 
     func image(in bundle: Bundle = .main) -> NSImage? {
-        guard self != .system else { return nil }
         return bundle.image(forResource: NSImage.Name("SpotIcon" + rawValue))
     }
 
@@ -106,6 +105,23 @@ struct SettingsTheme: Identifiable, Codable {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             (palette.count == 8 || palette.count == 16) &&
             ([background, foreground] + palette).allSatisfy { $0 <= 0xffffff }
+    }
+
+    var previewCursorAccent: UInt32 {
+        switch id {
+        case "buttercream-diner": palette[1]
+        case "cathode-amber": palette[3]
+        case "coastal-linen", "abyssal-trench", "basalt-shore": palette[6]
+        default: palette[4]
+        }
+    }
+
+    var previewPromptAccent: UInt32 {
+        switch id {
+        case "buttercream-diner": palette[3]
+        case "abyssal-trench": palette[4]
+        default: previewCursorAccent
+        }
     }
 
     static func importing(_ data: Data) throws -> Self {
@@ -200,11 +216,13 @@ private struct NotificationDisclosureStyle: DisclosureGroupStyle {
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            .offset(y: 1)
+            .padding(.vertical, 6)
 
             if configuration.isExpanded {
                 configuration.content
@@ -220,7 +238,7 @@ private struct SettingsPopUpPicker: NSViewRepresentable {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSPopUpButton {
-        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        let button = SettingsPopUpButton(frame: .zero, pullsDown: false)
         button.isBordered = false
         button.font = .systemFont(ofSize: 13)
         button.addItems(withTitles: choices.map(\.0))
@@ -263,10 +281,32 @@ private struct SettingsPopUpPicker: NSViewRepresentable {
     }
 }
 
+private final class SettingsPopUpButton: NSPopUpButton {
+    override func accessibilityValue() -> Any? { titleOfSelectedItem }
+}
+
+struct SettingsFieldPrompt: ViewModifier {
+    let title: String
+    let color: Color
+    let isEmpty: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .leading) {
+            if isEmpty {
+                Text(title)
+                    .foregroundStyle(color)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 struct SettingsSegmentedPicker<Value: Equatable>: NSViewRepresentable {
     let title: String
     let options: [(label: String, value: Value, width: CGFloat, symbol: String?)]
     @Binding var selection: Value
+    var segmentImage: ((Value) -> NSImage)? = nil
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSSegmentedControl {
@@ -276,9 +316,9 @@ struct SettingsSegmentedPicker<Value: Equatable>: NSViewRepresentable {
         control.segmentStyle = .rounded
         for (index, option) in options.enumerated() {
             control.setWidth(option.width, forSegment: index)
-            if let symbol = option.symbol {
-                control.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), forSegment: index)
-            }
+            let image = segmentImage?(option.value)
+                ?? option.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            control.setImage(image, forSegment: index)
         }
         control.setAccessibilityLabel(title)
         return control
@@ -374,7 +414,32 @@ final class SettingsWindowTitleView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didUpdateNotification, object: nil)
+        if let window {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            NotificationCenter.default.addObserver(self, selector: #selector(windowDidUpdate),
+                                                   name: NSWindow.didUpdateNotification, object: window)
+        }
         updateWindow()
+        positionTrafficLights()
+    }
+
+    @objc private func windowDidUpdate(_ notification: Notification) {
+        positionTrafficLights()
+    }
+
+    private func positionTrafficLights() {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for (index, type) in buttons.enumerated() {
+            guard let button = window.standardWindowButton(type), let parent = button.superview else { continue }
+            let x = 19 + 23 * CGFloat(index)
+            let top = window.frame.height - 19
+            let y = parent.isFlipped ? top : top - button.frame.height
+            let origin = parent.convert(NSPoint(x: x, y: y), from: nil)
+            if button.frame.origin != origin { button.setFrameOrigin(origin) }
+        }
     }
 
     private func updateTitle() {
@@ -519,6 +584,19 @@ enum WorkspacePreference {
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
+    static let cursorThickness = "Workspace.cursorThickness"
+    static let roundCursor = "Workspace.roundCursor"
+    static let smoothCursorMovement = "Workspace.smoothCursorMovement"
+    static let smoothTerminalResizing = "Workspace.smoothTerminalResizing"
+    static let smoothTerminalScrolling = "Workspace.smoothTerminalScrolling"
+    static let terminalCopyOnSelection = "Workspace.terminalCopyOnSelection"
+    static let terminalAnimateCopy = "Workspace.terminalAnimateCopy"
+    static let terminalSelectionForeground = "Workspace.terminalSelectionForeground"
+    static let terminalSelectionBackground = "Workspace.terminalSelectionBackground"
+    static let terminalRoundSelection = "Workspace.terminalRoundSelection"
+    static let defaultTerminalFolder = "Workspace.defaultTerminalFolder"
+    static let keySequenceHints = "Workspace.terminalKeySequenceHints"
+    static let recentTerminalPaths = "Workspace.showRecentTerminalPaths"
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
     static let prefersGeneratedTitles = "Workspace.prefersGeneratedTitles"
     static let darkTheme = "Workspace.darkThemeID"
@@ -526,6 +604,7 @@ enum WorkspacePreference {
     static let terminalDisplayP3 = "Workspace.terminalDisplayP3"
     static let terminalMinimumContrast = "Workspace.terminalMinimumContrast"
     static let terminalForceThemePalette = "Workspace.terminalForceThemePalette"
+    static let terminalBoldBrightColors = "Workspace.terminalBoldBrightColors"
     static let characterSpacing = "Workspace.terminalCharacterSpacing"
     static let characterSpacingUnit = "Workspace.terminalCharacterSpacingUnit"
     static let terminalLigatures = "Workspace.terminalAllowsLigatures"
@@ -536,7 +615,6 @@ enum WorkspacePreference {
     static let terminalItalicFace = "Workspace.terminalItalicFaceStyle"
     static let terminalBoldItalicFace = "Workspace.terminalBoldItalicFaceStyle"
     static let terminalBaseItalic = "Workspace.terminalBaseItalic"
-    static let terminalFontWeight = "Workspace.terminalFontWeight"
     static let terminalLineHeight = "Workspace.terminalLineHeight"
     static let showWindowAtLaunch = "Workspace.showWindowAtLaunch"
     static let clientLabel = "Workspace.clientLabel"
@@ -651,7 +729,7 @@ enum TerminalCursorBlinkSpeed: String, CaseIterable {
     static let preferenceKey = "Workspace.terminalCursorBlinkSpeed"
     static let intervalKey = "Workspace.terminalCursorBlinkIntervalMilliseconds"
     static let defaultInterval = 500
-    static let intervalRange = 50...2000
+    static let intervalRange = 0...2000
     static let intervalStep = 50
 }
 
@@ -680,6 +758,7 @@ struct SpotSettingsView: View {
     var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
     var copyVersionInfo: (() -> Void)? = nil
     var appUpdates: AppUpdates? = nil
+    var deliverTailscaleNotification: ((TailscaleNotification, String) -> Void)? = nil
     var showPairing: Binding<Bool> = .constant(false)
     var showServerChannel: Binding<Bool> = .constant(false)
     var requestPairing: DevicePairingRequest = { _, complete in
@@ -704,6 +783,7 @@ struct SpotSettingsView: View {
     @State private var tailscaleStatus: TailscaleCLI.Status?
     @State private var tailscaleBusy = false
     @State private var tailscaleError: String?
+    @State private var lastTailscaleNotification: TailscaleNotification?
     @State private var confirmBundledServer = false
     @State private var confirmStopServer = false
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
@@ -717,6 +797,7 @@ struct SpotSettingsView: View {
     @State private var recordingShortcut: DefaultShortcut?
     private static let quickTerminalBinding = DefaultShortcut(chord: "", action: "client.quick_terminal.toggle", evidence: "")
     @AppStorage(QuickTerminalShortcut.preferenceKey) private var quickShortcut = Data()
+    @AppStorage(QuickTerminal.hostKey) private var quickHost = ""
     @AppStorage(QuickTerminal.hideOnBlurKey) private var quickHideOnBlur = true
     @State private var shortcutMonitor: Any?
     @State private var shortcutConflict = false
@@ -729,7 +810,6 @@ struct SpotSettingsView: View {
     @AppStorage(TerminalOptionKey.preferenceKey) private var terminalOptionKey = TerminalOptionKey.automatic
     @AppStorage(ShellStartupCommand.preferenceKey) private var shellStartupCommand = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
-    @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(WorkspacePreference.paddingY) private var paddingY = 8.0
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
@@ -737,6 +817,10 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
     @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
     @AppStorage(NotificationPreference.terminalAlerts) private var terminalAlerts = true
+    @AppStorage(NotificationPreference.animateBlockedTabs) private var animateBlockedTabs = true
+    @AppStorage(TailscaleNotification.signIn.preferenceKey) private var tailscaleSignInAlerts = true
+    @AppStorage(TailscaleNotification.deviceApproval.preferenceKey) private var tailscaleApprovalAlerts = true
+    @AppStorage(TailscaleNotification.failure.preferenceKey) private var tailscaleFailureAlerts = true
     @AppStorage(NotificationPreference.activityAlerts) private var activityAlerts = true
     @AppStorage(NotificationPreference.badge) private var notificationBadge = true
     @AppStorage(NotificationPreference.sound) private var notificationSound = true
@@ -745,6 +829,22 @@ struct SpotSettingsView: View {
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
     @AppStorage(TerminalCursorBlinkSpeed.intervalKey) private var cursorBlinkInterval = TerminalCursorBlinkSpeed.defaultInterval
+    @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
+    @AppStorage(WorkspacePreference.roundCursor) private var roundCursor = false
+    @AppStorage(WorkspacePreference.smoothCursorMovement) private var smoothCursorMovement = false
+    @State private var cursorPreviewColumn = 0
+    @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothTerminalResizing = true
+    @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothTerminalScrolling = false
+    @AppStorage(WorkspacePreference.terminalCopyOnSelection) private var terminalCopyOnSelection = false
+    @AppStorage(WorkspacePreference.terminalAnimateCopy) private var terminalAnimateCopy = true
+    @AppStorage(WorkspacePreference.terminalSelectionForeground) private var terminalSelectionForeground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalSelectionBackground) private var terminalSelectionBackground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalRoundSelection) private var terminalRoundSelection = true
+    @AppStorage(TerminalPermission.clipboardReadKey) private var clipboardRead = TerminalPermission.ask.rawValue
+    @AppStorage(TerminalPermission.openLinksKey) private var openAppLinks = TerminalPermission.ask.rawValue
+    @AppStorage(WorkspacePreference.defaultTerminalFolder) private var defaultTerminalFolder = ""
+    @AppStorage(WorkspacePreference.keySequenceHints) private var keySequenceHints = true
+    @AppStorage(WorkspacePreference.recentTerminalPaths) private var recentTerminalPaths = true
     @AppStorage(WorkspacePreference.prefersGeneratedTitles) private var prefersGeneratedTitles = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
@@ -770,6 +870,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalDisplayP3) private var terminalDisplayP3 = false
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var terminalMinimumContrast = true
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var terminalForceThemePalette = false
+    @AppStorage(WorkspacePreference.terminalBoldBrightColors) private var terminalBoldBrightColors = false
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.characterSpacingUnit) private var characterSpacingUnit = TerminalCharacterSpacingUnit.pixels
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
@@ -840,6 +941,7 @@ struct SpotSettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 460)
         .background(background)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .circular))
         .background {
             SettingsWindowTitle(destination: destination)
                 .accessibilityHidden(true)
@@ -997,16 +1099,13 @@ struct SpotSettingsView: View {
                             navigate(to: page)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: sidebarSymbol(page))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: page == .server ? 28 : 20, height: page == .server ? 28 : 20)
-                                    .background(sidebarIconGradient(page), in: RoundedRectangle(cornerRadius: page == .server ? 14 : 5))
+                                sidebarIcon(page)
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(page.rawValue)
                                         .font(.system(size: 13, weight: isSelected(page) ? .semibold : .regular))
+                                        .offset(y: page == .server && serverStatus != nil ? -1 : 0)
                                     if page == .server, serverStatus != nil {
-                                        Text("Running").font(.caption2).foregroundStyle(.secondary)
+                                        Text("Running").font(.system(size: 10)).foregroundStyle(settingsFootnoteColor)
                                     }
                                 }
                                 Spacer()
@@ -1029,7 +1128,12 @@ struct SpotSettingsView: View {
         }
         .frame(width: 207)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 17))
-        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(scheme == .dark ? 0.13 : 0)).allowsHitTesting(false) }
+        .overlay {
+            if scheme == .dark {
+                RoundedRectangle(cornerRadius: 17).strokeBorder(color(dark: (36, 45, 59), light: (255, 255, 255)))
+                    .allowsHitTesting(false)
+            }
+        }
         .padding(.leading, 8)
         .padding(.vertical, 8)
     }
@@ -1039,18 +1143,26 @@ struct SpotSettingsView: View {
             HStack(spacing: 0) {
                 Button {
                     if let page = history.popLast() { forward.append(destination); destination = page }
-                } label: { Image(systemName: "chevron.left").frame(width: 37, height: 36) }
+                } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
+                        .frame(width: 37, height: 36).contentShape(Rectangle())
+                }
                     .disabled(history.isEmpty).accessibilityLabel("Back")
                 Divider().frame(height: 18)
                 Button {
                     if let page = forward.popLast() { history.append(destination); destination = page }
-                } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }
+                } label: {
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium))
+                        .frame(width: 36, height: 36).contentShape(Rectangle())
+                }
                     .disabled(forward.isEmpty).accessibilityLabel("Forward")
             }
             .buttonStyle(.plain)
-            .background(scheme == .dark ? .white.opacity(0.04) : .white.opacity(0.8), in: Capsule())
-            .overlay { Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.10 : 0.9)).allowsHitTesting(false) }
-            Text(destination.rawValue).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            .background(color(dark: (19, 22, 26), light: (252, 252, 252)), in: Capsule())
+            .overlay { Capsule().strokeBorder(color(dark: (39, 45, 52), light: (255, 255, 255))).allowsHitTesting(false) }
+            Text(destination.rawValue).font(.system(size: 15, weight: .semibold))
+                .offset(y: -1)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
         }
         .padding(.leading, 8)
@@ -1094,16 +1206,20 @@ struct SpotSettingsView: View {
         tailscaleCLI = TailscaleCLI.detect()
         guard let cli = tailscaleCLI else {
             tailscaleStatus = nil
+            lastTailscaleNotification = nil
             return
         }
         tailscaleBusy = true
         Task { @MainActor in
             defer { tailscaleBusy = false }
             do {
-                tailscaleStatus = try await Task.detached { try cli.status() }.value
+                let status = try await Task.detached { try cli.status() }.value
+                updateTailscaleStatus(status)
             } catch {
                 tailscaleStatus = nil
-                tailscaleError = "Open Tailscale on this Mac, then try again."
+                let message = "Open Tailscale on this Mac, then try again."
+                tailscaleError = message
+                notifyTailscale(.failure, message)
             }
         }
     }
@@ -1123,8 +1239,10 @@ struct SpotSettingsView: View {
             defer { tailscaleBusy = false }
             do {
                 let status = try await Task.detached { try cli.signIn(arguments: arguments) }.value
-                tailscaleStatus = status
-                if !status.isRunning {
+                updateTailscaleStatus(status)
+                if status.notification == .deviceApproval {
+                    tailscaleError = "Ask a tailnet admin to approve this device."
+                } else if !status.isRunning {
                     if let url = status.signInURL(controlServer: options.controlURL), NSWorkspace.shared.open(url) {
                         tailscaleError = "Complete sign-in in your browser, then return to Spot."
                     } else {
@@ -1132,9 +1250,26 @@ struct SpotSettingsView: View {
                     }
                 }
             } catch {
-                tailscaleError = "Tailscale couldn’t connect. Open Tailscale to check its status and try again."
+                let message = "Tailscale couldn’t connect. Open Tailscale to check its status and try again."
+                tailscaleError = message
+                notifyTailscale(.failure, message)
             }
         }
+    }
+
+    private func updateTailscaleStatus(_ status: TailscaleCLI.Status) {
+        tailscaleStatus = status
+        switch status.notification {
+        case .signIn: notifyTailscale(.signIn, "Sign in to Tailscale to reconnect this Mac.")
+        case .deviceApproval: notifyTailscale(.deviceApproval, "Ask a tailnet admin to approve this device.")
+        case .failure, nil: lastTailscaleNotification = nil
+        }
+    }
+
+    private func notifyTailscale(_ event: TailscaleNotification, _ message: String) {
+        guard event.isEnabled(), lastTailscaleNotification != event else { return }
+        lastTailscaleNotification = event
+        deliverTailscaleNotification?(event, message)
     }
 
     @ViewBuilder private var detail: some View {
@@ -1306,16 +1441,18 @@ struct SpotSettingsView: View {
         case .general:
             card {
                 HStack(spacing: 10) {
-                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                    Image(nsImage: NSApp.applicationIconImage)
                         .resizable().frame(width: 32, height: 32)
                         .accessibilityHidden(true)
+                        .padding(.leading, 2)
                     VStack(alignment: .leading, spacing: 3) {
                         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
                         Text(version.map { "Spot \($0)" } ?? "Spot").font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(settingsPrimaryLabelColor)
                         if let appUpdates {
                             let status = appUpdateStatus(appUpdates)
-                            Text(status).font(.caption).foregroundStyle(settingsSecondaryLabelColor).help(status)
+                            Text(status).font(.system(size: 11))
+                                .foregroundStyle(settingsSecondaryLabelColor).help(status)
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -1368,15 +1505,17 @@ struct SpotSettingsView: View {
                             .padding(.trailing, 10)
                             .accessibilityElement(children: .contain)
                         }
-                        .padding(5)
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 15)
                         .padding(.bottom, 3)
                         .offset(y: 2)
                     }
                     .scrollIndicators(.hidden)
                     .frame(height: 121)
+                    .padding(.horizontal, -10)
                     rule
                     menu("Show app icon", $appIconVisibility, AppIconVisibility.allCases.map { ($0.rawValue, $0.rawValue) },
-                         roundIndicator: true, popupTitlePadding: 48)
+                         roundIndicator: true, popupTitlePadding: 52)
                         .help("With Menu bar only, the Dock icon is hidden only while all Spot windows are closed.")
                 }
             }
@@ -1429,7 +1568,7 @@ struct SpotSettingsView: View {
                     card {
                         ForEach(remoteHosts.hosts) { host in
                             if host.id != remoteHosts.hosts.first?.id {
-                                rule
+                                rule.offset(y: 1)
                             }
                             settingsRemoteHostRow(host)
                         }
@@ -1438,21 +1577,31 @@ struct SpotSettingsView: View {
                     Button { hostEditor = .init() } label: {
                         Text("Add Remote Host…").padding(.horizontal, -2)
                     }
-                        .buttonBorderShape(.capsule)
+                    .buttonBorderShape(.capsule)
+                    .offset(y: 1)
                 }
             }
             section("Install Spot on Other Devices") {
                 card {
                     HStack(spacing: 0) {
                         VStack(spacing: 10) {
-                            Image(systemName: "ipad.and.iphone").font(.system(size: 24)).foregroundStyle(.secondary)
-                            Text("Use on iOS and iPadOS").font(.system(size: 13, weight: .semibold))
-                            Button("Set Up…") {}.buttonBorderShape(.capsule).disabled(true)
+                            Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 24))
+                                .foregroundStyle(.secondary).offset(x: -2, y: -2).accessibilityHidden(true)
+                            Text("Use on another device").font(.system(size: 13, weight: .semibold))
+                            Button("Set Up…") { showPairing.wrappedValue = true }
+                                .buttonBorderShape(.capsule)
                         }
                         .frame(maxWidth: .infinity)
                         Divider().frame(height: 98)
                         VStack(spacing: 10) {
-                            Image(systemName: "server.rack").font(.system(size: 24)).foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                Image(systemName: "face.smiling.inverse")
+                                Image(systemName: "terminal.fill")
+                                Image(systemName: "square.grid.2x2.fill")
+                            }
+                            .font(.system(size: 24)).foregroundStyle(.secondary)
+                            .offset(y: -1)
+                            .accessibilityHidden(true)
                             Text("Set up a new server").font(.system(size: 13, weight: .semibold))
                             Button("Installation Guide") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
@@ -1462,13 +1611,6 @@ struct SpotSettingsView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .frame(minHeight: 130)
-                    .overlay(alignment: .bottomLeading) {
-                        Text("Device pairing is unavailable.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, 5)
-                            .allowsHitTesting(false)
-                    }
                 }
             }
             section("SSH") {
@@ -1521,11 +1663,16 @@ struct SpotSettingsView: View {
                                     Circle().fill(color(dark: (9, 14, 20), light: (249, 249, 249)))
                                         .frame(width: 40, height: 40)
                                 }
-                                appearanceOption("Glass", selected: interfaceStyle.isGlass) {
+                                appearanceOption("Glass", selected: interfaceStyle.isGlass,
+                                                 labelOffset: interfaceStyle.isGlass ? 1 : 0) {
                                     interfaceStyle = .glass
                                 } preview: {
-                                    Circle().fill(color(dark: (19, 26, 38), light: (219, 236, 250)))
-                                        .overlay { Circle().strokeBorder(.white.opacity(0.12)) }
+                                    Circle().fill(LinearGradient(
+                                        colors: [color(dark: (19, 26, 38), light: (225, 241, 251)),
+                                                 color(dark: (19, 26, 38), light: (225, 236, 247))],
+                                        startPoint: .top, endPoint: .bottom
+                                    ))
+                                        .overlay { Circle().strokeBorder(.primary.opacity(0.08)) }
                                         .frame(width: 40, height: 40)
                                 }
                             }
@@ -1544,7 +1691,6 @@ struct SpotSettingsView: View {
                             set: { interfaceStyle = .glassStyle(tinted: $0) }
                         ))
                         .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint)
-                        .disabled(!interfaceStyle.isGlass)
                     }
                 }
             }
@@ -1552,14 +1698,16 @@ struct SpotSettingsView: View {
                 card {
                     row("Toolbar layout", minHeight: 44) {
                         SettingsSegmentedPicker(title: "Toolbar layout",
-                                                options: toolbarLayoutOptions, selection: $toolbarPlacement)
+                                                options: toolbarLayoutOptions, selection: $toolbarPlacement,
+                                                segmentImage: toolbarLayoutImage)
                             .controlSize(.large)
                             .fixedSize()
+                            .offset(x: 1)
                     }
                     rule
                     row("Toolbar behavior") {
                         roundPopUp("Toolbar behavior", $toolbarBehavior,
-                                   [("Always show", ""), ("Show on hover", "onHover")], width: 138)
+                                   [("Always show", ""), ("Show on hover", "onHover")], width: 115)
                     }
                     rule
                     settingsLink("Customize tabs", to: .customizeTabs)
@@ -1571,6 +1719,7 @@ struct SpotSettingsView: View {
                         SettingsSegmentedPicker(title: "Pane style", comfortableValue: "comfortable", selection: $paneDensity)
                             .controlSize(.large)
                             .fixedSize()
+                            .offset(x: 1)
                     }
                     rule
                     menu("Pane header behavior", Binding(
@@ -1615,7 +1764,7 @@ struct SpotSettingsView: View {
             }
             section("Animation") {
                 card {
-                    row("Animation Style") {
+                    row("Animation style", minHeight: 44) {
                         SettingsSegmentedPicker(title: "Animation style",
                                                 options: [("Snappy", .snappy, 62, nil),
                                                           ("Natural", .natural, 61, nil), ("Off", .off, 36, nil)],
@@ -1639,11 +1788,25 @@ struct SpotSettingsView: View {
                 card {
                     row("Shortcut") { quickTerminalShortcutEditor }
                     rule
-                    toggleRow("Close when focus is lost", value: $quickHideOnBlur)
+                    let choices = [("This Mac", "")] + remoteHosts.hosts.map { ($0.title, $0.id.uuidString) }
+                    let host = Binding(
+                        get: { QuickTerminal.selectedHost(quickHost, in: remoteHosts.hosts)?.id.uuidString ?? "" },
+                        set: { quickHost = $0 }
+                    )
+                    row("Host") {
+                        let title = choices.first { $0.1 == host.wrappedValue }?.0 ?? "This Mac"
+                        let width = ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width)
+                        roundPopUp("Host", host, choices, width: min(232, max(103, width + 48)))
+                    }
+                    rule
+                    toggleRow("Close when focus is lost", value: $quickHideOnBlur,
+                              subtitle: "Hide the quick terminal when you click another window. When off, it stays on top.",
+                              minHeight: 45)
                     rule
                     settingsLink("Customize Quick Terminal", to: .customizeQuickTerminal)
                 }
             }
+            .padding(.top, -1)
         case .themes:
             let imported = SettingsTheme.imported(from: importedThemes)
             themeSection("Light Mode", choices: SettingsTheme.light + imported, selection: $lightTheme,
@@ -1658,7 +1821,7 @@ struct SpotSettingsView: View {
                 }
             section("Import Theme") {
                 card {
-                    row("Import a JSON terminal theme") {
+                    row("Import a terminal theme from a JSON file.", minHeight: 45) {
                         Button("Import") { importingTheme = true }.buttonBorderShape(.capsule)
                     }
                     if let themeImportError {
@@ -1676,11 +1839,7 @@ struct SpotSettingsView: View {
                             .font(.system(size: 12, design: .monospaced))
                         Menu("Choose…") {
                             ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
-                                Button(family) {
-                                    if let face = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: fontSize) {
-                                        terminalFontName = face.fontName
-                                    }
-                                }
+                                terminalFontFamily(family)
                             }
                         }
                         .menuIndicator(.hidden)
@@ -1693,21 +1852,21 @@ struct SpotSettingsView: View {
                                 Text("Regular").tag(false)
                                 Text("Italic").tag(true)
                             }
-                            .labelsHidden().frame(width: 113)
+                            .labelsHidden().frame(width: 113, alignment: .leading)
                         }
+                        .frame(width: 117)
                         Divider()
                         typographyControl("Font size") {
                             typographyNumber("Font size", value: Binding(
                                 get: { Int(fontSize) }, set: { fontSize = Double($0) }
                             ), range: TerminalFontOptions.pointSizes, symbol: "textformat.size", unit: "pt", fieldWidth: 32)
                         }
+                        .frame(width: 104)
                         Divider()
                         typographyControl("Weight") {
-                            Picker("Font weight", selection: $fontWeight) {
-                                ForEach(TerminalFontWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                            }
-                            .labelsHidden()
+                            terminalFaceWeight
                         }
+                        .frame(width: 85)
                         Divider()
                         typographyControl("Line height") {
                             typographyNumber("Line height adjustment in percent", value: Binding(
@@ -1718,8 +1877,8 @@ struct SpotSettingsView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
-                    .padding(.bottom, 12)
-                    terminalSample
+                    .padding(.bottom, 10)
+                    terminalSample(directory: "~/spot")
                         .padding(.horizontal, -4)
                         .padding(.bottom, 6)
                 }
@@ -1730,10 +1889,18 @@ struct SpotSettingsView: View {
                     toggleRow("Use Display P3 color space", value: $terminalDisplayP3, controlSize: .mini)
                     rule
                     toggleRow("Improve text contrast", value: $terminalMinimumContrast,
-                              subtitle: "Adjust unreadable text against its background.", controlSize: .mini)
+                              subtitle: "Adjust unreadable text against its background.", subtitleSpacing: 4, controlSize: .mini)
                     rule
                     toggleRow("Force theme palette for text", value: $terminalForceThemePalette,
-                              subtitle: "Map text colors to the nearest theme color.", controlSize: .mini)
+                              subtitle: "Map text colors to the nearest theme color.", subtitleSpacing: 4, controlSize: .mini)
+                    rule
+                    let title = "Bold text uses bright colors"
+                    row(title) {
+                        roundPopUp(title, Binding(
+                            get: { terminalBoldBrightColors ? "On" : "Off" },
+                            set: { terminalBoldBrightColors = $0 == "On" }
+                        ), [("Off", "Off"), ("On", "On")], width: 70)
+                    }
                 }
             }
             section("Cursor") {
@@ -1749,23 +1916,31 @@ struct SpotSettingsView: View {
                     }
                     rule
                     row("Blink speed") {
-                        Picker("Blink speed", selection: $cursorBlinkSpeed) {
-                            ForEach(TerminalCursorBlinkSpeed.allCases, id: \.self) { speed in
-                                Text(speed.rawValue.capitalized).tag(speed)
-                            }
-                        }
-                        .labelsHidden().frame(width: 120)
+                        roundPopUp("Blink speed", Binding(
+                            get: { cursorBlinkSpeed.rawValue },
+                            set: { if let speed = TerminalCursorBlinkSpeed(rawValue: $0) { cursorBlinkSpeed = speed } }
+                        ), TerminalCursorBlinkSpeed.allCases.map { ($0.rawValue.capitalized, $0.rawValue) }, width: 92)
                     }
                     if cursorBlinkSpeed == .custom {
                         rule
                         row("Blink interval") {
                             typographyNumber("Blink interval", value: $cursorBlinkInterval,
                                              range: TerminalCursorBlinkSpeed.intervalRange, step: TerminalCursorBlinkSpeed.intervalStep,
-                                             symbol: "timer", unit: "ms", fieldWidth: 38)
+                                             symbol: "timer", unit: "ms", fieldWidth: 38, rejectsOutOfRange: true)
                         }
                     }
                     rule
-                    toggleRow("Force style", value: $forceCursorShape)
+                    row("Adjust thickness") {
+                        Slider(value: $cursorThickness, in: 0.5...4, step: 0.25) { Text("Adjust thickness") }
+                            .labelsHidden().frame(width: 160)
+                    }
+                    rule
+                    toggleRow("Rounded corners", value: $roundCursor)
+                    rule
+                    toggleRow("Smooth movement", value: $smoothCursorMovement)
+                    rule
+                    toggleRow("Force style", value: $forceCursorShape,
+                              subtitle: "Ignore program requests to change cursor shape.")
                     rule
                     row("Cursor shader") {
                         Picker("Cursor shader", selection: Binding(
@@ -1784,21 +1959,88 @@ struct SpotSettingsView: View {
             }
             section("Keyboard") {
                 card {
-                    row("Option key",
-                        subtitle: "Automatic sends Alt on U.S. layouts and types special keys elsewhere. Applies to all terminals on this Mac, including remote hosts.",
-                        minHeight: 44) {
-                        Picker("Option key", selection: $terminalOptionKey) {
-                            ForEach(TerminalOptionKey.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .labelsHidden().frame(width: 150)
+                    toggleRow("Show key sequence hints", value: $keySequenceHints)
+                    rule
+                    row("Option key") {
+                        roundPopUp("Option key", Binding(
+                            get: { terminalOptionKey.rawValue },
+                            set: { if let mode = TerminalOptionKey(rawValue: $0) { terminalOptionKey = mode } }
+                        ), TerminalOptionKey.allCases.map { ($0.title, $0.rawValue) }, width: 238)
                     }
                 }
+                terminalSettingsFootnote("Automatic sends Alt on U.S. layouts and types special keys elsewhere. Applies to all terminals on this Mac, including remote hosts.")
+            }
+            section("Scrolling") {
+                card {
+                    toggleRow("Smooth scrolling", value: $smoothTerminalScrolling)
+                }
+                terminalSettingsFootnote("Move through terminal history smoothly with a trackpad or Magic Mouse. Programs that handle scrolling themselves, and scrolling while Find is open, still move by whole lines.")
+            }
+            section("Resizing") {
+                card {
+                    toggleRow("Smooth terminal resizing", value: $smoothTerminalResizing,
+                              subtitle: "Reflow text on the frame a pane changes size, without waiting for the server.")
+                }
+            }
+            section("Selection") {
+                card {
+                    selectionPreview
+                    toggleRow("Copy on selection", value: $terminalCopyOnSelection)
+                    rule
+                    toggleRow("Play animation on copy", value: $terminalAnimateCopy)
+                    rule
+                    row("Foreground") {
+                        roundPopUp("Foreground", $terminalSelectionForeground, TerminalSelectionColor.choices, width: 90)
+                    }
+                    rule
+                    row("Background") {
+                        roundPopUp("Background", $terminalSelectionBackground, TerminalSelectionColor.choices, width: 90)
+                    }
+                    rule
+                    toggleRow("Rounded corners", value: $terminalRoundSelection)
+                }
+            }
+            section("Permissions") {
+                card {
+                    terminalPermissionRow("Clipboard read access", value: $clipboardRead,
+                                          detail: "Allow lets programs in the focused pane, including remote programs, read clipboard text without asking.",
+                                          detailWidth: 429)
+                    rule
+                    terminalPermissionRow("Links that open apps", value: $openAppLinks,
+                                          detail: "Web, mail, and file links open directly. Other links, such as ssh://, launch the app registered for them, and any program in a terminal can print one.",
+                                          detailWidth: 458)
+                }
+            }
+            section("Integrated Path Browser") {
+                card {
+                    toggleRow("Show recently used paths", value: $recentTerminalPaths)
+                }
+                terminalSettingsFootnote("Insert Path types the path of a file or folder at the cursor. Recently used paths are shared by every session on the same host.")
             }
             section("Titles") {
                 card {
-                    toggleRow("Prefer generated titles", value: $prefersGeneratedTitles,
-                              subtitle: "Show the running program and its directory instead of titles that shells set. Titles that programs set for themselves, and names you give tabs, still appear.")
+                    toggleRow("Prefer generated titles", value: $prefersGeneratedTitles)
                 }
+                terminalSettingsFootnote("Show the running program and its directory instead of titles that shells set. Titles that programs set for themselves, and names you give tabs, still appear.")
+            }
+            section("New Sessions") {
+                card {
+                    row("Default folder") {
+                        Button(defaultTerminalFolder.isEmpty ? "Home folder" : URL(fileURLWithPath: defaultTerminalFolder).lastPathComponent) {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = false
+                            panel.canChooseDirectories = true
+                            panel.prompt = "Choose"
+                            if panel.runModal() == .OK, let url = panel.url { defaultTerminalFolder = url.path }
+                        }
+                        .accessibilityLabel("Default folder for new sessions")
+                        if !defaultTerminalFolder.isEmpty {
+                            Button("Reset") { defaultTerminalFolder = "" }
+                                .accessibilityLabel("Reset default folder to home folder")
+                        }
+                    }
+                }
+                terminalSettingsFootnote("New tabs and splits start in the source pane’s folder. A folder that doesn’t exist on a host, such as a remote one, falls back to that host’s home folder.")
             }
             section("Shell") {
                 card {
@@ -1807,7 +2049,7 @@ struct SpotSettingsView: View {
                         .font(.system(.body, design: .monospaced))
                         .frame(minHeight: 48)
                         .accessibilityLabel("Startup command")
-                    Text("Executable and arguments. Use quotes to group arguments. Applies to new terminals on this Mac. Remote hosts use their own default shell. New tabs and splits use the source terminal’s working directory when available. Otherwise, they use the server’s default directory.")
+                    Text("Executable and arguments. Use quotes to group arguments. Applies to new terminals on this Mac. Remote hosts use their own default shell.")
                         .font(.caption).foregroundStyle(.secondary)
                     if ShellStartupCommand.arguments(shellStartupCommand) == nil {
                         Text("Enter a valid executable and arguments. Until then, new terminals use the default shell.")
@@ -1907,7 +2149,7 @@ struct SpotSettingsView: View {
                                                 }
                                                 .frame(width: 28, height: 14)
                                                 .offset(x: CGFloat(column - 1) * 3,
-                                                        y: row == 0 ? -6 : 6)
+                                                        y: row == 0 ? -7 : 6)
                                                 .frame(width: 34, height: 27)
                                                 .contentShape(Rectangle())
                                         }
@@ -1927,22 +2169,26 @@ struct SpotSettingsView: View {
                     .frame(minHeight: 82)
                 }
             }
-            section("Program Activity", subtitle: "How status from processes and agents is handled") {
+            section("Program Activity", subtitle: "How status from processes and agents is handled", fixedSubtitleLine: true) {
                 card {
-                    toggleRow("Show activity in tabs", value: $showsInTabs, controlSize: .mini)
+                    VStack(spacing: 0) {
+                        toggleRow("Show activity in tabs", value: $showsInTabs, controlSize: .mini)
+                        rule
+                        toggleRow("Show system notifications", value: $activityAlerts, controlSize: .mini)
+                        rule
+                        toggleRow("Badge Dock icon", value: $notificationBadge, controlSize: .mini)
+                        rule
+                        toggleRow("Play sounds", value: $notificationSound, controlSize: .mini)
+                    }
+                    .offset(y: 1)
                     rule
-                    toggleRow("Show system notifications", value: $activityAlerts, controlSize: .mini)
-                    rule
-                    toggleRow("Badge Dock icon", value: $notificationBadge, controlSize: .mini)
-                    rule
-                    toggleRow("Play sounds", value: $notificationSound, controlSize: .mini)
-                    rule
-                    row("Sound volume") {
+                    row("Sound volume", labelOffset: 1) {
                         HStack(spacing: 6) {
                             Button { notificationVolume = max(0, notificationVolume - 0.1) } label: {
                                 Image(systemName: "speaker.fill").frame(width: 9)
                             }
                             .accessibilityLabel("Volume Lower")
+                            .offset(y: 1)
                             Slider(value: $notificationVolume, in: 0...1, step: NotificationPreference.volumeStep)
                                 .accessibilityLabel("Sound volume")
                                 .help("Sets how loud the blocked, error, and done sounds play.")
@@ -1950,7 +2196,7 @@ struct SpotSettingsView: View {
                                 .frame(width: 158)
                                 .tint(settingsControlTint)
                             Button { notificationVolume = min(1, notificationVolume + 0.1) } label: {
-                                Image(systemName: "speaker.wave.2.fill").frame(width: 18)
+                                Image(systemName: "speaker.wave.2.fill").font(.system(size: 14)).frame(width: 19)
                             }
                             .accessibilityLabel("Volume Higher")
                         }
@@ -1982,12 +2228,27 @@ struct SpotSettingsView: View {
                         }
                         .disclosureGroupStyle(NotificationDisclosureStyle())
                     }
-                    rule
+                }
+                card {
                     toggleRow("Include idle processes in activity", value: $showsIdle)
+                    rule
+                    toggleRow("Animate blocked tabs", value: $animateBlockedTabs,
+                              subtitle: "Bounce the icon and scroll the message. The badge always shows.",
+                              minHeight: 54, prominentSubtitle: true)
                 }
             }
             section("System Notifications") {
-                card { toggleRow("Terminal notifications", value: $terminalAlerts) }
+                card {
+                    toggleRow("Terminal notifications", value: $terminalAlerts,
+                              subtitle: "Allow terminal programs to send system notifications.",
+                              minHeight: 45, prominentSubtitle: true)
+                    rule
+                    toggleRow("Tailscale sign-in", value: $tailscaleSignInAlerts)
+                    rule
+                    toggleRow("Tailscale device approval", value: $tailscaleApprovalAlerts)
+                    rule
+                    toggleRow("Tailscale failures", value: $tailscaleFailureAlerts)
+                }
             }
         case .developer:
             section("Developer") {
@@ -2060,9 +2321,9 @@ struct SpotSettingsView: View {
                 }
                 .frame(width: width, height: 56)
                 .background {
-                    previewBackdrop(radius: 14)
+                    previewBackdrop(radius: 14, appIcon: true)
                 }
-                .overlay { selectionOutline(selected, radius: 16, tint: previewSelectionTint) }
+                .overlay { selectionOutline(selected, radius: 16, tint: previewSelectionTint, softened: true) }
                 Group {
                     if icon == .system {
                         let name = Text("Spot").fontWeight(.semibold).foregroundStyle(.primary)
@@ -2082,7 +2343,7 @@ struct SpotSettingsView: View {
     }
 
     private func appIconPreview(_ icon: SpotAppIcon) -> some View {
-        Image(nsImage: icon.image() ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+        Image(nsImage: icon.image() ?? NSApp.applicationIconImage)
             .resizable()
             .interpolation(.high)
             .frame(width: 44, height: 44)
@@ -2092,7 +2353,7 @@ struct SpotSettingsView: View {
         if !updates.configured { return "App updates are not configured for this build." }
         switch updates.state {
         case .failed(let error): return error
-        case .idle:
+        case .idle, .current:
             if let date = updates.lastCheck {
                 return "Last checked \(date.formatted(.relative(presentation: .named)))"
             }
@@ -2121,7 +2382,9 @@ struct SpotSettingsView: View {
             .disabled(updates.idleInstallRequested)
             Button("Install and Relaunch") { updates.install() }
         default:
-            Button("Check Now") { updates.check(quiet: false) }
+            Button { updates.check(quiet: false) } label: {
+                Text("Check Now").font(.system(size: 12))
+            }
                 .buttonBorderShape(.capsule)
                 .disabled(!updates.canCheck)
         }
@@ -2136,8 +2399,10 @@ struct SpotSettingsView: View {
                 .disabled(!updates.canChangeChannel)
             Button { appUpdateAutomationVisible = true } label: {
                 Image(systemName: "info.circle").frame(width: 17, height: 17)
+                    .offset(y: -2)
                     .contentShape(Rectangle())
             }
+                .offset(x: -1)
                 .buttonStyle(.plain)
                 .accessibilityLabel("Automatic Updates")
                 .help("Automatic Updates")
@@ -2188,7 +2453,8 @@ struct SpotSettingsView: View {
 
     private func colorSchemeOption(_ option: SpotAppearance) -> some View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
-        return appearanceOption(title, selected: appearance == option, width: option == .dark ? 76 : 77) {
+        return appearanceOption(title, selected: appearance == option, width: option == .dark ? 76 : 77,
+                                labelOffset: scheme == .light && option != .system ? -1 : 0) {
             appearance = option
         } preview: {
             if option == .system {
@@ -2196,7 +2462,7 @@ struct SpotSettingsView: View {
                     .overlay {
                         appearanceWindow(dark: false)
                             .mask {
-                                Rectangle().rotationEffect(.degrees(15)).offset(x: -18)
+                                Rectangle().rotationEffect(.degrees(17)).offset(x: -23)
                             }
                     }
             } else {
@@ -2207,16 +2473,46 @@ struct SpotSettingsView: View {
 
     private var toolbarLayoutOptions: [(String, WorkspaceToolbarPlacement, CGFloat, String?)] {
         [
-            ("Above", .above, 79, "rectangle.topthird.inset.filled"),
-            ("Left", .left, 64, "rectangle.leftthird.inset.filled"),
-            ("Right", .right, 72, "rectangle.rightthird.inset.filled"),
-            ("Below", .below, 77, "rectangle.bottomthird.inset.filled")
+            ("Above", .above, 79, nil),
+            ("Left", .left, 64, nil),
+            ("Right", .right, 72, nil),
+            ("Below", .below, 77, nil)
         ]
     }
 
+    private func toolbarLayoutImage(_ placement: WorkspaceToolbarPlacement) -> NSImage {
+        let image = NSImage(size: NSSize(width: 22, height: 14), flipped: false) { _ in
+            NSColor.black.set()
+            let window = NSBezierPath(roundedRect: NSRect(x: 7.5, y: 1.5, width: 14, height: 11),
+                                      xRadius: 1.5, yRadius: 1.5)
+            window.lineWidth = 1
+            window.stroke()
+            switch placement {
+            case .above, .below:
+                NSBezierPath(rect: NSRect(x: 8, y: placement == .above ? 10 : 2, width: 13, height: 2)).fill()
+            case .left, .right:
+                let x: CGFloat = placement == .left ? 10 : 18
+                NSBezierPath(rect: NSRect(x: placement == .left ? 12 : 16, y: 2, width: 1, height: 10)).fill()
+                for y in [6.0, 9.0] {
+                    NSBezierPath(rect: NSRect(x: x, y: y, width: 1, height: 1)).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     private func appearanceWindow(dark: Bool) -> some View {
-        let divider = dark ? Color(white: 0.19) : Color(white: 0.90)
-        let detail = dark ? Color(red: 0.060, green: 0.075, blue: 0.094) : Color(white: 0.96)
+        let glass = interfaceStyle.isGlass
+        let lightClassic = scheme == .light && !glass
+        let divider = Color(nsColor: SettingsTheme.color(
+            dark ? 0x25292e : (glass ? 0xc7cdd1 : (lightClassic ? 0xe1e1e1 : 0xededed))
+        ))
+        let detail = Color(nsColor: SettingsTheme.color(dark ? (glass ? 0x10141b : 0x0d1117) : (lightClassic ? 0xfcfcfc : 0xffffff)))
+        let shell = Color(nsColor: SettingsTheme.color(dark ? 0x090d13 : 0xf9f9f9))
+        let top = glass && !dark ? Color(nsColor: SettingsTheme.color(scheme == .light ? 0xdbe8f2 : 0xd7dde3)) : shell
+        let bottom = glass && !dark ? Color(nsColor: SettingsTheme.color(scheme == .light ? 0xc4d1dc : 0xcad1d9)) : shell
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 1.5) {
                 ForEach([Color(red: 1, green: 0.33, blue: 0.29), .yellow, .green], id: \.self) { color in
@@ -2226,6 +2522,7 @@ struct SpotSettingsView: View {
             VStack(spacing: 2) {
                 RoundedRectangle(cornerRadius: 2).fill(detail)
                     .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(divider, lineWidth: 0.7) }
+                    .frame(height: scheme == .light ? 16 : 14)
                 HStack(spacing: 2) {
                     ForEach(0..<2) { _ in
                         RoundedRectangle(cornerRadius: 2).fill(detail)
@@ -2236,30 +2533,55 @@ struct SpotSettingsView: View {
         }
         .padding(3)
         .frame(width: 44, height: 40)
-        .background(dark ? Color(white: 0.045) : .white, in: RoundedRectangle(cornerRadius: 6))
+        .background(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: scheme == .light ? 8 : 6))
     }
 
-    private func previewBackdrop(radius: CGFloat) -> some View {
+    private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
-        let top = color(dark: (1, 72, 137), light: (0, 162, 252))
-        let bottom = color(dark: (0, 42, 93), light: (0, 92, 196))
-        let highlight = color(dark: (0, 115, 191), light: (0, 193, 255))
-        let shadow = color(dark: (0, 27, 76), light: (0, 98, 219))
+        let top = appIcon ? color(dark: (0, 68, 132), light: (0, 160, 255))
+            : color(dark: (0, 70, 136), light: (0, 165, 255))
+        let bottom = appIcon ? color(dark: (0, 39, 89), light: (0, 80, 183))
+            : color(dark: (0, 41, 91), light: (0, 87, 197))
+        let highlight = appIcon ? color(dark: (0, 117, 187), light: (0, 194, 255))
+            : color(dark: (0, 115, 191), light: (0, 193, 255))
+        let shadow = appIcon ? color(dark: (0, 24, 67), light: (0, 63, 165))
+            : color(dark: (0, 27, 76), light: (0, 98, 219))
         return shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
             .overlay {
                 Canvas { context, size in
-                    func facet(_ points: [CGPoint], fill: Color) {
+                    func facet(_ points: [CGPoint], _ shading: GraphicsContext.Shading) {
                         let vertices = points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
                         var path = Path()
                         path.addLines(vertices)
                         path.closeSubpath()
-                        context.fill(path, with: .color(fill))
+                        context.fill(path, with: shading)
                     }
-                    facet([.init(x: 0, y: 0.38), .init(x: 0.33, y: 1), .init(x: 0, y: 1)], fill: shadow.opacity(0.55))
-                    facet([.init(x: 0, y: 0.80), .init(x: 0.42, y: 0), .init(x: 0.65, y: 0),
-                           .init(x: 0.03, y: 1)], fill: highlight.opacity(0.45))
-                    facet([.init(x: 0.42, y: 1), .init(x: 1, y: 0.37), .init(x: 1, y: 0.66),
-                           .init(x: 0.70, y: 1)], fill: highlight.opacity(0.35))
+                    if appIcon {
+                        func gradient(_ colors: [Color]) -> GraphicsContext.Shading {
+                            .linearGradient(Gradient(colors: colors), startPoint: .zero,
+                                            endPoint: CGPoint(x: size.width, y: size.height))
+                        }
+                        facet([.init(x: 0, y: 0.32), .init(x: 0.25, y: 0.69), .init(x: 0.06, y: 1),
+                               .init(x: 0, y: 1)], gradient([.clear, highlight.opacity(0.82), .clear]))
+                        facet([.init(x: 0.04, y: 1), .init(x: 0.46, y: 0), .init(x: 0.62, y: 0),
+                               .init(x: 0.19, y: 1)], gradient([shadow.opacity(0.20), shadow.opacity(0.37), shadow.opacity(0.54)]))
+                        facet([.init(x: 0.32, y: 1), .init(x: 1, y: 0.25), .init(x: 1, y: 0.51),
+                               .init(x: 0.56, y: 1)], gradient([.clear, highlight.opacity(0.17), highlight.opacity(0.44)]))
+                    } else {
+                        func diagonalGradient(_ colors: [Color]) -> GraphicsContext.Shading {
+                            .linearGradient(Gradient(colors: colors), startPoint: .zero,
+                                            endPoint: CGPoint(x: size.width, y: size.height))
+                        }
+                        facet([.init(x: scheme == .light ? 0.25 : 0.29, y: 0),
+                               .init(x: scheme == .light ? 0.49 : 0.48, y: 0), .init(x: 1, y: 0.44),
+                               .init(x: 1, y: 0.68)], diagonalGradient([shadow.opacity(0.65), shadow.opacity(0.20)]))
+                        facet([.init(x: 0.37, y: 0), .init(x: 0.52, y: 0), .init(x: 0.06, y: 1),
+                               .init(x: 0, y: 1), .init(x: 0, y: 0.65)],
+                              diagonalGradient([.clear, highlight.opacity(0.68), highlight.opacity(0.22)]))
+                        facet([.init(x: 0.39, y: 1), .init(x: 1, y: 0.47), .init(x: 1, y: 0.70),
+                               .init(x: 0.64, y: 1)], diagonalGradient([.clear, highlight.opacity(0.35)]))
+                    }
                 }
                 .clipShape(shape)
             }
@@ -2295,7 +2617,8 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func appearanceOption<Preview: View>(_ title: String, selected: Bool, width: CGFloat = 77, action: @escaping () -> Void,
+    private func appearanceOption<Preview: View>(_ title: String, selected: Bool, width: CGFloat = 77,
+                                                  labelOffset: CGFloat = 0, action: @escaping () -> Void,
                                                   @ViewBuilder preview: () -> Preview) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
@@ -2306,6 +2629,7 @@ struct SpotSettingsView: View {
                 Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
+                    .offset(x: labelOffset)
             }
             .frame(width: width)
             .fixedSize(horizontal: true, vertical: true)
@@ -2340,8 +2664,12 @@ struct SpotSettingsView: View {
     }
 
     private func searchField(_ title: String, text: Binding<String>, outlined: Bool = false) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        HStack(spacing: outlined ? 7 : 9) {
+            Image(systemName: "magnifyingglass")
+                .font(outlined ? nil : .system(size: 13, weight: .medium))
+                .foregroundStyle(outlined ? .secondary : color(dark: (151, 157, 162), light: (113, 116, 119)))
+                .offset(y: outlined ? 0 : -1)
+                .accessibilityHidden(true)
             if outlined {
                 TextEditor(text: text)
                     .font(.system(size: 13))
@@ -2354,11 +2682,17 @@ struct SpotSettingsView: View {
                     }
                     .accessibilityLabel("Filter Shortcuts")
             } else {
-                TextField(title, text: text).textFieldStyle(.plain)
+                TextField(title, text: text, prompt: Text(""))
+                    .textFieldStyle(.plain)
+                    .modifier(SettingsFieldPrompt(title: title,
+                        color: color(dark: (130, 135, 140), light: (105, 109, 113)),
+                        isEmpty: text.wrappedValue.isEmpty))
+                    .accessibilityLabel(title)
             }
         }
         .padding(.leading, 10).padding(.trailing, outlined ? 6 : 10).frame(height: 28)
-        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
+        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252))
+                             : color(dark: (30, 35, 41), light: (237, 237, 238)),
                     in: Capsule())
         .overlay {
             if outlined {
@@ -2439,25 +2773,26 @@ struct SpotSettingsView: View {
 
     private func themeSection(_ title: String, choices: [SettingsTheme], selection: Binding<String>,
                               extended: Binding<Bool>, dark: Bool) -> some View {
-        section((scheme == .dark) == dark ? title + " — Active" : title) {
+        section(title, status: (scheme == .dark) == dark ? " — Active" : nil) {
             card {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 8) {
                         if let defaultTheme = choices.first {
-                            themeGroup("Default") { themeButton(defaultTheme, selection: selection) }
+                            themeGroup("Default") { themeButton(defaultTheme, selection: selection, dark: dark) }
                             Divider().frame(height: 44).padding(.horizontal, 4).padding(.top, 36)
                             themeGroup("Built-in") {
                                 HStack(spacing: 8) {
                                     ForEach(choices.dropFirst()) { theme in
-                                        themeButton(theme, selection: selection)
+                                        themeButton(theme, selection: selection, dark: dark)
                                     }
                                 }
                             }
                         }
                     }
-                    .padding(.top, 11).padding(.bottom, 9).padding(.horizontal, 5)
+                    .padding(.top, 11).padding(.bottom, 9).padding(.horizontal, 15)
                 }
                 .scrollIndicators(.hidden)
+                .padding(.horizontal, -10)
                 rule
                 toggleRow("Use extended theme palette", value: extended, controlSize: .mini)
             }
@@ -2469,9 +2804,13 @@ struct SpotSettingsView: View {
                 themeImportError = nil
                 creatingTheme = true
             } label: {
-                Label("New", systemImage: "plus.circle")
+                HStack(spacing: 3) {
+                    Image(systemName: "plus.circle")
+                    Text("New")
+                }
                     .font(.system(size: 13))
                     .foregroundStyle(Color.accentColor)
+                    .frame(width: 45, alignment: .trailing)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(dark ? "New Dark Theme" : "New Light Theme")
@@ -2524,24 +2863,28 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func themeButton(_ theme: SettingsTheme, selection: Binding<String>) -> some View {
+    private func themeButton(_ theme: SettingsTheme, selection: Binding<String>, dark: Bool) -> some View {
         let selected = selection.wrappedValue == theme.id
         let foreground = Color(nsColor: SettingsTheme.color(theme.foreground))
         let background = Color(nsColor: SettingsTheme.color(theme.background))
-        let accent = Color(nsColor: SettingsTheme.color(theme.palette[4]))
+        let ringTint = Color(nsColor: SettingsTheme.color(dark ? 0x2b83ff : 0x0061f6))
+        let promptAccent = Color(nsColor: SettingsTheme.color(theme.previewPromptAccent))
+        let cursorAccent = Color(nsColor: SettingsTheme.color(theme.previewCursorAccent))
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 7) {
                         Text("Aa").font(.system(size: 19, weight: .medium))
+                            .offset(y: 1)
                         Spacer(minLength: 0)
                         Text("~/")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
-                            .background(selected ? foreground : accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(accent)
+                            .background(selected ? foreground : promptAccent.opacity(dark ? 0.30 : 0.22),
+                                        in: RoundedRectangle(cornerRadius: 4))
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(cursorAccent)
                             .frame(width: 12, height: 22)
                             .overlay(alignment: .bottom) {
                                 Capsule().fill(.white.opacity(0.8))
@@ -2551,8 +2894,9 @@ struct SpotSettingsView: View {
                     .padding(.leading, 5).padding(.trailing, 9)
                     HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
-                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
-                                .overlay { Circle().strokeBorder(background, lineWidth: 1) }
+                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb)))
+                                .frame(width: 14, height: 14)
+                                .background(Circle().fill(background).padding(-2))
                                 .zIndex(-Double(index))
                         }
                     }
@@ -2564,8 +2908,8 @@ struct SpotSettingsView: View {
                 .foregroundStyle(foreground)
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    selectionOutline(selected, radius: 15, tint: previewSelectionTint)
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(foreground.opacity(0.16))
+                    selectionOutline(selected, radius: 15, tint: ringTint, softened: true)
                 }
                 Text(theme.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
@@ -2580,11 +2924,13 @@ struct SpotSettingsView: View {
 
     private var previewSelectionTint: Color { color(dark: (43, 131, 255), light: (0, 97, 246)) }
 
-    private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color) -> some View {
+    private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color, softened: Bool = false) -> some View {
         Canvas { context, size in
             guard selected else { return }
             let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
-            context.stroke(Path(roundedRect: rect, cornerRadius: radius - 1), with: .color(tint), lineWidth: 2)
+            let ring = Path(roundedRect: rect, cornerRadius: radius - 1)
+            if softened { context.stroke(ring, with: .color(tint.opacity(0.25)), lineWidth: 4) }
+            context.stroke(ring, with: .color(tint), lineWidth: 2)
         }
         .padding(-4)
         .accessibilityHidden(true)
@@ -2592,7 +2938,7 @@ struct SpotSettingsView: View {
     }
 
     private func typographyControl<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             settingsControlHeading(title)
                 .accessibilityAddTraits(.isHeader)
             content()
@@ -2604,21 +2950,58 @@ struct SpotSettingsView: View {
         Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(settingsSecondaryLabelColor)
     }
 
+    @ViewBuilder private func terminalFontFamily(_ family: String) -> some View {
+        let faces = (NSFontManager.shared.availableMembers(ofFontFamily: family) ?? []).compactMap { member -> (String, String)? in
+            guard let name = member.first as? String, let label = member.dropFirst().first as? String else { return nil }
+            return (name, label)
+        }
+        if faces.count > 1 {
+            Menu(family) {
+                ForEach(faces, id: \.0) { face in
+                    Button(face.1) { terminalFontName = face.0 }
+                }
+            }
+        } else if let face = faces.first {
+            Button(family) { terminalFontName = face.0 }
+        }
+    }
+
+    private var terminalFaceWeight: some View {
+        let font = TerminalFontOptions(fontName: terminalFontName).font(size: fontSize)
+        return HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal.decrease").frame(width: 13)
+                .accessibilityHidden(true)
+            TextField("Font weight, fixed by the font", text: .constant(String(TerminalFontOptions.faceWeight(of: font))))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .accessibilityLabel("Font weight, fixed by the font")
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(settingsFootnoteColor)
+        .padding(.leading, 8)
+        .frame(width: 81, height: 22)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+        .disabled(true)
+    }
+
     private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
                                   step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false,
-                                  fieldWidth: CGFloat = 26) -> some View {
+                                  fieldWidth: CGFloat = 26, rejectsOutOfRange: Bool = false) -> some View {
         let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
-        return HStack(spacing: 4) {
-            HStack(spacing: compact ? 5 : 4) {
+        let typed = rejectsOutOfRange ? Binding(get: { value.wrappedValue }, set: {
+            if range.contains($0) { value.wrappedValue = $0 }
+        }) : bounded
+        return HStack(spacing: unit == nil ? 4 : 6) {
+            HStack(spacing: 5) {
                 Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    .frame(width: compact ? 14 : nil)
-                TextField(title, value: bounded, format: .number)
+                    .frame(width: compact ? 14 : 16)
+                TextField(title, value: typed, format: .number)
                     .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : fieldWidth)
                     .accessibilityLabel(title)
                 Stepper(title, value: bounded, in: range, step: step)
                     .labelsHidden().controlSize(.mini)
             }
-            .padding(.leading, 6)
+            .padding(.leading, compact ? 6 : 9)
             .frame(width: compact ? 64 : nil, height: 23, alignment: .leading)
             .background(unit != nil || compact
                         ? color(dark: (30, 32, 35), light: (250, 251, 252))
@@ -2633,14 +3016,15 @@ struct SpotSettingsView: View {
         }
     }
 
-    private var terminalSample: some View {
-        let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
+    private func terminalSample(directory: String) -> some View {
+        let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic)
         let font = options.font(size: fontSize)
-        let spacing = characterSpacingUnit.adjustment(CGFloat(Int(characterSpacing) ?? 0),
-                                                      advance: TerminalFontOptions.cellAdvance(for: font))
+        let advance = TerminalFontOptions.cellAdvance(for: font)
+        let spacing = TerminalFontOptions.cellWidth(advance: advance, spacing: CGFloat(Int(characterSpacing) ?? 0),
+                                                    unit: characterSpacingUnit, scale: 1) - advance
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            (Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
+            (Text(directory).foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
                 + Text(" ⑂ main").foregroundColor(scheme == .dark ? Color(red: 188/255, green: 140/255, blue: 1) : .purple)
                 + Text(" $ swift build && swift test"))
                 .tracking(spacing)
@@ -2658,23 +3042,84 @@ struct SpotSettingsView: View {
         .padding(.vertical, 8).padding(.horizontal, 12)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 9))
         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.09)) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Typography preview: regular, bold, and italic terminal text.")
+    }
+
+    private var selectionPreview: some View {
+        let themes = scheme == .dark ? SettingsTheme.dark : SettingsTheme.light
+        let id = scheme == .dark ? darkTheme : lightTheme
+        let theme = (SettingsTheme.imported(from: importedThemes) + themes).first { $0.id == id }
+        let foreground = theme.map { SettingsTheme.color($0.foreground) } ?? TerminalColors.foreground
+        let background = theme.map { SettingsTheme.color($0.background) } ?? TerminalColors.background
+        func color(_ selection: String, defaultColor: NSColor) -> Color {
+            let source = TerminalSelectionColor(rawValue: selection) ?? .theme
+            return Color(nsColor: source.resolve(theme: defaultColor, foreground: foreground, background: background))
+        }
+        return HStack(spacing: 0) {
+            Text("On branch ")
+            Text("feature/tabs")
+                .foregroundStyle(color(terminalSelectionForeground, defaultColor: .selectedTextColor))
+                .background(color(terminalSelectionBackground, defaultColor: .selectedTextBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: terminalRoundSelection ? 2 : 0))
+        }
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(Color(nsColor: foreground))
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(Color(nsColor: background), in: RoundedRectangle(cornerRadius: 9))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Selection preview: highlighted terminal text.")
     }
 
     private var cursorPreview: some View {
-        HStack(spacing: 1) {
-            Text("~/spot ❯").padding(.trailing, 5)
-            Rectangle()
+        let prompt = "~/spot ❯"
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let promptWidth = (prompt as NSString).size(withAttributes: [.font: font]).width + 14
+        let cellWidth = (" " as NSString).size(withAttributes: [.font: font]).width
+        return HStack(spacing: 1) {
+            Text(prompt).padding(.trailing, 5)
+            RoundedRectangle(cornerRadius: roundCursor ? 2 : 0)
                 .fill(Color.accentColor)
-                .frame(width: cursorShape == .bar ? 2 : 8, height: cursorShape == .underline ? 2 : 14)
+                .frame(width: cursorShape == .bar ? 2 * cursorThickness : 8,
+                       height: cursorShape == .underline ? 2 * cursorThickness : 14)
+                .offset(x: CGFloat(cursorPreviewColumn) * cellWidth)
         }
         .font(.system(size: fontSize, design: .monospaced))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8)
         .frame(height: 30)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .onTapGesture { location in
+            let column = max(0, Int((location.x - promptWidth - cellWidth) / cellWidth))
+            withAnimation(smoothCursorMovement && !reduceMotion ? .easeOut(duration: 0.1) : nil) {
+                cursorPreviewColumn = column
+            }
+        }
         .padding(.top, 5)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Cursor preview: the selected cursor at a terminal prompt")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Cursor preview: the selected cursor at a terminal prompt. Click its input line to move the cursor.")
+        .padding(.horizontal, -4)
+    }
+
+    private func terminalSettingsFootnote(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(settingsFootnoteColor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+    }
+
+    private func terminalPermissionRow(_ title: String, value: Binding<String>, detail: String,
+                                       detailWidth: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row(title, minHeight: 24) {
+                roundPopUp(title, value, TerminalPermission.allCases.map { ($0.rawValue, $0.rawValue) }, width: 71)
+            }
+            Text(detail).font(.caption).foregroundStyle(settingsFootnoteColor)
+                .frame(maxWidth: detailWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 6)
     }
 
     private var advancedFontSettings: some View {
@@ -2693,7 +3138,7 @@ struct SpotSettingsView: View {
         )
         return VStack(spacing: 10) {
             card {
-                terminalSample.padding(.horizontal, -4).padding(.top, 6)
+                terminalSample(directory: "~/app").padding(.horizontal, -4).padding(.top, 6)
                 row("Character spacing", minHeight: 39) {
                     HStack(spacing: 5) {
                         HStack(spacing: 4) {
@@ -2705,11 +3150,12 @@ struct SpotSettingsView: View {
                             .accessibilityHidden(true)
                             TextField(spacingLabel, value: spacing, format: .number)
                                 .labelsHidden().textFieldStyle(.plain).frame(width: 28)
+                                .offset(x: -1)
                                 .accessibilityLabel(spacingLabel)
                             Stepper(spacingLabel, value: spacing, in: characterSpacingUnit.range)
                                 .labelsHidden().controlSize(.mini)
                         }
-                        .padding(.leading, 8)
+                        .padding(.leading, 9)
                         .frame(width: 79, height: 24, alignment: .leading)
                         .background(color(dark: (30, 32, 35), light: (250, 251, 252)), in: RoundedRectangle(cornerRadius: 5))
                         .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
@@ -2743,7 +3189,8 @@ struct SpotSettingsView: View {
                 }
             }
             card {
-                row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.") {
+                row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.",
+                    subtitleSpacing: 4) {
                     Button { addingFallbackFont = true } label: {
                         Text("Add…").padding(.horizontal, -2)
                     }
@@ -3141,8 +3588,8 @@ struct SpotSettingsView: View {
                     )
                 }
             Image(systemName: host.displayIcon.symbol)
-                .font(.system(size: 17))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(color(dark: (111, 116, 121), light: (153, 156, 160)))
                 .frame(width: 32, height: 32)
                 .background(color(dark: (30, 34, 40), light: (225, 226, 226)), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(alignment: .topTrailing) {
@@ -3157,7 +3604,7 @@ struct SpotSettingsView: View {
                     Text(host.address.absoluteString)
                         .foregroundStyle(settingsSecondaryLabelColor)
                         .lineLimit(1)
-                        .frame(maxWidth: 187, alignment: .leading)
+                        .frame(maxWidth: 183, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
                     if let failure {
                         Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -3168,14 +3615,16 @@ struct SpotSettingsView: View {
                 }
                 .font(.system(size: 11))
             }
+            .offset(y: 0.5)
             Spacer(minLength: 5)
             if failure != nil, let retryRemoteHost {
                 Button { retryRemoteHost(host) } label: {
                     Text("Retry")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10))
                         .foregroundStyle(.orange)
+                        .offset(y: 1)
                         .frame(width: 42, height: 20)
-                        .background(color(dark: (52, 39, 29), light: (252, 232, 213)), in: Capsule())
+                        .background(color(dark: (52, 39, 29), light: (244, 227, 212)), in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -3218,14 +3667,20 @@ struct SpotSettingsView: View {
 
     private var settingsSecondaryLabelColor: Color { color(dark: (130, 135, 140), light: (105, 109, 113)) }
 
-    private func section<Content: View>(_ title: String, subtitle: String? = nil,
-                                        titleWeight: Font.Weight = .semibold, @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String, subtitle: String? = nil, status: String? = nil,
+                                        titleWeight: Font.Weight = .semibold, fixedSubtitleLine: Bool = false,
+                                        @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: titleWeight))
+                let heading = Text(title).fontWeight(titleWeight)
+                let suffix = Text(status ?? "").foregroundColor(settingsSecondaryLabelColor)
+                (heading + suffix).font(.system(size: 13))
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(subtitle)
+                        .font(fixedSubtitleLine ? .system(size: 11) : .caption)
+                        .foregroundStyle(.secondary)
+                        .frame(height: fixedSubtitleLine ? 13 : nil, alignment: .top)
                 }
             }
             .padding(.leading, 10)
@@ -3246,6 +3701,7 @@ struct SpotSettingsView: View {
 
     private func row<Content: View>(_ title: String, subtitle: String? = nil, minHeight: CGFloat? = nil,
                                     prominentSubtitle: Bool = false, subtitleSpacing: CGFloat = 2,
+                                    labelOffset: CGFloat = 0,
                                     @ViewBuilder content: () -> Content) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: subtitleSpacing) {
@@ -3255,6 +3711,7 @@ struct SpotSettingsView: View {
                         .foregroundStyle(prominentSubtitle ? settingsSecondaryLabelColor : settingsFootnoteColor)
                 }
             }
+            .offset(y: labelOffset)
             Spacer(minLength: 12)
             content()
         }
@@ -3263,9 +3720,10 @@ struct SpotSettingsView: View {
     }
 
     private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
-                           minHeight: CGFloat? = nil,
+                           minHeight: CGFloat? = nil, subtitleSpacing: CGFloat = 2, labelOffset: CGFloat = 0,
                            controlSize: ControlSize = .mini, prominentSubtitle: Bool = false) -> some View {
-        row(title, subtitle: subtitle, minHeight: minHeight, prominentSubtitle: prominentSubtitle) {
+        row(title, subtitle: subtitle, minHeight: minHeight, prominentSubtitle: prominentSubtitle,
+            subtitleSpacing: subtitleSpacing, labelOffset: labelOffset) {
             Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize).tint(settingsControlTint)
         }
     }
@@ -3296,21 +3754,91 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func sidebarSymbol(_ page: SettingsDestination) -> String {
-        page == .shortcuts ? "command" : page.systemImage
+    private func sidebarIcon(_ page: SettingsDestination) -> some View {
+        let isServer = page == .server
+        let shape = RoundedRectangle(cornerRadius: isServer ? 14 : 5)
+        return ZStack {
+            shape.fill(sidebarIconGradient(page))
+            switch page {
+            case .server:
+                Circle().fill(.indigo.gradient).frame(width: 19, height: 19)
+                Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold))
+            case .appearance:
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(color(dark: (34, 34, 35), light: (244, 246, 249)))
+                    .padding(.horizontal, 2).padding(.vertical, 3)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 3)
+                            .strokeBorder(color(dark: (100, 108, 117), light: (158, 170, 183)))
+                            .padding(.horizontal, 2).padding(.vertical, 3)
+                    }
+                HStack(spacing: 1) {
+                    ForEach([Color.red, .yellow, .green], id: \.self) {
+                        Circle().fill($0).frame(width: 3, height: 3)
+                    }
+                }
+                .offset(x: -1, y: -4)
+                HStack(spacing: 1) {
+                    ForEach(0..<3) { _ in
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(color(dark: (68, 78, 90), light: (191, 204, 219)))
+                    }
+                }
+                .frame(width: 14, height: 7).offset(y: 3)
+            case .themes:
+                Circle()
+                    .fill(AngularGradient(colors: [.purple, .red, .orange, .yellow, .cyan, .blue, .purple],
+                                          center: .center))
+                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 0.6) }
+                    .frame(width: 17, height: 17)
+                Image(systemName: page.systemImage).font(.system(size: 10, weight: .medium))
+            case .fontSize:
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold)).offset(x: -2)
+                    .foregroundStyle(Color(nsColor: SettingsTheme.color(0xb4f6a5)))
+                Capsule().fill(Color(nsColor: SettingsTheme.color(0x79b36b)))
+                    .frame(width: 5, height: 1).offset(x: 5, y: 4)
+            case .integrations:
+                Image(systemName: page.systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(color(dark: (235, 231, 238), light: (81, 76, 89)))
+            case .developer:
+                Image(systemName: page.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(nsColor: SettingsTheme.color(0xf4f7fb)))
+            default:
+                Image(systemName: page == .shortcuts ? "command" : page.systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(page == .shortcuts
+                        ? color(dark: (255, 255, 255), light: (85, 88, 92)) : .white)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: isServer ? 28 : 20, height: isServer ? 28 : 20)
+        .overlay { shape.strokeBorder(.white.opacity(0.16)) }
+        .offset(y: page == .shortcuts || page == .notifications ? -1 : 0)
+        .accessibilityHidden(true)
     }
 
     private func sidebarIconGradient(_ page: SettingsDestination) -> LinearGradient {
         let colors: [Color]
         switch page {
-        case .server: colors = [.orange, .pink, .purple, .cyan]
-        case .appearance: colors = [Color(white: 0.25), Color(white: 0.10)]
-        case .themes: colors = [.cyan, .purple, .orange, .yellow]
-        case .fontSize: colors = [Color(red: 0.25, green: 0.34, blue: 0.23), Color(red: 0.08, green: 0.14, blue: 0.08)]
-        case .integrations: colors = [Color(white: 0.35), Color(white: 0.15), .purple]
-        case .developer: colors = [Color(red: 0.68, green: 0.75, blue: 0.79), Color(red: 0.45, green: 0.53, blue: 0.58)]
+        case .server: colors = [.orange, .pink, .purple, .cyan, .yellow]
+        case .general: colors = [Color(nsColor: SettingsTheme.color(0xb0b7be)), Color(nsColor: SettingsTheme.color(0x8e939c))]
+        case .remoteHosts: colors = [Color(nsColor: SettingsTheme.color(0xda6aff)), Color(nsColor: SettingsTheme.color(0xbb36fe))]
+        case .appearance: colors = [color(dark: (60, 61, 62), light: (244, 246, 249)),
+                                    color(dark: (23, 23, 23), light: (226, 229, 234))]
+        case .themes: colors = [.purple, .pink, .orange, .yellow]
+        case .fontSize: colors = [Color(nsColor: SettingsTheme.color(0x394b36)), Color(nsColor: SettingsTheme.color(0x182014))]
+        case .shortcuts: colors = [color(dark: (109, 110, 110), light: (244, 246, 249)),
+                                   color(dark: (76, 79, 82), light: (225, 227, 233))]
+        case .integrations: colors = [color(dark: (57, 53, 62), light: (255, 240, 235)),
+                                      color(dark: (37, 28, 45), light: (255, 228, 249)),
+                                      color(dark: (22, 22, 22), light: (237, 238, 248))]
+        case .notifications: colors = [Color(nsColor: SettingsTheme.color(0xff8a62)), Color(nsColor: SettingsTheme.color(0xff4c21))]
+        case .developer: colors = [Color(nsColor: SettingsTheme.color(0xc6d5df)), Color(nsColor: SettingsTheme.color(0x879fb3))]
         default: return LinearGradient(colors: [iconColor(page).opacity(0.72), iconColor(page)], startPoint: .top, endPoint: .bottom)
         }
-        return LinearGradient(colors: colors, startPoint: .topTrailing, endPoint: .bottomLeading)
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 }

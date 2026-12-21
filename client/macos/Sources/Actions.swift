@@ -381,7 +381,7 @@ extension Workspace {
             guard let id = activePane?.id else { return false }
             terminal("reset", pane: id, args: [:])
         case "pane.copy":
-            guard let text = activePane?.surface?.selectedText(), copyActionText(text, to: pasteboard) else { return false }
+            guard activePane?.surface?.copySelection(to: pasteboard) == true else { return false }
         case "pane.select_all":
             guard activePane?.surface?.selectAll() == true else { return false }
         case "client.find.open": openFind()
@@ -509,7 +509,7 @@ struct PaletteInput {
         self.operation = { text, workspace, _ in operation(text, workspace) }
     }
 
-    private init(prompt: String, operation: @escaping (String, Workspace, UserDefaults) -> ((UserDefaults) -> Void)?) {
+    private init(prompt: String, usingPreferences operation: @escaping (String, Workspace, UserDefaults) -> ((UserDefaults) -> Void)?) {
         self.prompt = prompt
         self.operation = operation
     }
@@ -530,12 +530,13 @@ struct PaletteInput {
     }
 
     private static func adjustableNumber(_ key: String, _ range: ClosedRange<Int>, step: Int = 1,
-                                         initial: Double, offset: Double = 0) -> Self {
+                                         initial: Double, offset: Double = 0, integerOnly: Bool = false) -> Self {
         Self(prompt: "Enter a number, increase <steps>, decrease <steps>, or reset") { text, _ in
             let words = text.lowercased().split(whereSeparator: \.isWhitespace)
             if words == ["reset"] { return { $0.removeObject(forKey: key) } }
             let clamp: (Double) -> Double = { min(Double(range.upperBound), max(Double(range.lowerBound), $0)) }
             if words.count == 1, let value = Double(words[0]), value.isFinite {
+                guard !integerOnly || Int(words[0]) != nil else { return nil }
                 return { $0.set(clamp(value) + offset, forKey: key) }
             }
             guard words.count == 2, let steps = Int(words[1]), steps >= 0,
@@ -578,6 +579,7 @@ struct PaletteInput {
                   let pane = workspace.activePane else { return nil }
             let quoted = "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
             return { _ in
+                workspace.recordTerminalPath(text)
                 workspace.terminal("write", pane: pane.id, args: [
                     "data": changeDirectory ? "\u{15}cd -- \(quoted)\r" : quoted
                 ])
@@ -628,16 +630,15 @@ struct PaletteInput {
             else { return nil }
             return manager.font(withFamily: family, traits: [], weight: 5, size: 12)?.fontName
         },
-        "client.setting.terminal.typography.style": Self(prompt: "Enter an installed style of the terminal font") { text, _, preferences in
+        "client.setting.terminal.typography.style": Self(prompt: "Enter an installed style of the terminal font", usingPreferences: { text, _, preferences in
             let style = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let name = preferences.string(forKey: WorkspacePreference.terminalFontName) ?? TerminalFontOptions.defaultFace
             guard let face = TerminalFontOptions.installedFace(style: style, of: name) else { return nil }
             return { defaults in
                 defaults.set(face, forKey: WorkspacePreference.terminalFontName)
                 defaults.set(false, forKey: WorkspacePreference.terminalBaseItalic)
-                defaults.set(TerminalFontWeight.regular.rawValue, forKey: WorkspacePreference.terminalFontWeight)
             }
-        },
+        }),
         "client.setting.terminal.advanced_fonts.character_spacing": Self(prompt: "Enter a number") { text, _ in
             guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), value.isFinite else { return nil }
             return { defaults in
@@ -666,7 +667,8 @@ struct PaletteInput {
             },
         "client.setting.terminal.cursor.interval":
             adjustableNumber(TerminalCursorBlinkSpeed.intervalKey, TerminalCursorBlinkSpeed.intervalRange,
-                             step: TerminalCursorBlinkSpeed.intervalStep, initial: Double(TerminalCursorBlinkSpeed.defaultInterval)),
+                             step: TerminalCursorBlinkSpeed.intervalStep,
+                             initial: Double(TerminalCursorBlinkSpeed.defaultInterval), integerOnly: true),
         "client.setting.terminal.cursor.shader": Self(prompt: "Off or Comet") { text, _ in
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard value == "off" || value == "comet" else { return nil }
@@ -736,7 +738,7 @@ struct PaletteInput {
             return workspace.portForwards.first { $0.localPort == port }
         }, run: { $0.closePortForward($1) }),
         "client.host.disconnect": command(prompt: "Enter the connected host name or ID",
-                                         available: { $0.currentRemoteHost != nil }, parse: { text, workspace in
+                                         available: { $0.startupRemoteHost == nil && $0.currentRemoteHost != nil }, parse: { text, workspace in
             host(named: text, in: workspace.remoteHosts.hosts.filter { $0.id == workspace.currentRemoteHost })
         }, run: { workspace, _ in workspace.returnToLocalSession() }),
         "client.host.remove": command(prompt: "Enter the name or ID of the saved host to remove",

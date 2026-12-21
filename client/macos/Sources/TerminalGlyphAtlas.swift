@@ -98,6 +98,24 @@ struct TerminalFontOptions: Equatable {
         ("M" as NSString).size(withAttributes: [.font: font]).width
     }
 
+    static func faceWeight(of font: NSFont) -> Int {
+        switch NSFontManager.shared.weight(of: font) {
+        case ...1: 100
+        case 2: 200
+        case 3...4: 300
+        case 6: 500
+        case 7...8: 600
+        case 9: 700
+        case 10...11: 800
+        case 12...: 900
+        default: 400
+        }
+    }
+
+    static func cellWidth(advance: CGFloat, spacing: CGFloat, unit: TerminalCharacterSpacingUnit, scale: CGFloat) -> CGFloat {
+        max(1, ((advance + unit.adjustment(spacing, advance: advance)) * scale).rounded())
+    }
+
     func lineHeight(size: CGFloat, percent: Double) -> CGFloat {
         let font = font(size: size)
         return ceil((font.ascender - font.descender + font.leading) * max(1, percent / 100))

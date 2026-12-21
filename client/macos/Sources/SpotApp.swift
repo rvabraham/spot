@@ -11,10 +11,8 @@ private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUs
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
-        if let value = UserDefaults.standard.string(forKey: SpotAppIcon.preference),
-           let icon = SpotAppIcon(rawValue: value) {
-            icon.apply()
-        }
+        let icon = UserDefaults.standard.string(forKey: SpotAppIcon.preference).flatMap(SpotAppIcon.init(rawValue:))
+        (icon ?? .system).apply()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(refreshAppIcon), name: UserDefaults.didChangeNotification, object: UserDefaults.standard)
         center.addObserver(self, selector: #selector(refreshAppIcon), name: NSWindow.didBecomeKeyNotification, object: nil)
@@ -375,6 +373,11 @@ struct SpotApp: App {
                              startServer: workspace.serverStopped ? workspace.startStoppedServer : nil,
                              setClientLabel: workspace.currentSession != nil ? workspace.setClientLabel : nil,
                              copyVersionInfo: { workspace.perform("client.version.copy") }, appUpdates: appUpdates,
+                             deliverTailscaleNotification: { event, body in
+                                 notifications.deliver("tailscale", .init(title: event.title, body: body) {
+                                     showSettings(.server)
+                                 })
+                             },
                              showPairing: $showPairing, showServerChannel: $showServerChannel,
                              requestPairing: workspace.requestPairing,
                              pairingContext: workspace.pairingJoinContext,

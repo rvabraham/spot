@@ -255,9 +255,21 @@ struct RemoteHostEditor: View {
             : Color(.sRGB, red: 0, green: 97 / 255, blue: 246 / 255)
     }
 
+    private func fieldPrompt(_ title: String, text: String, dark: UInt32, light: UInt32) -> SettingsFieldPrompt {
+        SettingsFieldPrompt(title: title, color: Color(nsColor: SettingsTheme.color(scheme == .dark ? dark : light)),
+                            isEmpty: text.isEmpty)
+    }
+
     private var footnoteColor: Color {
         scheme == .dark ? Color(.sRGB, red: 120 / 255, green: 125 / 255, blue: 132 / 255)
             : Color(.sRGB, red: 140 / 255, green: 142 / 255, blue: 144 / 255)
+    }
+
+    private var sheetDivider: some View {
+        Rectangle()
+            .fill(Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x25292e : 0xe5e6e7)))
+            .frame(height: 1)
+            .accessibilityHidden(true)
     }
 
     var body: some View {
@@ -276,11 +288,13 @@ struct RemoteHostEditor: View {
         let pairedCandidate = hosts.pairedConnectionCandidate(for: draft)
         let footnote = rejection ?? error
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 18) {
+            HStack(spacing: 20) {
                 Image(systemName: draft.icon.symbol).font(.system(size: 26))
-                    .frame(width: 20).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
+                    .offset(y: -1)
+                    .frame(width: 28).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 17.5, weight: .semibold))
+                        .offset(y: -1)
                         .accessibilityAddTraits(.isHeader)
                     Text("Spot connects to the address and saves it on this Mac.")
                         .font(.system(size: 13)).foregroundStyle(footnoteColor)
@@ -288,29 +302,33 @@ struct RemoteHostEditor: View {
             }
             .padding(.horizontal, 20)
             .frame(height: 63)
-            Divider()
+            sheetDivider
             VStack(alignment: .leading, spacing: 10) {
                 Text("Host Details").font(.system(size: 13, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                     .padding(.leading, 10)
                 VStack(spacing: 0) {
                     field("URL") {
-                        TextField("Host URL", text: $draft.address,
-                                  prompt: Text(RemoteHosts.addressPlaceholder).foregroundStyle(.tertiary))
+                        TextField("Host URL", text: $draft.address, prompt: Text(""))
                             .textFieldStyle(.plain)
-                            .modifier(HostTextFieldBezel(focused: urlFocused))
+                            .modifier(fieldPrompt("ssh://studio.local:22", text: draft.address,
+                                                  dark: 0x505357, light: 0xc3c5c7))
                             .accessibilityLabel("Host URL")
+                            .accessibilityHint("For example, ssh://studio.local:22")
                             .focused($urlFocused)
+                            .modifier(HostTextFieldBezel(focused: urlFocused))
                     }
                     Divider()
                     field("Name") {
-                        TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
+                        TextField("Host name", text: $draft.name, prompt: Text(""))
                             .textFieldStyle(.plain)
-                            .modifier(HostTextFieldBezel(focused: false))
+                            .modifier(fieldPrompt("Host Name", text: draft.name, dark: 0x666a6f, light: 0x878a8e))
+                            .padding(.leading, 1)
                             .accessibilityLabel("Host name")
+                            .modifier(HostTextFieldBezel(focused: false))
                     }
                     Divider()
-                    field("Icon", trailing: 0) {
+                    field("Icon", spacing: 13, height: 36) {
                         Picker("Host icon", selection: $draft.icon) {
                             ForEach(SSHRemoteHost.Icon.allCases, id: \.self) { icon in
                                 Label(icon.rawValue, systemImage: icon.symbol).tag(icon)
@@ -318,7 +336,13 @@ struct RemoteHostEditor: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
-                        .frame(width: 101)
+                        .buttonStyle(.borderless)
+                        .frame(width: 101, height: 24)
+                        .background(alignment: .trailing) {
+                            Circle().fill(.primary.opacity(0.08))
+                                .frame(width: 20, height: 20)
+                                .padding(.trailing, 3)
+                        }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
@@ -326,16 +350,16 @@ struct RemoteHostEditor: View {
                 .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 Text(footnote ?? (hosts.nativePairingJoinEnabled
-                    ? "Type the address, ssh:// login, socket path, or pairing invitation"
-                    : "Type the address, ssh:// login, or socket path"))
+                    ? "Enter an ssh:// login or a pairing invitation."
+                    : "Enter an ssh:// login."))
                     .font(.system(size: 11))
-                    .foregroundStyle(error == nil ? footnoteColor : .red)
+                    .foregroundStyle(footnote == nil ? footnoteColor : .red)
                     .lineLimit(rejection == nil ? nil : 1)
                     .padding(.leading, 10)
             }
             .padding([.horizontal, .top], 20)
-            .padding(.bottom, 16)
-            Divider()
+            .padding(.bottom, 18)
+            sheetDivider.offset(y: 1)
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -395,14 +419,32 @@ struct RemoteHostEditor: View {
                 .background(scheme == .dark ? Color(.sRGB, red: 30 / 255, green: 32 / 255, blue: 35 / 255)
                             : Color(.sRGB, red: 250 / 255, green: 251 / 255, blue: 252 / 255), in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(Color.primary.opacity(0.12))
-                        .allowsHitTesting(false)
+                    let border = scheme == .dark ? Color(.sRGB, red: 48 / 255, green: 51 / 255, blue: 54 / 255)
+                        : Color(.sRGB, red: 229 / 255, green: 231 / 255, blue: 233 / 255)
                     if focused {
-                        RoundedRectangle(cornerRadius: 6)
+                        let focus = scheme == .dark ? Color(.sRGB, red: 29 / 255, green: 74 / 255, blue: 137 / 255)
+                            : Color(.sRGB, red: 126 / 255, green: 173 / 255, blue: 244 / 255)
+                        RoundedRectangle(cornerRadius: 7)
                             .inset(by: -3)
-                            .strokeBorder(scheme == .dark ? Color(.sRGB, red: 29 / 255, green: 74 / 255, blue: 137 / 255)
-                                          : Color(.sRGB, red: 126 / 255, green: 173 / 255, blue: 244 / 255), lineWidth: 4)
+                            .strokeBorder(focus, lineWidth: 3)
+                            .padding([.bottom, .trailing], -1)
+                            .allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(border)
+                            .allowsHitTesting(false)
+                        let innerFocus = Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x2a5696 : 0x75a4ec))
+                        RoundedRectangle(cornerRadius: 5)
+                            .inset(by: -1)
+                            .strokeBorder(innerFocus, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    } else {
+                        let outerBorder = Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x292d32 : 0xe1e2e4))
+                        RoundedRectangle(cornerRadius: 5)
+                            .inset(by: -1)
+                            .strokeBorder(outerBorder)
+                            .allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(border)
                             .allowsHitTesting(false)
                     }
                 }
@@ -424,13 +466,13 @@ struct RemoteHostEditor: View {
         }
     }
 
-    private func field(_ title: String, trailing: CGFloat = 5, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 13) {
+    private func field(_ title: String, spacing: CGFloat = 8, height: CGFloat = 38,
+                       @ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: spacing) {
             Text(title).frame(width: 64, alignment: .leading)
             content()
-                .padding(.trailing, trailing)
         }
         .font(.system(size: 13))
-        .frame(height: 38)
+        .frame(height: height)
     }
 }

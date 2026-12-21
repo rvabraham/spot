@@ -61,12 +61,31 @@ enum NoticePosition: String, CaseIterable {
 enum NotificationPreference {
     static let position = "Workspace.notificationPosition"
     static let terminalAlerts = "Workspace.terminalSystemNotifications"
+    static let animateBlockedTabs = "Workspace.animateBlockedTabs"
     static let activityAlerts = "Workspace.activitySystemNotifications"
     static let badge = "Workspace.notificationDockBadge"
     static let sound = "Workspace.notificationSound"
     static let volume = "Workspace.notificationVolume"
     static let defaultVolume = 0.5
     static let volumeStep = 0.125
+}
+
+enum TailscaleNotification: String {
+    case signIn, deviceApproval, failure
+
+    var preferenceKey: String { "Workspace.tailscaleNotifications.\(rawValue)" }
+
+    func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: preferenceKey) as? Bool ?? true
+    }
+
+    var title: String {
+        switch self {
+        case .signIn: "Tailscale sign-in"
+        case .deviceApproval: "Tailscale device approval"
+        case .failure: "Tailscale failure"
+        }
+    }
 }
 
 enum ActivityGrouping: String, CaseIterable {

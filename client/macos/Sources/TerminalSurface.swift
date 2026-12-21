@@ -1,6 +1,37 @@
 import AppKit
 import Foundation
 
+enum TerminalPermission: String, CaseIterable {
+    static let clipboardReadKey = "Workspace.terminalClipboardRead"
+    static let openLinksKey = "Workspace.terminalOpenAppLinks"
+    case ask = "Ask", allow = "Allow", deny = "Deny"
+
+    init(defaults: UserDefaults, key: String) {
+        self = defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .ask
+    }
+
+    func permits(confirm: () -> Bool) -> Bool {
+        switch self {
+        case .ask: confirm()
+        case .allow: true
+        case .deny: false
+        }
+    }
+
+    func clipboardText(isFocused: () -> Bool, confirm: () -> Bool, pasteboard: () -> String?) -> String? {
+        guard isFocused(), permits(confirm: confirm), isFocused() else { return nil }
+        return pasteboard()
+    }
+
+    func permitsLink(scheme: String, confirm: () -> Bool) -> Bool {
+        switch scheme {
+        case "http", "https", "mailto", "file": true
+        case "javascript", "data", "vbscript": false
+        default: permits(confirm: confirm)
+        }
+    }
+}
+
 final class TerminalSurface {
     struct ImagePlacement {
         let id: UInt32
@@ -20,12 +51,21 @@ final class TerminalSurface {
     private var images: GhosttyRenderStateImageIterator?
     private var search: GhosttySearch?
     private var stream = Data()
+    private var queuedOutput = Data()
+    private var appending = false
+    private var replyingToClipboardRead = false
     private var snapshotOffset = 10
     private let controlPrefix: Data
     private let controlEnd = Data([27, 92])
     private let onChange: () -> Void
+    private var selectionGesture: GhosttySelectionGesture?
+    private(set) var selectionCopiedAt: TimeInterval?
+    var selectionForeground = TerminalSelectionColor.theme
+    var selectionBackground = TerminalSelectionColor.theme
     private var synchronizedOutputTimeout: DispatchWorkItem?
-    var holdsPresentation: Bool { synchronizedOutputTimeout != nil }
+    var holdsPresentation: Bool { synchronizedOutputTimeout != nil || appending }
+    var readClipboard: (() -> String?)?
+    var sendClipboardReply: ((String) -> Void)?
     private(set) var childExited = false
     var defaultCursorShape = TerminalCursorShape.block {
         didSet { if defaultCursorShape != oldValue { applyDefaultCursorShape() } }
@@ -43,6 +83,7 @@ final class TerminalSurface {
         ghostty_render_state_row_iterator_new(nil, &iterator)
         ghostty_render_state_row_cells_new(nil, &cells)
         ghostty_render_state_image_iterator_new(nil, &images)
+        ghostty_selection_gesture_new(nil, &selectionGesture)
     }
 
     deinit {
@@ -52,10 +93,26 @@ final class TerminalSurface {
         if let cells { ghostty_render_state_row_cells_free(cells) }
         if let iterator { ghostty_render_state_row_iterator_free(iterator) }
         if let render { ghostty_render_state_free(render) }
+        if let selectionGesture { ghostty_selection_gesture_free(selectionGesture, terminal) }
         if let terminal { ghostty_terminal_free(terminal) }
     }
 
     func append(_ bytes: Data) throws {
+        queuedOutput.append(bytes)
+        guard !appending else { return }
+        appending = true
+        defer {
+            appending = false
+            onChange()
+        }
+        repeat {
+            let output = queuedOutput
+            queuedOutput = Data()
+            try appendOutput(output)
+        } while !queuedOutput.isEmpty
+    }
+
+    private func appendOutput(_ bytes: Data) throws {
         stream.append(bytes)
         if terminal == nil {
             guard try loadSnapshot() else { return }
@@ -65,7 +122,6 @@ final class TerminalSurface {
             discard(marker.lowerBound)
             guard let end = stream.range(of: controlEnd, in: controlPrefix.count..<stream.count) else {
                 if stream.count > 1 << 20 { throw SpotError.message("Oversized terminal control record") }
-                onChange()
                 return
             }
             let payload = stream.subdata(in: controlPrefix.count..<end.lowerBound)
@@ -79,7 +135,6 @@ final class TerminalSurface {
         } ?? 0
         write(stream.prefix(stream.count - keep))
         discard(stream.count - keep)
-        onChange()
     }
 
     private func loadSnapshot() throws -> Bool {
@@ -111,6 +166,20 @@ final class TerminalSurface {
                         var storageLimit: UInt64 = 64 * 1024 * 1024
                         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &storageLimit)
                         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_USERDATA, Unmanaged.passUnretained(self).toOpaque())
+                        let clipboardRead: GhosttyTerminalClipboardReadFn = { _, context, request in
+                            guard let context, let request else { return }
+                            Unmanaged<TerminalSurface>.fromOpaque(context).takeUnretainedValue().answerClipboardRead(request)
+                        }
+                        let writePTY: GhosttyTerminalWritePtyFn = { _, context, bytes, count in
+                            guard let context, let bytes else { return }
+                            let surface = Unmanaged<TerminalSurface>.fromOpaque(context).takeUnretainedValue()
+                            guard surface.replyingToClipboardRead else { return }
+                            surface.sendClipboardReply?(String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self))
+                        }
+                        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ,
+                                             unsafeBitCast(clipboardRead, to: UnsafeRawPointer.self))
+                        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+                                             unsafeBitCast(writePTY, to: UnsafeRawPointer.self))
                         let renderHold: GhosttyTerminalRenderHoldFn = { _, context, held in
                             guard let context else { return }
                             Unmanaged<TerminalSurface>.fromOpaque(context).takeUnretainedValue().setSynchronizedOutput(held)
@@ -137,6 +206,45 @@ final class TerminalSurface {
         guard let terminal, !bytes.isEmpty else { return }
         bytes.withUnsafeBytes {
             ghostty_terminal_vt_write(terminal, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+    }
+
+    private func answerClipboardRead(_ request: UnsafePointer<GhosttyClipboardRead>) {
+        var reply = GhosttyClipboardReadReply()
+        reply.size = MemoryLayout<GhosttyClipboardReadReply>.size
+        reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_DENIED
+        let mime = Array("text/plain".utf8)
+        let read = request.pointee
+        let wantsText = UnsafeBufferPointer(start: read.mimes, count: read.mimes_len).contains { requested in
+            UnsafeBufferPointer(start: requested.ptr, count: requested.len).elementsEqual(mime)
+        }
+        let text: String?
+        if read.location == GHOSTTY_CLIPBOARD_LOCATION_STANDARD, wantsText, sendClipboardReply != nil {
+            let activeTerminal = terminal
+            terminal = nil
+            text = readClipboard?()
+            terminal = activeTerminal
+        } else {
+            text = nil
+        }
+        replyingToClipboardRead = true
+        defer { replyingToClipboardRead = false }
+        guard let text else {
+            read.reply?(request, &reply)
+            return
+        }
+        mime.withUnsafeBufferPointer { mime in
+            Array(text.utf8).withUnsafeBufferPointer { data in
+                var content = GhosttyClipboardContent(
+                    mime: GhosttyString(ptr: mime.baseAddress, len: mime.count),
+                    data: GhosttyString(ptr: data.baseAddress, len: data.count))
+                withUnsafePointer(to: &content) {
+                    reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_SUCCESS
+                    reply.contents = $0
+                    reply.contents_len = 1
+                    read.reply?(request, &reply)
+                }
+            }
         }
     }
 
@@ -223,9 +331,9 @@ final class TerminalSurface {
         return (Int(columns), Int(rows))
     }
 
-    private static let webURL = #/https?://[^\s<>"`]+/#.ignoresCase()
+    private static let linkURL = #/(?:[a-z][a-z0-9+.-]*://|mailto:)[^\s<>"`]+/#.ignoresCase()
 
-    func webLink(column: Int, row: Int) -> String? {
+    func link(column: Int, row: Int) -> String? {
         guard let terminal, let grid = gridSize,
               (0..<grid.columns).contains(column), (0..<grid.rows).contains(row) else { return nil }
         func reference(_ x: Int) -> GhosttyGridRef? {
@@ -258,7 +366,7 @@ final class TerminalSurface {
                 line.unicodeScalars.append(scalar)
             }
         }
-        for match in line.matches(of: Self.webURL) {
+        for match in line.matches(of: Self.linkURL) {
             let raw = match.output
             let link = raw.reversed().drop(while: { ".,;!)]}".contains($0) }).reversed()
             let start = line[..<match.range.lowerBound].utf8.count
@@ -327,6 +435,52 @@ final class TerminalSurface {
         return true
     }
 
+    func select(_ kind: GhosttySelectionGestureEventType, at position: CGPoint, cell: CGSize,
+                timestamp: TimeInterval) {
+        guard let terminal, let selectionGesture, let grid = gridSize, grid.columns > 0, grid.rows > 0,
+              cell.width >= 1, cell.height >= 1 else { return }
+        var event: GhosttySelectionGestureEvent?
+        guard ghostty_selection_gesture_event_new(nil, &event, kind) == GHOSTTY_SUCCESS, let event else { return }
+        defer { ghostty_selection_gesture_event_free(event) }
+        var point = GhosttyPoint()
+        point.tag = GHOSTTY_POINT_TAG_VIEWPORT
+        point.value.coordinate = GhosttyPointCoordinate(
+            x: UInt16(min(CGFloat(grid.columns - 1), max(0, position.x / cell.width))),
+            y: UInt32(min(CGFloat(grid.rows - 1), max(0, position.y / cell.height))))
+        var reference = GhosttyGridRef()
+        guard ghostty_terminal_grid_ref(terminal, point, &reference) == GHOSTTY_SUCCESS else { return }
+        ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &reference)
+        if kind != GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE {
+            var location = GhosttySurfacePosition(x: position.x, y: position.y)
+            ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &location)
+        }
+        if kind == GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS {
+            ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
+            var time = UInt64(max(0, timestamp) * 1_000_000_000)
+            ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS, &time)
+        }
+        if kind == GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG {
+            var geometry = GhosttySelectionGestureGeometry(columns: UInt32(grid.columns), cell_width: UInt32(cell.width),
+                                                           padding_left: 0, screen_height: UInt32(CGFloat(grid.rows) * cell.height))
+            ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geometry)
+        }
+        var selection = GhosttySelection()
+        if ghostty_selection_gesture_event(selectionGesture, terminal, event, &selection) == GHOSTTY_SUCCESS {
+            ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection)
+        }
+        onChange()
+    }
+
+    @discardableResult
+    func copySelection(to pasteboard: NSPasteboard) -> Bool {
+        guard let text = selectedText(), !text.isEmpty else { return false }
+        pasteboard.clearContents()
+        guard pasteboard.setString(text, forType: .string) else { return false }
+        selectionCopiedAt = ProcessInfo.processInfo.systemUptime
+        onChange()
+        return true
+    }
+
     func selectedText() -> String? {
         guard let terminal else { return nil }
         var selection = GhosttySelection()
@@ -350,15 +504,23 @@ final class TerminalSurface {
         }
     }
 
-    func forEachRenderCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int, Bool, Int?) -> Void) {
+    func forEachRenderCell(defaultForeground: NSColor = .textColor, defaultBackground: NSColor = .textBackgroundColor,
+                           boldBrightColors: Bool = false,
+                           _ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int, Bool, Int?) -> Void) {
         guard let terminal, let render, let iterator, let cells,
               ghostty_render_state_update(render, terminal) == GHOSTTY_SUCCESS else { return }
         var iteratorRef: GhosttyRenderStateRowIterator? = iterator
         guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &iteratorRef) == GHOSTTY_SUCCESS else { return }
+        var palette: [GhosttyColorRgb] = []
+        if boldBrightColors {
+            palette = Array(repeating: GhosttyColorRgb(), count: 256)
+            let result = palette.withUnsafeMutableBufferPointer {
+                ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_COLOR_PALETTE, $0.baseAddress)
+            }
+            if result != GHOSTTY_SUCCESS { palette = [] }
+        }
         var buffer = [UInt8](repeating: 0, count: 128)
         let hasSelection = hasSelection
-        let selectionBackground = hasSelection ? NSColor.selectedTextBackgroundColor : nil
-        let selectionForeground = hasSelection ? NSColor.selectedTextColor : nil
         var y = 0
         while ghostty_render_state_row_iterator_next(iterator) {
             var cellsRef: GhosttyRenderStateRowCells? = cells
@@ -385,12 +547,28 @@ final class TerminalSurface {
                 }
                 var fg = GhosttyColorRgb(), bg = GhosttyColorRgb()
                 let selected = selectedRow && x >= selection.start_x && x <= selection.end_x
-                let background = selected ? selectionBackground :
-                    (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil)
-                let foreground = selected ? selectionForeground :
-                    (!text.isEmpty && ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil)
+                var background = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil
+                var foreground = (selected || !text.isEmpty) &&
+                    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil
                 var style = GhosttyStyle()
                 ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
+                func ansiIndex(_ color: GhosttyStyleColor) -> Int? {
+                    color.tag == UInt8(GHOSTTY_STYLE_COLOR_PALETTE.rawValue) ? Int(color.value.palette) : nil
+                }
+                var foregroundIndex = ansiIndex(style.fg_color)
+                if style.flags & 17 == 1, let index = foregroundIndex, index < 8, palette.indices.contains(index + 8) {
+                    foregroundIndex = index + 8
+                    foreground = Self.color(palette[index + 8])
+                }
+                if selected {
+                    let inverse = style.flags & 16 != 0
+                    let cellForeground = foreground ?? defaultForeground
+                    let cellBackground = background ?? defaultBackground
+                    let front = inverse ? cellBackground : cellForeground
+                    let back = inverse ? cellForeground : cellBackground
+                    foreground = selectionForeground.resolve(theme: .selectedTextColor, foreground: front, background: back)
+                    background = selectionBackground.resolve(theme: .selectedTextBackgroundColor, foreground: front, background: back)
+                }
                 if !text.isEmpty || background != nil || style.flags & 16 != 0 {
                     var width = 1
                     if !text.isEmpty {
@@ -400,9 +578,7 @@ final class TerminalSurface {
                            ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide) == GHOSTTY_SUCCESS,
                            wide == GHOSTTY_CELL_WIDE_WIDE { width = 2 }
                     }
-                    let textColor = style.flags & 16 != 0 ? style.bg_color : style.fg_color
-                    let index = textColor.tag == UInt8(GHOSTTY_STYLE_COLOR_PALETTE.rawValue)
-                        ? Int(textColor.value.palette) : nil
+                    let index = style.flags & 16 != 0 ? ansiIndex(style.bg_color) : foregroundIndex
                     draw(x, y, text, foreground, background, style.flags, width, selected, index)
                 }
                 x += 1

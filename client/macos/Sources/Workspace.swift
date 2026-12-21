@@ -82,7 +82,7 @@ final class TerminalPane: ObservableObject, Identifiable {
     }
 
     static func identity(foreground: ControlConnection.Object?, child: ControlConnection.Object?, homes: [String?],
-                         report: ControlConnection.Object?) -> (title: String, program: String) {
+                         report: ControlConnection.Object?, preferGenerated: Bool? = nil) -> (title: String, program: String) {
         let name = foreground?["name"] as? String ?? "zsh"
         let cwd = (foreground?["cwd"] ?? child?["cwd"]) as? String ?? "~"
         let directory: String
@@ -93,7 +93,7 @@ final class TerminalPane: ObservableObject, Identifiable {
         }
         let owner = report?["owner"] as? ControlConnection.Object ?? foreground
         let isShellTitle = (owner?["pid"] as? Int).map { $0 == child?["pid"] as? Int } ?? false
-        let title = isShellTitle && prefersGeneratedTitles ? "" : report?["title"] as? String ?? ""
+        let title = isShellTitle && (preferGenerated ?? prefersGeneratedTitles) ? "" : report?["title"] as? String ?? ""
         return (title.isEmpty ? "\(name == "vim" ? "Vim" : name) \(directory)" : title, name)
     }
 
@@ -411,6 +411,7 @@ final class Workspace: ObservableObject {
     private var sharedSession: String?
     private var sharedRemoteHost: UUID?
     private var creatingLocalSession = false
+    private(set) var startupRemoteHost: UUID?
     @Published private(set) var modifying = false
     private var tabRefreshTask: DispatchWorkItem?
     private var sidebarRefreshTask: DispatchWorkItem?
@@ -539,6 +540,13 @@ final class Workspace: ObservableObject {
         sharedSession = creatingLocalSession ? nil : primary?.currentSession
         sharedRemoteHost = creatingLocalSession ? nil : primary?.currentRemoteHost
         startSelectedServer(retry: false)
+    }
+
+    func start(on host: SSHRemoteHost) {
+        guard !starting else { return }
+        starting = true
+        startupRemoteHost = host.id
+        connectHost(host)
     }
 
     func retryServerStartup() {
@@ -717,7 +725,8 @@ final class Workspace: ObservableObject {
     }
 
     private func connectHost(_ host: SSHRemoteHost, password: String?, background: Bool) {
-        guard let currentSession, !modifying else { return }
+        guard !modifying, currentSession != nil || startupRemoteHost == host.id else { return }
+        let currentSession = self.currentSession
         if host.isPaired && !remoteHosts.nativePairingJoinEnabled {
             reconnectingHost = nil
             remoteSignIn = nil
@@ -869,7 +878,7 @@ final class Workspace: ObservableObject {
     }
 
     func returnToLocalSession() {
-        guard currentRemoteHost != nil, !modifying else { return }
+        guard startupRemoteHost == nil, currentRemoteHost != nil, !modifying else { return }
         modifying = true
         update(taking: { try $0.openLocal() }, finish: { [weak self] opened in
             self?.currentRemoteHost = nil
@@ -891,6 +900,19 @@ final class Workspace: ObservableObject {
 
     var forwardHostTitle: String {
         remoteHosts.hosts.first { $0.id == currentRemoteHost }?.title ?? "the remote host"
+    }
+
+    private var recentTerminalPathsKey: String {
+        "Workspace.recentTerminalPaths.\(currentRemoteHost?.uuidString ?? "local")"
+    }
+
+    var recentTerminalPaths: [String] {
+        UserDefaults.standard.stringArray(forKey: recentTerminalPathsKey) ?? []
+    }
+
+    func recordTerminalPath(_ path: String) {
+        let paths = [path] + recentTerminalPaths.filter { $0 != path }
+        UserDefaults.standard.set(Array(paths.prefix(8)), forKey: recentTerminalPathsKey)
     }
 
     func forwardPort(_ target: SSHForwardTarget) {
@@ -2003,6 +2025,10 @@ final class Workspace: ObservableObject {
                let command = ShellStartupCommand.arguments(input), !command.isEmpty {
                 options["shell"] = "none"
                 options["command"] = command
+            }
+            if let folder = UserDefaults.standard.string(forKey: WorkspacePreference.defaultTerminalFolder),
+               folder.hasPrefix("/") {
+                options["cwd"] = folder
             }
             if let source, let process = try? request("com.superlogical.terminal.process", ["block_id": source, "args": [:]]) {
                 for key in ["foreground", "child"] {

@@ -4,6 +4,7 @@ import Foundation
 struct TerminalColorOptions {
     var displayP3 = false
     var minimumContrast = false
+    var boldBrightColors = false
     var textPalette: [UInt32] = []
     var textOpacity: Float = 1
 

@@ -140,6 +140,9 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(hint(1, [.command, .capsLock]), "⌘2")
         XCTAssertNil(hint(0, [.command, .shift]))
         XCTAssertNil(hint(9, .command))
+        preferences.set(false, forKey: WorkspacePreference.keySequenceHints)
+        XCTAssertNil(hint(1, .command))
+        preferences.removeObject(forKey: WorkspacePreference.keySequenceHints)
         let binding = try XCTUnwrap(ShortcutPreferences.bindings(for: "cmd+1", defaults: preferences).first)
         XCTAssertTrue(ShortcutPreferences.record("", for: binding, defaults: preferences))
         XCTAssertNil(hint(0, .command))
@@ -187,6 +190,24 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(window.title, "Settings - Shortcuts")
         titleView.destination = .fontSize
         XCTAssertEqual(window.title, "Settings - Terminal")
+    }
+
+    @MainActor
+    func testSettingsTrafficLightsUseWindowInsetAndSpacing() throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        let content = try XCTUnwrap(window.contentView)
+        content.addSubview(SettingsWindowTitleView())
+        let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+        close.setFrameOrigin(.zero)
+        NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: window)
+        for (index, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+            let button = try XCTUnwrap(window.standardWindowButton(type))
+            let frame = button.convert(button.bounds, to: nil)
+            XCTAssertEqual(frame.minX, 19 + 23 * CGFloat(index), accuracy: 0.01)
+            XCTAssertEqual(window.frame.height - frame.maxY, 19, accuracy: 0.01)
+        }
     }
 
     func testLocalServerStatusReadsISOUTCTimestampAndOptionalVersion() throws {
@@ -574,6 +595,94 @@ final class SpotTests: HelperOwningTestCase {
         wait(for: [rendered], timeout: 5)
     }
 
+    func testTerminalClipboardReadPreferenceOnlyReadsAfterConsentFromFocusedPane() throws {
+        let suite = "SpotTests.clipboard.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertTrue(pasteboard.setString("fixture text", forType: .string))
+        var focused = true
+        var prompts = 0
+        var reads = 0
+        func text(allow: Bool, losesFocus: Bool = false) -> String? {
+            TerminalPermission(defaults: defaults, key: TerminalPermission.clipboardReadKey).clipboardText(isFocused: { focused }, confirm: {
+                prompts += 1
+                if losesFocus { focused = false }
+                return allow
+            }, pasteboard: {
+                reads += 1
+                return pasteboard.string(forType: .string)
+            })
+        }
+        XCTAssertEqual(TerminalPermission(defaults: defaults, key: TerminalPermission.clipboardReadKey), .ask)
+        XCTAssertNil(text(allow: false))
+        XCTAssertNil(text(allow: true, losesFocus: true))
+        XCTAssertNil(text(allow: true))
+        XCTAssertEqual(prompts, 2)
+        XCTAssertEqual(reads, 0)
+        focused = true
+        XCTAssertEqual(text(allow: true), "fixture text")
+        defaults.set("Allow", forKey: TerminalPermission.clipboardReadKey)
+        XCTAssertEqual(text(allow: false), "fixture text")
+        defaults.set("Deny", forKey: TerminalPermission.clipboardReadKey)
+        XCTAssertNil(text(allow: true))
+        XCTAssertEqual(prompts, 3)
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testTerminalAppLinksUseTheirOwnPermission() throws {
+        let suite = "SpotTests.links.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("Allow", forKey: TerminalPermission.clipboardReadKey)
+        let key = TerminalPermission.openLinksKey
+        XCTAssertFalse(TerminalPermission(defaults: defaults, key: key).permitsLink(scheme: "ssh") { false })
+        XCTAssertTrue(TerminalPermission(defaults: defaults, key: key).permitsLink(scheme: "ssh") { true })
+        defaults.set("Deny", forKey: key)
+        let denied = TerminalPermission(defaults: defaults, key: key)
+        XCTAssertFalse(denied.permitsLink(scheme: "ssh") { XCTFail("Denied links should not prompt"); return true })
+        for scheme in ["http", "https", "mailto", "file"] {
+            XCTAssertTrue(denied.permitsLink(scheme: scheme) { XCTFail("Direct links should not prompt"); return false })
+        }
+    }
+
+    func testOSC52ClipboardReadRepliesThroughGhostty() throws {
+        let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
+        let control = try server.connect()
+        defer { control.close() }
+        let result = try control.request("session.create", ["initial_windows": [
+            ["layout": ["block": ["flavor": "com.superlogical.terminal.shell"]]]
+        ]])
+        let session = try XCTUnwrap(result["session_id"] as? String)
+        let windows = try XCTUnwrap(result["initial_windows"] as? [[String: Any]])
+        let block = try XCTUnwrap((windows.first?["block_ids"] as? [String])?.first)
+        _ = try control.request("session.attach", ["session_id": session])
+        let stream = try TerminalStream(control: control, session: session, block: block)
+        defer { stream.shutdown() }
+        let watchdog = DispatchWorkItem { stream.shutdown() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: watchdog)
+        defer { watchdog.cancel() }
+        let surface = TerminalSurface(nonce: stream.nonce) {}
+        while surface.gridSize == nil { try surface.append(stream.receive()) }
+        var responses = [String]()
+        surface.sendClipboardReply = { responses.append($0) }
+        surface.readClipboard = { [weak surface] in
+            try? surface?.append(Data("REENTRANT_OUTPUT".utf8))
+            return "test ∑"
+        }
+        let query = Data("\u{1b}]52;c;?\u{7}".utf8)
+        try surface.append(query)
+        surface.readClipboard = { nil }
+        try surface.append(query)
+        let payload = Data("test ∑".utf8).base64EncodedString()
+        XCTAssertEqual(responses, ["\u{1b}]52;c;\(payload)\u{7}", "\u{1b}]52;c;\u{7}"])
+        var visible = ""
+        surface.forEachCell { _, _, text, _, _, _, _ in visible += text }
+        XCTAssertTrue(visible.contains("REENTRANT_OUTPUT"))
+    }
+
     @MainActor
     func testProgramBackgroundColorsTerminalGridAndPaddingUntilReset() throws {
         _ = NSApplication.shared
@@ -919,6 +1028,10 @@ final class SpotTests: HelperOwningTestCase {
 
     func testOptionFEncodingDependsOnTerminalOptionMode() {
         XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f"), "ƒ")
+        XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f",
+                                                       keyboardLayout: "com.apple.keylayout.ABC"), "\u{1b}f")
+        XCTAssertEqual(TerminalOptionKey(rawValue: "special-keys")?.text(characters: "ƒ", option: true,
+                                        withoutOption: "f", keyboardLayout: "com.apple.keylayout.ABC"), "ƒ")
         XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "ƒ", option: true, withoutOption: "f"), "\u{1b}f")
         XCTAssertEqual(TerminalOptionKey.sendsAlt.text(characters: "f", option: false, withoutOption: nil), "f")
         XCTAssertEqual(TerminalOptionKey.automatic.text(characters: "ƒ", option: true, withoutOption: "f",
@@ -944,14 +1057,20 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     func testCursorBlinkIntervalsAndSteadyBlock() {
-        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true), 0.570)
-        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false), 0.563)
+        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true), 0.5624)
+        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false), 0.5634)
         XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true))
         XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .off))
         XCTAssertNil(PlatformRenderView.cursorBlinkDelay(blinking: false, visible: true, speed: .custom))
-        XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: false, speed: .custom, interval: 550), 0.55)
-        XCTAssertLessThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .fast) ?? 1, 0.570)
-        XCTAssertGreaterThan(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: true, speed: .slow) ?? 0, 0.570)
+        for (visible, slow, fast) in [(true, 0.8167, 0.2939), (false, 0.8164, 0.2886)] {
+            XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: visible, speed: .slow), slow)
+            XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: visible, speed: .fast), fast)
+            for (interval, expected) in [(-1, 0.066), (0, 0.066), (1, 0.067), (500, 0.566), (550, 0.616), (2000, 2.066), (2001, 2.066)] {
+                XCTAssertEqual(PlatformRenderView.cursorBlinkDelay(blinking: true, visible: visible,
+                                                                  speed: .custom, interval: interval) ?? 0,
+                               expected, accuracy: 0.0001)
+            }
+        }
     }
 
     @MainActor
@@ -976,6 +1095,11 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(defaults.integer(forKey: intervalKey), 450)
         XCTAssertTrue(workspace.perform(interval, value: "600", preferences: defaults))
         XCTAssertEqual(defaults.integer(forKey: intervalKey), 600)
+        XCTAssertFalse(workspace.perform(interval, value: "1.5", preferences: defaults))
+        XCTAssertTrue(workspace.perform(interval, value: "1", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 1)
+        XCTAssertTrue(workspace.perform(interval, value: "decrease 1", preferences: defaults))
+        XCTAssertEqual(defaults.integer(forKey: intervalKey), 0)
         XCTAssertTrue(workspace.perform(interval, value: "99999", preferences: defaults))
         XCTAssertEqual(defaults.integer(forKey: intervalKey), TerminalCursorBlinkSpeed.intervalRange.upperBound)
         XCTAssertTrue(workspace.perform(interval, value: "reset", preferences: defaults))
@@ -1015,7 +1139,14 @@ final class SpotTests: HelperOwningTestCase {
         let restored = try XCTUnwrap(SettingsTheme.imported(from: JSONEncoder().encode([theme])).first)
         XCTAssertEqual(restored.id, theme.id)
         XCTAssertEqual(restored.palette, Array(0...7))
+        XCTAssertEqual(restored.previewPromptAccent, restored.previewCursorAccent)
         XCTAssertThrowsError(try SettingsTheme.importing(Data(#"{"name":"Invalid","background":16777216,"foreground":0,"palette":[]}"#.utf8)))
+    }
+
+    func testThemePreviewUsesPaletteColorsForPromptAndCursor() throws {
+        let theme = try XCTUnwrap(SettingsTheme.light.first { $0.id == "buttercream-diner" })
+        XCTAssertEqual(theme.previewPromptAccent, theme.palette[3])
+        XCTAssertEqual(theme.previewCursorAccent, theme.palette[1])
     }
 
     func testToolbarPlacementSelectsAxisAndOrder() {
@@ -1570,6 +1701,12 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertGreaterThan(options.lineHeight(size: 14, percent: 125), options.lineHeight(size: 14, percent: 100))
     }
 
+    func testTerminalCellWidthRoundsAfterApplyingCharacterSpacing() {
+        XCTAssertEqual(TerminalFontOptions.cellWidth(advance: 7.22, spacing: 0, unit: .pixels, scale: 1), 7)
+        XCTAssertEqual(TerminalFontOptions.cellWidth(advance: 7.22, spacing: 25, unit: .percent, scale: 2), 18)
+        XCTAssertEqual(TerminalFontOptions.cellWidth(advance: 7.22, spacing: -100, unit: .percent, scale: 1), 1)
+    }
+
     func testTerminalBoldUsesExplicitFaceAndDoesNotIncreaseBoldBase() throws {
         let face = try XCTUnwrap(NSFont(name: "Menlo-Bold", size: 14))
         XCTAssertEqual(TerminalFontOptions(fontName: "Menlo-Regular", boldFace: face.fontName)
@@ -1577,6 +1714,9 @@ final class SpotTests: HelperOwningTestCase {
         let boldBase = TerminalFontOptions(fontName: face.fontName, weight: .bold)
         XCTAssertEqual(boldBase.font(size: 14), face)
         XCTAssertEqual(boldBase.font(size: 14, style: 1), face)
+        let regular = try XCTUnwrap(NSFont(name: "Menlo-Regular", size: 14))
+        XCTAssertEqual(TerminalFontOptions.faceWeight(of: regular), 400)
+        XCTAssertEqual(TerminalFontOptions.faceWeight(of: face), 700)
     }
 
     @MainActor
@@ -1636,10 +1776,9 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
-    func testBundledAlternateAppIconsResolve() {
+    func testBundledAppIconsResolve() {
         let bundle = Bundle(for: Self.self)
-        XCTAssertNil(SpotAppIcon.system.image(in: bundle))
-        for icon in SpotAppIcon.allCases where icon != .system {
+        for icon in SpotAppIcon.allCases {
             XCTAssertEqual(icon.image(in: bundle)?.size, NSSize(width: 128, height: 128), icon.rawValue)
         }
     }
@@ -2293,9 +2432,9 @@ final class SpotTests: HelperOwningTestCase {
         let surface = try XCTUnwrap(pane.surface)
         let link = "http://localhost:\(remotePort)/first?x=1"
         try surface.append(Data("\u{1b}[2J\u{1b}[H(\(link)).\r\n\u{1b}]8;;\(link)\u{7}open\u{1b}]8;;\u{7}".utf8))
-        XCTAssertEqual(surface.webLink(column: 2, row: 0), link)
-        XCTAssertNil(surface.webLink(column: 0, row: 0))
-        XCTAssertEqual(surface.webLink(column: 2, row: 1), link)
+        XCTAssertEqual(surface.link(column: 2, row: 0), link)
+        XCTAssertNil(surface.link(column: 0, row: 0))
+        XCTAssertEqual(surface.link(column: 2, row: 1), link)
         let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 500, height: 200))
         view.surface = surface
         view.padding = .zero
@@ -2686,11 +2825,51 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testQuickTerminalUsesTheSelectedRemoteHostWithoutCreatingALocalSession() throws {
+        let suite = "SpotQuickTerminalHost.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        var draft = RemoteHosts.Draft()
+        draft.address = "ssh://127.0.0.1:1"
+        draft.name = "Unavailable"
+        try hosts.save(draft)
+        let host = try XCTUnwrap(hosts.hosts.first)
+        defaults.set(host.id.uuidString, forKey: QuickTerminal.hostKey)
+        let primary = Workspace(remoteHosts: hosts)
+        let quickTerminal = QuickTerminal(defaults: defaults)
+        var quickWorkspace: Workspace?
+        quickTerminal.toggle(primary: primary) { quickWorkspace = $0 }
+        let quick = try XCTUnwrap(quickWorkspace)
+        defer {
+            quick.window?.orderOut(nil)
+            quick.shutdown()
+            primary.shutdown()
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while hosts.failures[host.id] == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNotNil(hosts.failures[host.id])
+        XCTAssertNil(quick.currentSession)
+        XCTAssertNil(primary.currentSession)
+        XCTAssertNil(QuickTerminal.selectedHost(host.id.uuidString, in: []))
+    }
+
+    @MainActor
     func testStartupCommandRunsInFreshTabSplitAndQuickTerminal() throws {
         let key = ShellStartupCommand.preferenceKey
         let previous = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.removeObject(forKey: key)
         defer { UserDefaults.standard.set(previous, forKey: key) }
+        let folderKey = WorkspacePreference.defaultTerminalFolder
+        let previousFolder = UserDefaults.standard.object(forKey: folderKey)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer {
+            UserDefaults.standard.set(previousFolder, forKey: folderKey)
+            try? FileManager.default.removeItem(at: folder)
+        }
         let primary = Workspace(bundle: try appBundle())
         defer { primary.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
@@ -2718,6 +2897,7 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { primary.tab?.panes.count == 2 && showsStartup(primary.activePane) }
 
         let quickTerminal = QuickTerminal()
+        UserDefaults.standard.set(folder.path, forKey: folderKey)
         var quick: Workspace?
         quickTerminal.toggle(primary: primary) { quick = $0 }
         defer {
@@ -2725,6 +2905,13 @@ final class SpotTests: HelperOwningTestCase {
             quick?.shutdown()
         }
         waitFor { showsStartup(quick?.activePane) }
+        let quickPane = try XCTUnwrap(quick?.activePane)
+        quick?.terminal("write", pane: quickPane.id, args: ["data": "printf 'FOLDER_%s\\n' \"${PWD##*/}\"\r"])
+        waitFor {
+            var output = ""
+            quickPane.surface?.forEachCell { _, _, text, _, _, _, _ in output += text }
+            return output.contains("FOLDER_" + folder.lastPathComponent)
+        }
     }
 
     func testNewTabAndSplitInheritTheSourceWorkingDirectory() throws {
@@ -3364,13 +3551,12 @@ final class SpotTests: HelperOwningTestCase {
         let workspace = Workspace()
         let action = "client.setting.terminal.typography.style"
         defaults.set(true, forKey: WorkspacePreference.terminalBaseItalic)
-        defaults.set("medium", forKey: WorkspacePreference.terminalFontWeight)
         XCTAssertTrue(workspace.perform(action, value: " Bold ", preferences: defaults))
         let face = try XCTUnwrap(defaults.string(forKey: WorkspacePreference.terminalFontName))
         XCTAssertEqual(face, "Menlo-Bold")
         XCTAssertEqual(TerminalFontOptions(fontName: face).font(size: 12).fontName, face)
         XCTAssertFalse(defaults.bool(forKey: WorkspacePreference.terminalBaseItalic))
-        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontWeight), "regular")
+        XCTAssertEqual(TerminalFontOptions.faceWeight(of: TerminalFontOptions(fontName: face).font(size: 12)), 700)
         XCTAssertFalse(workspace.perform(action, value: "Helvetica-Bold", preferences: defaults))
         XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), face)
         XCTAssertTrue(workspace.perform(action, value: "Regular", preferences: defaults))
@@ -3808,6 +3994,7 @@ final class SpotTests: HelperOwningTestCase {
         defer { pasteboard.releaseGlobally() }
         XCTAssertFalse(workspace.perform("pane.copy", pasteboard: pasteboard))
         XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertNil(surface.selectionCopiedAt)
         XCTAssertTrue(workspace.perform("pane.select_all"))
         XCTAssertTrue(surface.hasSelection)
         var highlightedEnd = false
@@ -3816,6 +4003,7 @@ final class SpotTests: HelperOwningTestCase {
         }
         XCTAssertTrue(highlightedEnd)
         XCTAssertTrue(workspace.perform("pane.copy", pasteboard: pasteboard))
+        XCTAssertNotNil(surface.selectionCopiedAt)
         let selection = try XCTUnwrap(pasteboard.string(forType: .string))
         XCTAssertTrue(selection.contains("SCROLL_ROW_001"))
         XCTAssertTrue(selection.contains("SCROLL_ROW_120"))
@@ -3837,6 +4025,27 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertFalse(workspace.showFind)
         XCTAssertFalse(surface.hasSelection)
         creditPaletteEffects("client.find.open", "client.find.next", "client.find.previous")
+
+        try surface.append(Data("\u{1b}[2J\u{1b}[Hselect me".utf8))
+        let cellSize = CGSize(width: 8, height: 16)
+        surface.select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, at: CGPoint(x: 0, y: 4),
+                       cell: cellSize, timestamp: 1)
+        surface.select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG, at: CGPoint(x: 71, y: 4),
+                       cell: cellSize, timestamp: 1.1)
+        surface.select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE, at: CGPoint(x: 71, y: 4),
+                       cell: cellSize, timestamp: 1.2)
+        XCTAssertEqual(surface.selectedText(), "select me")
+        surface.selectionForeground = .cellBackground
+        surface.selectionBackground = .cellForeground
+        var checkedSelectionColors = false
+        surface.forEachRenderCell(defaultForeground: .red, defaultBackground: .blue) { _, _, cell, fg, bg, _, _, selected, _ in
+            if cell == "s", selected {
+                XCTAssertEqual(fg, .blue)
+                XCTAssertEqual(bg, .red)
+                checkedSelectionColors = true
+            }
+        }
+        XCTAssertTrue(checkedSelectionColors)
 
         let transcript = (1...4).map { index in
             "\u{1b}]133;P;k=i\u{7}PALETTE_PROMPT_\(index)\r\n"
@@ -3914,6 +4123,20 @@ final class SpotTests: HelperOwningTestCase {
         workspace.beginTabRename(try XCTUnwrap(workspace.tab), inline: true)
         workspace.submitRename(restoringDefault: true)
         waitFor { workspace.tab?.title == "Spot OSC title" }
+    }
+
+    func testGeneratedTerminalTitlePreferenceOnlyReplacesTheShellTitle() {
+        let shell: ControlConnection.Object = ["name": "zsh", "pid": 13, "cwd": "/Users/local"]
+        let editor: ControlConnection.Object = ["name": "vim", "pid": 14, "cwd": "/Users/local"]
+        let homes = ["/Users/local"]
+        let shellReport: ControlConnection.Object = ["owner": shell, "title": "Shell title"]
+        let editorReport: ControlConnection.Object = ["owner": editor, "title": "Editor title"]
+        XCTAssertEqual(TerminalPane.identity(foreground: shell, child: shell, homes: homes,
+                                             report: shellReport, preferGenerated: true).title, "zsh ~")
+        XCTAssertEqual(TerminalPane.identity(foreground: shell, child: shell, homes: homes,
+                                             report: shellReport, preferGenerated: false).title, "Shell title")
+        XCTAssertEqual(TerminalPane.identity(foreground: editor, child: shell, homes: homes,
+                                             report: editorReport, preferGenerated: true).title, "Editor title")
     }
 
     @MainActor
@@ -4547,6 +4770,19 @@ final class SpotTests: HelperOwningTestCase {
         let backgroundOnly = try colorFrame(.init(textOpacity: 0))
         XCTAssertTrue(first.allSatisfy { hiddenText[$0...$0 + 3] == backgroundOnly[$0...$0 + 3] })
 
+        try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[1;31m█\u{1b}[0;31m█\u{1b}[0;1;38;2;50;80;120m█\u{1b}[0m".utf8))
+        let originalPalette = surface.themePalette
+        var boldTestPalette = Array(repeating: UInt32(0), count: 16)
+        boldTestPalette[1] = 0x800000
+        boldTestPalette[9] = 0x00ff00
+        surface.themePalette = boldTestPalette
+        let normalBold = try colorFrame(.init())
+        let brightBold = try colorFrame(.init(boldBrightColors: true))
+        surface.themePalette = originalPalette
+        let third = first.map { $0 + 16 * 4 }
+        XCTAssertTrue(first.contains { Int(brightBold[$0 + 1]) > Int(normalBold[$0 + 1]) + 30 })
+        XCTAssertTrue((second + third).allSatisfy { brightBold[$0...$0 + 3] == normalBold[$0...$0 + 3] })
+
         try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[48;2;255;0;0m \u{1b}[0;7m \u{1b}[0m\u{1b}[6 q\u{1b}[?25h".utf8))
         let frameTexture = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
                                                          cellSize: CGSize(width: 8, height: 8), fontSize: 12,
@@ -4564,6 +4800,19 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertNotEqual(pixel(18, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(20, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(2, 10), [0, 0, 0, 255])
+
+        var glide = CursorGlide()
+        let destination = CGPoint(x: 2, y: 3)
+        XCTAssertEqual(glide.update(.zero, at: 1), .zero)
+        XCTAssertEqual(glide.update(destination, at: 1.01), .zero)
+        XCTAssertTrue(glide.isMoving)
+        let halfway = try XCTUnwrap(glide.update(destination, at: 1.06))
+        XCTAssertGreaterThan(halfway.x, 0)
+        XCTAssertLessThan(halfway.x, destination.x)
+        XCTAssertEqual(glide.update(destination, at: 1.12), destination)
+        XCTAssertFalse(glide.isMoving)
+        XCTAssertEqual(glide.update(.zero, at: nil), .zero)
+        XCTAssertFalse(glide.isMoving)
 
         var comet = CursorComet()
         XCTAssertTrue(comet.update(.zero, at: 1).isEmpty)

@@ -25,6 +25,20 @@ enum TerminalRenderDiagnostics {
     }
 }
 
+enum TerminalSelectionColor: String, CaseIterable {
+    case theme = "Theme", cellForeground = "Cell Foreground", cellBackground = "Cell Background"
+
+    static var choices: [(String, String)] { allCases.map { ($0.rawValue, $0.rawValue) } }
+
+    func resolve(theme: NSColor, foreground: NSColor, background: NSColor) -> NSColor {
+        switch self {
+        case .theme: theme
+        case .cellForeground: foreground
+        case .cellBackground: background
+        }
+    }
+}
+
 struct NativeTerminalView: NSViewRepresentable {
     @ObservedObject var pane: TerminalPane
     @ObservedObject var workspace: Workspace
@@ -46,6 +60,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
     @AppStorage(WorkspacePreference.terminalDisplayP3) private var displayP3 = false
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var minimumContrast = true
+    @AppStorage(WorkspacePreference.terminalBoldBrightColors) private var boldBrightColors = false
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var forceThemePalette = false
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
@@ -59,9 +74,19 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalItalicFace) private var italicFace = ""
     @AppStorage(WorkspacePreference.terminalBoldItalicFace) private var boldItalicFace = ""
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
-    @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
     @AppStorage(TerminalOptionKey.preferenceKey) private var optionKey = TerminalOptionKey.automatic
+    @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
+    @AppStorage(WorkspacePreference.roundCursor) private var roundCursor = false
+    @AppStorage(WorkspacePreference.smoothCursorMovement) private var smoothCursorMovement = false
+    @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothResizing = true
+    @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothScrolling = false
+    @AppStorage(WorkspacePreference.terminalCopyOnSelection) private var copyOnSelection = false
+    @AppStorage(WorkspacePreference.terminalAnimateCopy) private var animateCopy = true
+    @AppStorage(WorkspacePreference.terminalSelectionForeground) private var selectionForeground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalSelectionBackground) private var selectionBackground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalRoundSelection) private var roundSelection = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
 
@@ -76,6 +101,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.lightTheme = lightTheme
         view.displayP3 = displayP3
         view.minimumContrast = minimumContrast
+        view.boldBrightColors = boldBrightColors
         view.forceThemePalette = forceThemePalette
         view.importedThemes = SettingsTheme.imported(from: importedThemes)
         view.darkGlassTint = glassTint
@@ -86,14 +112,34 @@ struct NativeTerminalView: NSViewRepresentable {
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  fontName: fontName, boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
                                  fallbackFonts: UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? [],
-                                 baseItalic: baseItalic, weight: fontWeight)
+                                 baseItalic: baseItalic)
         view.lineHeight = lineHeight
         view.optionKey = optionKey
+        view.cursorThickness = cursorThickness
+        view.roundCursor = roundCursor
+        view.smoothCursorMovement = smoothCursorMovement && !reduceMotion
+        view.smoothResizing = smoothResizing && !reduceMotion
+        view.smoothScrolling = smoothScrolling && !workspace.showFind
+        view.copyOnSelection = copyOnSelection
+        view.animateCopy = animateCopy && !reduceMotion
+        view.roundSelection = roundSelection
+        view.surface?.selectionForeground = TerminalSelectionColor(rawValue: selectionForeground) ?? .theme
+        view.surface?.selectionBackground = TerminalSelectionColor(rawValue: selectionBackground) ?? .theme
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.extendCellBackgroundsIntoPadding = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
         view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker
         view.input = { [weak workspace] in workspace?.terminal("write", pane: pane.id, args: ["data": $0]) }
+        if let surface = view.surface {
+            surface.readClipboard = { [weak view, weak surface] in
+                guard let view, view.surface === surface else { return nil }
+                return view.clipboardTextForTerminal()
+            }
+            surface.sendClipboardReply = { [weak view, weak surface] in
+                guard let view, view.surface === surface else { return }
+                view.input?($0)
+            }
+        }
         view.acceptsLocalPasteFiles = workspace.currentRemoteHost == nil
         view.uploadPaste = workspace.currentRemoteHost == nil ? nil : { [weak workspace] pasteboard in
             workspace?.uploadPaste(from: pasteboard, pane: pane.id) == true
@@ -114,6 +160,16 @@ enum TerminalOptionKey: String, CaseIterable {
     static let preferenceKey = "Workspace.terminalOptionKeyBehavior"
     case automatic, composesCharacters = "composes-characters", sendsAlt = "sends-alt"
     case leftSendsAlt = "left-sends-alt", rightSendsAlt = "right-sends-alt"
+
+    init?(rawValue: String) {
+        if rawValue == "special-keys" {
+            self = .composesCharacters
+        } else if let mode = Self.allCases.first(where: { $0.rawValue == rawValue }) {
+            self = mode
+        } else {
+            return nil
+        }
+    }
 
     var title: String {
         switch self {
@@ -163,12 +219,12 @@ final class PlatformRenderView: NSView {
         guard blinking else { return nil }
         switch speed {
         case .off: return nil
-        case .slow: return 0.75
-        case .normal: return visible ? 0.570 : 0.563
-        case .fast: return 0.25
+        case .slow: return visible ? 0.8167 : 0.8164
+        case .normal: return visible ? 0.5624 : 0.5634
+        case .fast: return visible ? 0.2939 : 0.2886
         case .custom:
             let range = TerminalCursorBlinkSpeed.intervalRange
-            return Double(min(range.upperBound, max(range.lowerBound, interval))) / 1000
+            return Double(min(range.upperBound, max(range.lowerBound, interval))) / 1000 + 0.066
         }
     }
     var surface: TerminalSurface?
@@ -177,6 +233,7 @@ final class PlatformRenderView: NSView {
     var lightTheme = "merino-light"
     var displayP3 = false
     var minimumContrast = true
+    var boldBrightColors = false
     var forceThemePalette = false
     var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
@@ -189,11 +246,23 @@ final class PlatformRenderView: NSView {
     var fontOptions = TerminalFontOptions(fontName: TerminalFontOptions.defaultFace)
     var lineHeight = 100.0
     var optionKey = TerminalOptionKey.automatic
+    var cursorThickness = 1.0
+    var roundCursor = false
+    var smoothCursorMovement = false
+    var smoothResizing = true
+    var smoothScrolling = false {
+        didSet { if oldValue != smoothScrolling { scrollRemainder = 0 } }
+    }
+    private var scrollRemainder: CGFloat = 0
     var input: ((String) -> Void)?
     var acceptsLocalPasteFiles = true
     var uploadPaste: ((NSPasteboard) -> Bool)?
     var focus: (() -> Void)?
     var openRemoteLink: ((String) -> Void)?
+    var copyOnSelection = false
+    var animateCopy = false
+    var roundSelection = false
+    private var selecting = false
     var resize: (([String: Int]) -> Void)?
     var observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)?
     var wantsFocus = false {
@@ -238,9 +307,9 @@ final class PlatformRenderView: NSView {
 
     private var font: NSFont { fontOptions.font(size: fontSize) }
     private func cellPixels(scale: CGFloat) -> CGSize {
-        let advance = TerminalFontOptions.cellAdvance(for: font)
-        let adjustment = characterSpacingUnit.adjustment(characterSpacing, advance: advance)
-        return CGSize(width: max(1, ((advance + adjustment) * scale).rounded()),
+        let width = TerminalFontOptions.cellWidth(advance: TerminalFontOptions.cellAdvance(for: font),
+                                                  spacing: characterSpacing, unit: characterSpacingUnit, scale: scale)
+        return CGSize(width: width,
                       height: (fontOptions.lineHeight(size: fontSize, percent: lineHeight) * scale).rounded())
     }
 
@@ -358,7 +427,8 @@ final class PlatformRenderView: NSView {
             return
         }
         let scale = window.backingScaleFactor
-        var colors = TerminalColorOptions(displayP3: displayP3, minimumContrast: minimumContrast)
+        var colors = TerminalColorOptions(displayP3: displayP3, minimumContrast: minimumContrast,
+                                          boldBrightColors: boldBrightColors)
         if layer.colorspace != colors.colorSpace { layer.colorspace = colors.colorSpace }
         layer.contentsScale = scale
         let drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
@@ -392,6 +462,9 @@ final class PlatformRenderView: NSView {
             let programBackground = surface?.programBackground
             bg = programBackground ?? renderBackground(theme: bg)
             colors.textOpacity = textOpacity
+            let copyPulse = animateCopy ? surface?.selectionCopiedAt.map {
+                Float(max(0, 1 - (ProcessInfo.processInfo.systemUptime - $0) / 0.22))
+            } ?? 0 : 0
             let animating = try renderer.present(surface: surface, drawable: drawable,
                                                 cellSize: cell,
                                                 fontSize: fontSize * scale,
@@ -399,11 +472,15 @@ final class PlatformRenderView: NSView {
                                                 foreground: fg, background: bg,
                                                 transparentBackground: showsBackdrop && programBackground == nil,
                                                 extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
+                                                smoothResizing: smoothResizing, cursorThickness: cursorThickness,
+                                                cursorRadius: roundCursor ? Float(2 * scale) : 0,
+                                                smoothCursorMovement: smoothCursorMovement,
+                                                selectionRadius: roundSelection ? Float(3 * scale) : 0, copyPulse: copyPulse,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions, colorOptions: colors,
                                                 observeDrawable: observeDrawable)
             updateCursorTimer(blinking: cursorShouldBlink)
-            if animating && !resizeUpdatePending {
+            if (animating || copyPulse > 0) && !resizeUpdatePending {
                 resizeUpdatePending = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
                     self?.resizeUpdatePending = false
@@ -448,20 +525,54 @@ final class PlatformRenderView: NSView {
     override func mouseDown(with event: NSEvent) {
         focus?()
         window?.makeFirstResponder(self)
-        if event.clickCount == 1, event.modifierFlags.contains(.command), let openRemoteLink {
+        selecting = false
+        if event.clickCount == 1, event.modifierFlags.contains(.command) {
             let location = convert(event.locationInWindow, from: nil)
             let scale = window?.backingScaleFactor ?? 1
             let cell = cellPixels(scale: scale)
             let x = (location.x - padding.width) * scale / cell.width
             let y = (location.y - padding.height) * scale / cell.height
-            if x >= 0, y >= 0, let link = surface?.webLink(column: Int(x), row: Int(y)) {
-                openRemoteLink(link)
+            if x >= 0, y >= 0, let link = surface?.link(column: Int(x), row: Int(y)) {
+                openTerminalLink(link)
+                return
             }
         }
+        guard !event.modifierFlags.contains(.command) else { return }
+        selecting = true
+        select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard selecting else { return }
+        select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG, with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard selecting else { return }
+        selecting = false
+        select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE, with: event)
+        if copyOnSelection { surface?.copySelection(to: .general) }
+    }
+
+    private func select(_ kind: GhosttySelectionGestureEventType, with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        let scale = window?.backingScaleFactor ?? 1
+        let position = CGPoint(x: (location.x - padding.width) * scale, y: (location.y - padding.height) * scale)
+        surface?.select(kind, at: position, cell: cellPixels(scale: scale), timestamp: event.timestamp)
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let delta = Int(event.scrollingDeltaY.rounded(.awayFromZero))
+        let delta: Int
+        if smoothScrolling, event.hasPreciseScrollingDeltas {
+            if event.phase == .began { scrollRemainder = 0 }
+            let scale = window?.backingScaleFactor ?? 1
+            scrollRemainder += event.scrollingDeltaY * scale / max(1, cellPixels(scale: scale).height)
+            delta = Int(scrollRemainder)
+            scrollRemainder -= CGFloat(delta)
+        } else {
+            scrollRemainder = 0
+            delta = Int(event.scrollingDeltaY.rounded(.awayFromZero))
+        }
         guard delta != 0 else { return }
         surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, delta: -delta)
         updateScrollThumb()
@@ -584,5 +695,40 @@ final class PlatformRenderView: NSView {
             return nil
         }
         return String(decoding: output.prefix(length), as: UTF8.self)
+    }
+
+    func clipboardTextForTerminal() -> String? {
+        guard let window else { return nil }
+        return TerminalPermission(defaults: .standard, key: TerminalPermission.clipboardReadKey).clipboardText(isFocused: {
+            self.window === window && wantsFocus && NSApp.isActive && NSApp.modalWindow == nil &&
+            window.isKeyWindow && window.firstResponder === self
+        }, confirm: {
+            let alert = NSAlert()
+            alert.messageText = "Allow terminal clipboard access?"
+            alert.informativeText = "A program in the focused terminal pane wants to read text from the clipboard."
+            alert.addButton(withTitle: "Don’t Allow")
+            alert.addButton(withTitle: "Allow")
+            alert.buttons[0].keyEquivalent = "\u{1b}"
+            return alert.runModal() == .alertSecondButtonReturn
+        }, pasteboard: { NSPasteboard.general.string(forType: .string) })
+    }
+
+    private func openTerminalLink(_ link: String) {
+        if let openRemoteLink, SSHForwardTarget.remoteWebLink(link) != nil {
+            openRemoteLink(link)
+            return
+        }
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else { return }
+        let permission = TerminalPermission(defaults: .standard, key: TerminalPermission.openLinksKey)
+        guard permission.permitsLink(scheme: scheme, confirm: {
+            let alert = NSAlert()
+            alert.messageText = "Open a link from the terminal?"
+            alert.informativeText = "This link opens an app registered to handle \(scheme) links."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Open")
+            alert.buttons[0].keyEquivalent = "\u{1b}"
+            return alert.runModal() == .alertSecondButtonReturn
+        }) else { return }
+        NSWorkspace.shared.open(url)
     }
 }
