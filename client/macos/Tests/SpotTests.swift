@@ -230,6 +230,57 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testNativeWindowSendsControlReturnAndNewlineToPTY() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: WorkspaceView(workspace: workspace))
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        func terminalView(in view: NSView) -> PlatformRenderView? {
+            (view as? PlatformRenderView) ?? view.subviews.lazy.compactMap { terminalView(in: $0) }.first
+        }
+        func waitFor(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure, file: file, line: line)
+            XCTAssertTrue(predicate(), file: file, line: line)
+        }
+        waitFor { workspace.activePane != nil && terminalView(in: host) != nil }
+        let pane = try XCTUnwrap(workspace.activePane)
+        let surface = try XCTUnwrap(pane.surface)
+        let view = try XCTUnwrap(terminalView(in: host))
+        XCTAssertTrue(window.makeFirstResponder(view))
+        func visibleText() -> String {
+            var result = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in result += cell }
+            return result
+        }
+        workspace.terminal("write", pane: pane.id, args: [
+            "data": "saved=$(stty -g); stty -icanon -echo icrnl min 1 time 0; printf 'PTY_%s\\n' READY; dd bs=1 count=11 2>/dev/null | od -An -tx1; stty \"$saved\"\r"
+        ])
+        waitFor { visibleText().contains("PTY_READY") }
+        for flags: NSEvent.ModifierFlags in [.control, []] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+            ))
+            view.keyDown(with: event)
+        }
+        let expected = "1b 5b 32 37 3b 35 3b 31 33 7e 0a"
+        func readback() -> String {
+            visibleText().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        waitFor { readback().contains(expected) }
+        XCTAssertTrue(readback().contains(expected), readback())
+    }
+
+    @MainActor
     func testInactiveTerminalDrawableLetsBackdropShowThrough() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
