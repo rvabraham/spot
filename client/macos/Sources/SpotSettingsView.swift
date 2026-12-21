@@ -837,7 +837,7 @@ struct SpotSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Installed").font(.system(size: 13))
-                            Text("Bundled with Spot.").foregroundStyle(.secondary)
+                            Text("Spot Server").foregroundStyle(.secondary)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
                             }
@@ -2075,7 +2075,7 @@ struct SpotSettingsView: View {
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 7) {
                         Text("Aa").font(.system(size: 19, weight: .semibold))
                         Spacer(minLength: 0)
                         Text("~/")
@@ -2091,15 +2091,16 @@ struct SpotSettingsView: View {
                                     .frame(width: 6, height: 1).padding(.bottom, 3)
                             }
                     }
-                    .padding(.horizontal, 5)
-                    HStack(spacing: -1) {
+                    .padding(.leading, 5).padding(.trailing, 9)
+                    HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
-                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 13, height: 13)
-                                .overlay { Circle().strokeBorder(background, lineWidth: 1) }
+                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
+                                .overlay { Circle().strokeBorder(background, lineWidth: 0.75) }
                         }
                     }
                 }
                 .padding(7)
+                .offset(y: 2)
                 .frame(width: 112, height: 68)
                 .foregroundStyle(foreground)
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
@@ -2111,7 +2112,7 @@ struct SpotSettingsView: View {
                             .padding(-4)
                     }
                 }
-                Text(theme.name).font(.caption)
+                Text(theme.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
             }
             .frame(width: 112, height: 88)
@@ -2456,7 +2457,6 @@ struct SpotSettingsView: View {
                         .background(color(dark: (46, 50, 52), light: (223, 226, 230)),
                                     in: RoundedRectangle(cornerRadius: 5))
                 }
-                .rotation3DEffect(.degrees(10), axis: (x: 0, y: 1, z: 0))
                 .accessibilityHidden(true)
             }
             Text(title).font(.system(size: 13))
