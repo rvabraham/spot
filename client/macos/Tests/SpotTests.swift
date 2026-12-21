@@ -75,14 +75,34 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertFalse(window.isOpaque)
         XCTAssertEqual(window.backgroundColor, .clear)
         XCTAssertEqual(backdrop.blendingMode, .behindWindow)
+        XCTAssertEqual(backdrop.material, .headerView)
+        XCTAssertEqual(backdrop.state, .followsWindowActiveState)
         XCTAssertFalse(backdrop.isHidden)
         backdrop.style = .untintedGlass
         XCTAssertFalse(window.isOpaque)
+        XCTAssertEqual(backdrop.material, .underWindowBackground)
         XCTAssertFalse(backdrop.isHidden)
         backdrop.style = .classic
         XCTAssertTrue(window.isOpaque)
         XCTAssertTrue(backdrop.isHidden)
         XCTAssertTrue(window.isMovableByWindowBackground)
+    }
+
+    func testGlassTintFitsMeasuredHeaderMaterialAndGreyHoldout() throws {
+        let cases: [(ColorScheme, [Int], [[Int]])] = [
+            (.dark, [22, 56, 89], [[18, 20, 23], [35, 37, 40], [53, 55, 58]]),
+            (.light, [204, 230, 255], [[212, 212, 212], [233, 233, 233], [255, 255, 255]])
+        ]
+        for (scheme, backdrop, target) in cases {
+            let tint = WorkspaceGlassTint.chrome(scheme)
+            let color = try XCTUnwrap(tint.color.usingColorSpace(.sRGB))
+            for (base, rgb) in zip(backdrop, target) {
+                for (component, expected) in zip([color.redComponent, color.greenComponent, color.blueComponent], rgb) {
+                    XCTAssertEqual(255 * component * tint.opacity + Double(base) * (1 - tint.opacity),
+                                   Double(expected), accuracy: 1)
+                }
+            }
+        }
     }
 
     func testWorkspaceMotionRespectsReduceMotion() {
@@ -2020,6 +2040,93 @@ final class SpotTests: HelperOwningTestCase {
         workspace.transferTab(original, to: destination)
         waitFor { workspace.currentSession == destination && workspace.tabs.count == 3 }
         XCTAssertTrue(workspace.tabs.contains { $0.id == original })
+    }
+
+    @MainActor
+    func testAttachingDepthSixtySplitTreeLaysOutAllPanesWithinBudget() throws {
+        let root = URL(fileURLWithPath: "/tmp/spot-deep-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(bundle: try appBundle(), serverRoot: root)
+        defer { workspace.shutdown() }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: WorkspaceView(workspace: workspace))
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func terminals() -> [PlatformRenderView] {
+            var pending: [NSView] = [host]
+            var views: [PlatformRenderView] = []
+            while let view = pending.popLast() {
+                if let view = view as? PlatformRenderView { views.append(view) }
+                pending.append(contentsOf: view.subviews)
+            }
+            return views
+        }
+
+        func residentBytes() throws -> UInt64 {
+            var info = mach_task_basic_info()
+            var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+                }
+            }
+            XCTAssertEqual(result, KERN_SUCCESS)
+            return info.resident_size
+        }
+
+        let startupDeadline = Date().addingTimeInterval(8)
+        while (workspace.activePane == nil || terminals().isEmpty), workspace.failure == nil, Date() < startupDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        workspace.refreshLocalServerStatus()
+        while workspace.localServerStatus == nil, workspace.failure == nil, Date() < startupDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(workspace.failure)
+        XCTAssertEqual(terminals().count, 1)
+        let pid = try XCTUnwrap(workspace.localServerStatus?.pid)
+        let control = try ControlConnection(path: root.appendingPathComponent("run/s").path,
+                                            expectedPeerPID: pid_t(pid), onEvent: { _ in })
+        defer { control.close() }
+        let leaf: [String: Any] = ["block": ["flavor": "com.superlogical.terminal.shell",
+                                             "options": ["shell": "none", "command": ["/bin/cat"]]]]
+        var tree = leaf
+        for depth in 0..<60 {
+            tree = ["split": ["direction": depth.isMultiple(of: 2) ? "horizontal" : "vertical",
+                              "before": leaf, "after": tree]]
+        }
+        let created = try control.request("session.create", ["initial_windows": [["layout": tree]]])
+        let session = try XCTUnwrap(created["session_id"] as? String)
+
+        let baseline = try residentBytes()
+        let timer = ContinuousClock()
+        let start = timer.now
+        workspace.switchSession(session)
+        var peak = baseline
+        while timer.now - start < .seconds(5), workspace.failure == nil {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            host.layoutSubtreeIfNeeded()
+            peak = max(peak, try residentBytes())
+            let views = terminals()
+            if workspace.currentSession == session && views.count == 61 &&
+                views.allSatisfy({ $0.window === window && !$0.bounds.isEmpty }) { break }
+        }
+        let elapsed = timer.now - start
+        let views = terminals()
+        let growth = peak - baseline
+        print("SPOT_DEPTH_60_ATTACH elapsed=\(elapsed) rss_growth_bytes=\(growth) terminals=\(views.count)")
+        XCTAssertNil(workspace.failure)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.tab?.tree.panes.count, 61)
+        XCTAssertEqual(views.count, 61)
+        let unlaid = views.filter { $0.window !== window || $0.bounds.isEmpty }
+        XCTAssertTrue(unlaid.isEmpty, "\(unlaid.count) terminals did not receive frames")
+        XCTAssertLessThan(elapsed, .seconds(5))
+        XCTAssertLessThan(growth, 256 * 1024 * 1024)
     }
 
     @MainActor

@@ -45,6 +45,8 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
     @AppStorage(ShortcutPreferences.key) private var workspaceShortcutOverrides = Data()
+    @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
+    @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     private let sidebarWidth: CGFloat = 232
     private var effectiveToolbarBehavior: String { isQuickTerminal ? quickTerminalToolbar : toolbarBehavior }
     private var customQuickTerminalStyle: Bool { isQuickTerminal && quickTerminalStyle == "custom" }
@@ -53,6 +55,14 @@ struct WorkspaceView: View {
     private var chrome: Color {
         return scheme == .dark ? Color(red: 9.0 / 255, green: 13.0 / 255, blue: 19.0 / 255) : Color(white: 249.0 / 255)
     }
+
+    private var darkGlassPaneTint: Color {
+        let theme = (SettingsTheme.imported(from: importedThemes) + SettingsTheme.dark)
+            .first { $0.id == darkTheme } ?? SettingsTheme.dark[0]
+        return Color(nsColor: SettingsTheme.color(theme.background))
+    }
+
+    static let darkGlassActivePaneOpacity = 0.8
 
     var body: some View {
         let showsToolbar = showsToolbarWithoutHover
@@ -71,8 +81,8 @@ struct WorkspaceView: View {
                 if customQuickTerminalStyle {
                     Color(nsColor: TerminalColors.background).opacity(1 - Double(quickTerminalTransparency) / 100)
                 } else if interfaceStyle == .glass {
-                    Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
-                    Color.black.opacity(scheme == .dark ? 0.26 : 0.04)
+                    let tint = WorkspaceGlassTint.chrome(scheme)
+                    Color(nsColor: tint.color).opacity(tint.opacity)
                 } else if !interfaceStyle.isGlass {
                     chrome
                 }
@@ -90,7 +100,7 @@ struct WorkspaceView: View {
         .overlay(alignment: toolbarPlacement.alignment) {
             if effectiveToolbarBehavior == "onHover" && !toolbarPlacement.vertical &&
                 (hoveringHorizontalToolbar || workspace.toolbarRevealed) {
-                toolbar.background(chrome)
+                toolbar.background { if interfaceStyle != .glass || customQuickTerminalStyle { chrome } }
                     .ignoresSafeArea(.container, edges: toolbarPlacement == .above ? .top : [])
             }
         }
@@ -1034,13 +1044,30 @@ struct WorkspaceView: View {
 
     private func tree(_ node: PaneTree, focus: String, extendsUnderTitlebar: Bool = false,
                       floating: (FloatingPaneLayer, CGSize)? = nil) -> AnyView {
+        if FlatPaneLayout.isDeep(node) {
+            let layout = FlatPaneLayout(node, topInset: extendsUnderTitlebar
+                ? Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen) : 0)
+            return AnyView(layout {
+                ForEach(layout.panes) { pane in
+                    GeometryReader { geometry in
+                        paneView(pane, focused: focus == pane.id, floating: floating, allowsSmallFrame: true,
+                                 allowsHeader: geometry.size.height >= 60)
+                    }
+                }
+            })
+        }
+        return splitView(node, focus: focus, extendsUnderTitlebar: extendsUnderTitlebar, floating: floating)
+    }
+
+    private func splitView(_ node: PaneTree, focus: String, extendsUnderTitlebar: Bool,
+                           floating: (FloatingPaneLayer, CGSize)?) -> AnyView {
         switch node {
         case .empty: return AnyView(Color.clear)
         case let .terminal(pane): return AnyView(paneView(pane, focused: focus == pane.id, floating: floating))
         case let .split(horizontal, a, b):
             func branch(_ node: PaneTree, reachesTop: Bool) -> some View {
                 let extends = extendsUnderTitlebar && reachesTop
-                return tree(node, focus: focus, floating: floating)
+                return splitView(node, focus: focus, extendsUnderTitlebar: false, floating: floating)
                     .padding(.top, extends ? Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen) : 0)
                     .ignoresSafeArea(.container, edges: extends ? .top : [])
             }
@@ -1057,9 +1084,11 @@ struct WorkspaceView: View {
         }
     }
 
-    private func paneView(_ pane: TerminalPane, focused: Bool, floating: (FloatingPaneLayer, CGSize)? = nil) -> some View {
+    private func paneView(_ pane: TerminalPane, focused: Bool, floating: (FloatingPaneLayer, CGSize)? = nil,
+                          allowsSmallFrame: Bool = false, allowsHeader: Bool = true) -> some View {
         let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: effectiveInterfaceStyle, focused: focused)
-        let showsBackdrop = !focused
+        let blendsActivePane = focused && scheme == .dark && interfaceStyle == .glass && !customQuickTerminalStyle
+        let showsBackdrop = !focused || blendsActivePane
         let paneBackground = glassTint > 0
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
@@ -1067,8 +1096,8 @@ struct WorkspaceView: View {
         let titleInset = Self.paneTitleInset(placement: toolbarPlacement, fullScreen: fullScreen,
                                             zoomed: workspace.zoom, leadingPane: workspace.tab?.tree.panes.first?.id == pane.id)
         return VStack(alignment: .leading, spacing: 0) {
-            if showsPaneHeaders || workspace.revealedPaneHeader == pane.id
-                || (paneHeaderVisibility == "onHover" && hoveredPane == pane.id) {
+            if allowsHeader && (showsPaneHeaders || workspace.revealedPaneHeader == pane.id
+                || (paneHeaderVisibility == "onHover" && hoveredPane == pane.id)) {
                 PaneHeader(pane: pane, tint: tintPaneHeader) {
                     HStack(spacing: 7) {
                         PaneTitle(pane: pane)
@@ -1169,12 +1198,19 @@ struct WorkspaceView: View {
                     }
                 }
         }
-        .frame(minWidth: 135, minHeight: 105)
+        .frame(minWidth: allowsSmallFrame ? 0 : 135, maxWidth: allowsSmallFrame ? .infinity : nil,
+               minHeight: allowsSmallFrame ? 0 : 105, maxHeight: allowsSmallFrame ? .infinity : nil)
         .onHover { inside in
             if inside { hoveredPane = pane.id }
             else if hoveredPane == pane.id { hoveredPane = nil }
         }
-        .background(showsBackdrop ? Color.clear : Color(nsColor: paneBackground))
+        .background {
+            if blendsActivePane {
+                darkGlassPaneTint.opacity(Self.darkGlassActivePaneOpacity)
+            } else if !showsBackdrop {
+                Color(nsColor: paneBackground)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
@@ -1657,6 +1693,99 @@ struct SessionPickerView: View {
     }
 }
 
+private struct FlatPaneLayout: Layout {
+    private struct Node {
+        let tree: PaneTree
+        let reachesTop: Bool
+        var children: (Int, Int)?
+        var minimum = CGSize.zero
+    }
+
+    private let nodes: [Node]
+    private let topInset: CGFloat
+    let panes: [TerminalPane]
+
+    static func isDeep(_ tree: PaneTree) -> Bool {
+        var pending = [(tree, 0)]
+        while let (node, depth) = pending.popLast() {
+            guard case let .split(_, first, second) = node else { continue }
+            if depth == 7 { return true }
+            pending.append((second, depth + 1))
+            pending.append((first, depth + 1))
+        }
+        return false
+    }
+
+    init(_ tree: PaneTree, topInset: CGFloat) {
+        self.topInset = topInset
+        var nodes = [Node(tree: tree, reachesTop: true)]
+        var pending = [0]
+        var panes: [TerminalPane] = []
+        while let index = pending.popLast() {
+            let node = nodes[index]
+            switch node.tree {
+            case .empty:
+                break
+            case let .terminal(pane):
+                nodes[index].minimum = CGSize(width: 135, height: 105 + (node.reachesTop ? topInset : 0))
+                panes.append(pane)
+            case let .split(horizontal, first, second):
+                let child = nodes.count
+                nodes[index].children = (child, child + 1)
+                nodes.append(Node(tree: first, reachesTop: node.reachesTop))
+                nodes.append(Node(tree: second, reachesTop: horizontal && node.reachesTop))
+                pending.append(child + 1)
+                pending.append(child)
+            }
+        }
+        for index in nodes.indices.reversed() {
+            guard let (first, second) = nodes[index].children,
+                  case let .split(horizontal, _, _) = nodes[index].tree else { continue }
+            let a = nodes[first].minimum, b = nodes[second].minimum
+            nodes[index].minimum = horizontal
+                ? CGSize(width: a.width + b.width + 1, height: max(a.height, b.height))
+                : CGSize(width: max(a.width, b.width), height: a.height + b.height + 1)
+        }
+        self.nodes = nodes
+        self.panes = panes
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var pending = [(0, bounds)]
+        var paneIndex = 0
+        while let (index, frame) = pending.popLast() {
+            let node = nodes[index]
+            switch node.tree {
+            case .empty:
+                break
+            case .terminal:
+                let inset = node.reachesTop ? min(frame.height, topInset) : 0
+                subviews[paneIndex].place(at: CGPoint(x: frame.minX, y: frame.minY + inset), anchor: .topLeading,
+                                          proposal: ProposedViewSize(width: frame.width, height: frame.height - inset))
+                paneIndex += 1
+            case let .split(horizontal, _, _):
+                guard let (first, second) = node.children else { continue }
+                let a = horizontal ? nodes[first].minimum.width : nodes[first].minimum.height
+                let b = horizontal ? nodes[second].minimum.width : nodes[second].minimum.height
+                let length = horizontal ? frame.width : frame.height
+                let spacing = min(1, length / max(1, a + b))
+                let available = max(0, length - spacing)
+                let offset = available >= a + b
+                    ? min(available - b, max(a, available / 2))
+                    : available * a / max(1, a + b)
+                let edge: CGRectEdge = horizontal ? .minXEdge : .minYEdge
+                let parts = frame.divided(atDistance: offset, from: edge)
+                pending.append((second, parts.remainder.divided(atDistance: spacing, from: edge).remainder))
+                pending.append((first, parts.slice))
+            }
+        }
+    }
+}
+
 private struct WorkspaceSidebarLayout: Layout {
     var width: CGFloat
     var trailing: Bool
@@ -1745,6 +1874,20 @@ final class WorkspaceToolbarHoverView: NSView {
     }
 }
 
+struct WorkspaceGlassTint {
+    let color: NSColor
+    let opacity: Double
+
+    static func chrome(_ scheme: ColorScheme) -> Self {
+        if scheme == .dark {
+            // Fit the tint over the measured header material, not over raw wallpaper.
+            return Self(color: NSColor(srgbRed: 13.625 / 255, green: 17.813 / 255, blue: 24.094 / 255, alpha: 1),
+                        opacity: 1 - 35.0 / 67)
+        }
+        return Self(color: .white, opacity: 1 - 43.0 / 51)
+    }
+}
+
 final class WorkspaceChromeView: NSVisualEffectView {
     weak var workspace: Workspace?
     var trafficLightInset: CGPoint? {
@@ -1794,7 +1937,7 @@ final class WorkspaceChromeView: NSVisualEffectView {
 
     private func applyStyle() {
         blendingMode = .behindWindow
-        material = .underWindowBackground
+        material = style == .glass ? .headerView : .underWindowBackground
         state = .followsWindowActiveState
         isHidden = !style.isGlass
         window?.isMovableByWindowBackground = true
