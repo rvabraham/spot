@@ -236,6 +236,7 @@ struct SettingsPopUpPicker: NSViewRepresentable {
     let choices: [(String, String)]
     @Binding var selection: String
     var symbols: [String: String] = [:]
+    var separatorBefore: String? = nil
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSPopUpButton {
@@ -253,17 +254,24 @@ struct SettingsPopUpPicker: NSViewRepresentable {
         context.coordinator.selection = $selection
         context.coordinator.values = choices.map(\.1)
         let titles = choices.map(\.0)
-        if button.itemTitles != titles {
+        if button.itemArray.filter({ !$0.isSeparatorItem }).map(\.title) != titles {
             setItems(on: button)
         }
-        button.selectItem(at: choices.firstIndex(where: { $0.1 == selection }) ?? 0)
+        let items = button.itemArray.filter { !$0.isSeparatorItem }
+        if let index = choices.firstIndex(where: { $0.1 == selection }), items.indices.contains(index) {
+            button.select(items[index])
+        } else {
+            button.select(items.first)
+        }
         button.isEnabled = isEnabled
     }
 
     private func setItems(on button: NSPopUpButton) {
         button.removeAllItems()
-        button.addItems(withTitles: choices.map(\.0))
-        for (item, choice) in zip(button.itemArray, choices) {
+        for choice in choices {
+            if choice.1 == separatorBefore { button.menu?.addItem(.separator()) }
+            button.addItem(withTitle: choice.0)
+            guard let item = button.lastItem else { continue }
             if let symbol = symbols[choice.1] {
                 item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             }
@@ -284,7 +292,8 @@ struct SettingsPopUpPicker: NSViewRepresentable {
         }
 
         @objc func select(_ sender: NSPopUpButton) {
-            let index = sender.indexOfSelectedItem
+            guard let item = sender.selectedItem,
+                  let index = sender.itemArray.filter({ !$0.isSeparatorItem }).firstIndex(of: item) else { return }
             guard values.indices.contains(index) else { return }
             selection.wrappedValue = values[index]
         }
@@ -2533,29 +2542,30 @@ struct SpotSettingsView: View {
                     VStack(spacing: 0) {
                         VStack(spacing: 0) {
                             row("Check for updates") {
-                                Picker("Check for updates", selection: Binding(
-                                    get: { updates.checkFrequency }, set: updates.setCheckFrequency
-                                )) {
-                                    ForEach(AppUpdates.CheckFrequency.allCases, id: \.self) { frequency in
-                                        if frequency == .manual { Divider() }
-                                        Text(frequency.rawValue).tag(frequency)
+                                roundPopUp("Check for updates", Binding(
+                                    get: { updates.checkFrequency.rawValue },
+                                    set: {
+                                        if let frequency = AppUpdates.CheckFrequency(rawValue: $0) {
+                                            updates.setCheckFrequency(frequency)
+                                        }
                                     }
-                                }
-                                .labelsHidden()
-                                .frame(width: 164)
+                                ), AppUpdates.CheckFrequency.allCases.map { ($0.rawValue, $0.rawValue) },
+                                width: 164, separatorBefore: AppUpdates.CheckFrequency.manual.rawValue)
                             }
                             rule
                             toggleRow("Download new updates when available", value: Binding(
                                 get: { updates.automation != .notify },
                                 set: { updates.setAutomation($0 ? .download : .notify) }
-                            ), subtitle: "Downloads updates in the background and asks to install.")
+                            ), subtitle: "Downloads updates in the background and asks to install.",
+                                prominentSubtitle: true)
                             .disabled(updates.automation == .install)
                             rule
                             toggleRow("Install updates automatically", value: Binding(
                                 get: { updates.automation == .install },
                                 set: { updates.setAutomation($0 ? .install : .download) }
-                            ), subtitle: "Waits until Spot is not visible and then relaunches.\nSessions will continue to run uninterrupted.")
-                            .frame(height: 58)
+                            ), subtitle: "Waits until Spot is not visible and then relaunches.\nSessions will continue to run uninterrupted.",
+                                prominentSubtitle: true)
+                            .frame(minHeight: 59)
                         }
                         .padding(.horizontal, 10)
                         .background(cardColor, in: RoundedRectangle(cornerRadius: 10))
@@ -2569,6 +2579,7 @@ struct SpotSettingsView: View {
                             .tint(serverActionTint)
                             .foregroundStyle(serverActionForeground)
                             .keyboardShortcut(.defaultAction)
+                            .frame(height: 30)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .padding(16)
                     }
@@ -2903,8 +2914,8 @@ struct SpotSettingsView: View {
     }
 
     private func roundPopUp(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
-                            width: CGFloat) -> some View {
-        SettingsPopUpPicker(title: title, choices: choices, selection: selection)
+                            width: CGFloat, separatorBefore: String? = nil) -> some View {
+        SettingsPopUpPicker(title: title, choices: choices, selection: selection, separatorBefore: separatorBefore)
             .frame(width: width, height: 24)
             .background(alignment: .trailing) {
                 Circle().fill(.primary.opacity(0.08))

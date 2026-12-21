@@ -852,6 +852,24 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertNil(ActionPalette.classicDarkFill(scheme: .light, style: .classic))
     }
 
+    @MainActor
+    func testSettingsPopUpSelectionSkipsSeparator() {
+        var selection = "daily"
+        let coordinator = SettingsPopUpPicker.Coordinator(
+            selection: Binding(get: { selection }, set: { selection = $0 }),
+            values: ["daily", "manual"]
+        )
+        let button = NSPopUpButton()
+        button.addItem(withTitle: "Every Day")
+        button.menu?.addItem(.separator())
+        button.addItem(withTitle: "Manually")
+        button.selectItem(withTitle: "Manually")
+
+        coordinator.select(button)
+
+        XCTAssertEqual(selection, "manual")
+    }
+
     func testBundledCatalogIncludesAllObservedRegistrations() throws {
         let bundle = try appBundle()
         func read<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
