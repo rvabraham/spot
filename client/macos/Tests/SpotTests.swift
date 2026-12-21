@@ -505,6 +505,11 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.trafficLightInset(placement: .above), CGPoint(x: 16, y: 16))
     }
 
+    func testPaneHeaderHeightPreservesCompactDensity() {
+        XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: true), 18)
+        XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: false), 28)
+    }
+
     @MainActor
     func testHorizontalToolbarHoverEntersAtEdgeAndStaysAcrossToolbar() {
         let view = WorkspaceToolbarHoverView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
