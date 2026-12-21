@@ -53,6 +53,15 @@ func TestNetworkingGlobalFlags(t *testing.T) {
 		if err != nil || !strings.Contains(stdout.String(), tc.want) {
 			t.Fatalf("%s: %v, stdout %q", tc.mode, err, stdout.String())
 		}
+		for _, line := range []string{
+			"With --no-wait or --json, or when standard input is not a terminal, spot pair",
+			"prints the link and exits, and the link keeps working. Answer the device with",
+			"asks the server to pair, where LINK is the link received from spot pair",
+		} {
+			if !strings.Contains(stdout.String(), line+" \n") {
+				t.Errorf("%s: missing trailing space on %q", tc.mode, line)
+			}
+		}
 	}
 }
 

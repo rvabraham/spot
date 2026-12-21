@@ -184,12 +184,12 @@ is open for 5 minutes (or until this command exits). Any device can use the
 pairing link but only one can be accepted at a time. There is no limit to the
 number of paired devices you can have.
 
-With --no-wait or --json, or when standard input is not a terminal, spot pair
-prints the link and exits, and the link keeps working. Answer the device with
+With --no-wait or --json, or when standard input is not a terminal, spot pair 
+prints the link and exits, and the link keeps working. Answer the device with 
 'spot pair confirm' or 'spot pair reject'.
 
 On the device with the client wanting to pair to the server, spot pair LINK
-asks the server to pair, where LINK is the link received from spot pair
+asks the server to pair, where LINK is the link received from spot pair 
 called on the server. Once paired, Spot adds it to the host list, so you
 can use -S to reach it by name. You can change the host list label with
 --name or spot hosts edit later.
