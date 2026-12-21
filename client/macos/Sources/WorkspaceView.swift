@@ -55,6 +55,7 @@ struct WorkspaceView: View {
         return VStack(spacing: 0) {
             if showsToolbar && toolbarPlacement == .above { toolbar }
             workspaceBody
+                .padding(.top, showsToolbar && toolbarPlacement == .above ? 2 : 0)
             if showsToolbar && toolbarPlacement == .below { toolbar }
         }
         .frame(minWidth: isQuickTerminal ? 180 : 640, minHeight: isQuickTerminal ? 100 : 420)
@@ -452,9 +453,9 @@ struct WorkspaceView: View {
             if !workspace.sidebar {
                 ScrollView(.horizontal) {
                     HStack(spacing: 0) {
-                        ForEach(workspace.tabs) { tab in tabButton(tab, width: 240, inline: true) }
+                        ForEach(workspace.tabs) { tab in tabButton(tab, width: 242, inline: true) }
                     }
-                    .background(.primary.opacity(0.04), in: Capsule())
+                    .background(.primary.opacity(0.05), in: Capsule())
                 }
                 .scrollIndicators(.hidden)
                 .accessibilityElement(children: .contain)
@@ -938,7 +939,7 @@ struct WorkspaceView: View {
                     }
                     .padding(.leading, titleInset)
                     .padding(.trailing, 9)
-                    .frame(height: (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact" ? 18 : 24)
+                    .frame(height: Self.paneHeaderHeight(compact: (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact"))
                     .contentShape(Rectangle())
                     .onTapGesture { workspace.focus(pane.id) }
                     .contextMenu {
@@ -1008,10 +1009,12 @@ struct WorkspaceView: View {
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(.primary.opacity(focused ? 0.11 : 0.07), lineWidth: 0.8)
+                .strokeBorder(.primary.opacity(focused ? 0.16 : 0.07), lineWidth: 0.8)
                 .allowsHitTesting(false)
         }
     }
+
+    static func paneHeaderHeight(compact: Bool) -> CGFloat { compact ? 18 : 28 }
 
     private struct PaneHeader<Content: View>: View {
         @ObservedObject var pane: TerminalPane
