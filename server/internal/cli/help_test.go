@@ -18,6 +18,23 @@ func TestPairingApprovalPrompt(t *testing.T) {
 	}
 }
 
+func TestNetworkingGlobalFlags(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		want string
+	}{
+		{"always", "\x1b[1mUsage:\x1b[0m"},
+		{"never", "\nUsage:\n"},
+	} {
+		var stdout bytes.Buffer
+		app := App{IO: IO{Stdout: &stdout}}
+		err := app.Run(t.Context(), "spot", []string{"-vv", "--color", tc.mode, "pair", "--help"})
+		if err != nil || !strings.Contains(stdout.String(), tc.want) {
+			t.Fatalf("%s: %v, stdout %q", tc.mode, err, stdout.String())
+		}
+	}
+}
+
 func TestPairingActionDevice(t *testing.T) {
 	status := server.ServerPairingStatus{
 		Request: server.ServerPairingRequest{DeviceID: "pending", Name: "workspace", Code: "123 456"},

@@ -15,6 +15,9 @@ import (
 func (t *endpoint) renderHelp(cmd *cobra.Command) {
 	out := cmd.OutOrStdout()
 	if help := networkHelp[cmd.CommandPath()]; help != "" {
+		if colorEnabled(t.color, t.env, out) {
+			help = colorNetworkHelp(help)
+		}
 		fmt.Fprintln(out, help)
 		return
 	}

@@ -23,7 +23,7 @@ func NewRoot() *cobra.Command {
 }
 
 func (a *App) newRootCommand() *cobra.Command {
-	target := endpoint{autostartEnabled: true}
+	target := endpoint{autostartEnabled: true, color: "auto", env: a.WorldEnv}
 	root := &cobra.Command{Use: "spot", Short: "The multiplexer for all work.", SilenceUsage: true, SilenceErrors: true, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
 	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) { target.renderHelp(cmd) })
 	root.PersistentFlags().StringVarP(&target.server, "server", "S", "", "control server URL")
@@ -31,6 +31,8 @@ func (a *App) newRootCommand() *cobra.Command {
 	_ = root.RegisterFlagCompletionFunc("client", target.completeClient)
 	root.PersistentFlags().DurationVar(&target.timeout, "timeout", 10*time.Second, "request timeout")
 	root.PersistentFlags().BoolVar(&target.autostartEnabled, "autostart", true, "allow starting a missing local server")
+	root.PersistentFlags().Var(&target.color, "color", "set color `WHEN` to auto, always, or never")
+	root.PersistentFlags().CountP("verbose", "v", "increase diagnostic verbosity (repeatable)")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { a.resolveAutostart(cmd, &target) }
 	clients := target.newClientCommand()
 	hosts := target.newHostsCommand()

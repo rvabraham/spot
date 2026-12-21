@@ -86,7 +86,8 @@ func (a *App) Run(ctx context.Context, program string, args []string) error {
 	root.SetArgs(append([]string{}, ProgramArgs(program, args)...))
 	cmd, err := root.ExecuteContextC(ctx)
 	if cmd != nil && networkHelp[cmd.CommandPath()] != "" && err != nil {
-		return renderNetworkCommandError(cmd, err)
+		mode := ColorMode(cmd.Flag("color").Value.String())
+		return renderNetworkCommandError(cmd, err, colorEnabled(mode, a.WorldEnv, cmd.ErrOrStderr()))
 	}
 	return err
 }

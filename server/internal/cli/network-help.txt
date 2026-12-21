@@ -21,6 +21,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot server tailscale on
 Serve the API over the tailnet.
 
@@ -64,6 +66,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot server tailscale off
 Stop serving the API over the tailnet.
 
@@ -84,6 +88,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot server tailscale login
 Request a sign-in link for the enabled Tailscale node. Tailscale can take a few seconds to produce
 the link. If none is shown, run the command again or check 'spot server status'.
@@ -101,6 +107,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot server tailscale logout
 Sign out of the enabled Tailscale node and stop tailnet serving. The next 'on' must sign in again.
 If already off, this leaves the saved login unchanged.
@@ -118,6 +126,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot server tailscale rename
 Rename the enabled Tailscale node without restarting or signing in again. NAME must be one DNS label
 of 1 to 63 ASCII letters, digits, or hyphens, with no leading or trailing hyphen. The new DNS name
@@ -136,6 +146,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot server tailscale pair
 Show the server's tailnet address as a QR code to scan with Spot on another device.
 
@@ -155,6 +167,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot pair
 Pair a device so it can reach a server magically.
 
@@ -199,6 +213,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot pair list
 List the devices paired with this server and pairing status.
 
@@ -223,6 +239,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot pair remove
 Unpair a device, so that it can no longer reach this server.
 
@@ -245,6 +263,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot pair confirm
 Accept a device waiting to pair.
 
@@ -265,6 +285,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot pair reject
 Deny a device waiting to pair.
 
@@ -285,6 +307,8 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)
 @@@ spot pair close
 Stop the pairing link from working.
 
@@ -308,3 +332,5 @@ Global options:
   -C, --client CLIENT     act on client CLIENT, given as a label or ID
       --autostart         start a missing local server (default true)
       --timeout DURATION  limit each connection and nonstreaming request to DURATION (default 10s)
+      --color WHEN        set color WHEN to auto, always, or never (default auto)
+  -v, --verbose count     increase diagnostic verbosity (repeatable)

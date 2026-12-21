@@ -60,7 +60,11 @@ func newServerRunCommand() *cobra.Command {
 			}
 			opts.listeners.tailnet.AuthKey = key
 		}
-		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, opts.level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty)
+		level := opts.level
+		if verbose, _ := cmd.Flags().GetCount("verbose"); verbose > 0 && !cmd.Flags().Changed("log-level") {
+			level = "debug"
+		}
+		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty)
 	}}
 	addServerRunFlags(cmd, &opts.listen, &opts.stateDir, &opts.restore, &opts.format, &opts.level)
 	socketModeFlag(cmd, &opts.mode)

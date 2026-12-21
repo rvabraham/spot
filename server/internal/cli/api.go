@@ -24,6 +24,8 @@ type endpoint struct {
 	timeout          time.Duration
 	autostartEnabled bool
 	autostartWarning string
+	color            ColorMode
+	env              colorEnvironment
 }
 
 func (t *endpoint) url(path string) (*url.URL, error) {
