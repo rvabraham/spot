@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,7 +61,8 @@ func TestDarwinServerStatusUsesDefaultSocket(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	if err := app.Run(ctx, "spot", args); err != nil || !strings.Contains(out.String(), "endpoint: unix://"+socket) {
+	endpoint := (&url.URL{Scheme: "unix", Path: socket}).String()
+	if err := app.Run(ctx, "spot", args); err != nil || !strings.Contains(out.String(), "endpoint: "+endpoint) {
 		t.Fatalf("status with an existing default server: %v, %q", err, out.String())
 	}
 }

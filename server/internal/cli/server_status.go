@@ -99,6 +99,9 @@ func (t *endpoint) serverStatus(cmd *cobra.Command, asJSON bool) error {
 func (t *endpoint) readServerStatus(cmd *cobra.Command) (json.RawMessage, error) {
 	raw, err := t.callAPIMethod(cmd, "", "server.status", nil)
 	if runtime.GOOS == "darwin" && macOSServerNotRunning(err) {
+		if !t.autostart() {
+			return nil, t.autostartError(err)
+		}
 		return nil, fmt.Errorf("Error: spot server is not running\nconnecting to Spot server %s: %w", t.server, err)
 	}
 	if missingServerSocket(err) {
