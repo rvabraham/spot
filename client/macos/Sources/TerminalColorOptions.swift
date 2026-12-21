@@ -5,6 +5,7 @@ struct TerminalColorOptions {
     var displayP3 = false
     var minimumContrast = false
     var textPalette: [UInt32] = []
+    var textOpacity: Float = 1
 
     var colorSpace: CGColorSpace? {
         CGColorSpace(name: displayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB)
