@@ -90,8 +90,17 @@ func (t *endpoint) statusUserUnitError(err error) error {
 	return err
 }
 
-// ? The fixture passes through the status body without native principal and log annotations.
 func renderServerStatusJSON(out io.Writer, raw json.RawMessage) error {
+	if runtime.GOOS == "darwin" {
+		var status map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return err
+		}
+		delete(status, "config")
+		delete(status, "pairing")
+		delete(status, "terminal_snapshots")
+		return json.NewEncoder(out).Encode(status)
+	}
 	return renderAPIJSON(out, raw, false)
 }
 

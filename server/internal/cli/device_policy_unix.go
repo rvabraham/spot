@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package cli
 
 import (
@@ -5,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -16,7 +19,7 @@ func readPolicyFile(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("the device policy must be a regular file, not a symbolic link")
 	}
-	dir, err := os.Lstat("/etc/spot")
+	dir, err := os.Lstat(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}

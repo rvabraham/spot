@@ -7,10 +7,16 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 )
 
-const devicePolicyPath = "/etc/spot/device-policy.jsonc"
+var devicePolicyPath = func() string {
+	if runtime.GOOS == "darwin" {
+		return "/Library/Application Support/spot/device-policy.jsonc"
+	}
+	return "/etc/spot/device-policy.jsonc"
+}()
 
 type policyDecision struct {
 	Allowed bool   `json:"allowed"`

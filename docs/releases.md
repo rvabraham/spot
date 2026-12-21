@@ -96,14 +96,31 @@ for the Preview server lifecycle.
   Support/spot`. The Stable helper started a detached process without that
   job when invoked directly from the terminal; the Stable app did use launchd.
   Spot now defaults to API revision 57; native terminal snapshots require a
-  Ghostty-enabled build.
+  Ghostty-enabled build. Rex Preview writes snapshots on disk but did not
+  report a snapshot field in `server status --json`. The macOS Spot CLI
+  also omits it, without changing the snapshot implementation. The
+  unmanaged device-policy report matches Rex; Spot reads its system policy
+  file at `/Library/Application Support/spot/device-policy.jsonc`. Rex also
+  reports a configuration-profile store, which Spot does not yet support.
 - On both Rex helpers, local `server install --user --json` and
   `server uninstall --json` exit 1 without JSON or changes, and direct
   users to `server start`. Spot does the same. It does not install a job
-  that loads on login or boot. Logout and reboot were not tested.
+  that loads on login or boot. A real logout removed both temporary jobs,
+  both processes and both sockets. After reboot and automatic login on the
+  test host, the Rex app was already open and had started a new Preview
+  server; Spot remained stopped until an explicit CLI start. No separate
+  login between logout and reboot was observed.
 - Like Rex's cask, `spot-app` links the bundled CLI, generates completions
   and does not install a server service. It replaces the old Spot formula;
-  the Homebrew formula named `rex` is a different project.
+  the Homebrew formula named `rex` is a different project. A local,
+  ad-hoc-signed DMG with the expected nested Spot helper verified the app
+  placement and CLI link. Gatekeeper rejected the fixture and Homebrew's
+  completion subprocesses were terminated. Rex's notarized cask installed
+  and generated Bash, Fish and Zsh completions. Regular uninstall unloaded
+  both jobs and removed their apps and CLI links. Zap was only dry-run to
+  preserve application state. Test Spot end to end with a Developer ID-signed and
+  notarized app DMG; the local DMG was a packaging fixture, not the GUI
+  client.
 - The Rex app requires a signed Sparkle feed and verifies archives before
   extraction. Both official feed signatures and their latest downloaded
   DMG enclosures verified with the app's public key. No Spot app archive
@@ -149,8 +166,10 @@ enabled and stage the new app's bundled helper on relaunch without
 restarting a compatible running server. When the bundled channel is
 selected, activate the staged helper on the next server restart, not
 merely because the app was replaced. Retain the
-previous known-good helper until the replacement is healthy. Rex's app
-contains a fallback message for a downloaded helper that cannot start,
-but the verifier did not observe automatic rollback or the atomic
-replacement order. This branch does
-not change the app.
+previous known-good helper until the replacement is healthy. With the
+updated `Current` helper made non-executable, Rex showed **Rex Server
+Failed** and offered **Start Again** and **Open Diagnostics…**. It did not
+switch to the retained helper. Restoring execute permission let **Start
+Again** start the same Preview version. This was a failed start after a
+completed update; fallback during an update and the atomic replacement
+order remain unverified. This branch does not change the app.

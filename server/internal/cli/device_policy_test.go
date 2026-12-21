@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -51,5 +52,22 @@ func TestDevicePolicyFailsClosed(t *testing.T) {
 	absent := parseDevicePolicy(nil, os.ErrNotExist)
 	if absent.Managed || !absent.Anonymous.Allowed || !absent.Origins.Any {
 		t.Fatalf("absent policy restricted features: %+v", absent)
+	}
+}
+
+func TestMacOSDevicePolicyStatus(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS device policy")
+	}
+	const path = "/Library/Application Support/spot/device-policy.jsonc"
+	absent := parseDevicePolicy(nil, os.ErrNotExist)
+	if got := absent.serverReport(); got.Managed || len(got.Stores) != 0 || !got.Anonymous.Allowed {
+		t.Fatalf("unexpected unmanaged status: %+v", got)
+	}
+	managed := parseDevicePolicy([]byte(`{"version":1,"allow_anonymous":false}`), nil)
+	got := managed.serverReport()
+	if !got.Managed || got.Anonymous.Allowed || got.Anonymous.Store != path ||
+		len(got.Stores) != 1 || got.Stores[0].State != "valid" || got.Stores[0].Policy != nil {
+		t.Fatalf("unexpected managed status: %+v", got)
 	}
 }
