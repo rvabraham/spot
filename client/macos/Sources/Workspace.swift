@@ -149,6 +149,8 @@ final class Workspace: ObservableObject {
     @Published var activityPane: String?
     @Published private(set) var activity: [TerminalActivity] = []
     @Published var rename: WorkspaceRename?
+    @Published var remoteHostEditor: RemoteHosts.Draft?
+    let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
     private var modifying = false
@@ -158,7 +160,8 @@ final class Workspace: ObservableObject {
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
     var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
 
-    init(bundle: Bundle = .main) {
+    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts()) {
+        self.remoteHosts = remoteHosts
         runtime = Runtime(bundle: bundle)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in

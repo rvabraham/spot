@@ -33,6 +33,9 @@ struct WorkspaceView: View {
             SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
                               select: workspace.switchSession, create: workspace.newSession)
         }
+        .sheet(item: $workspace.remoteHostEditor) { draft in
+            RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
+        }
         .alert(workspace.rename?.target.title ?? "", isPresented: Binding(
             get: { workspace.rename != nil },
             set: { if !$0 { workspace.rename = nil } }
@@ -97,10 +100,34 @@ struct WorkspaceView: View {
             Text("Local").font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 9).padding(.top, 6)
             ForEach(workspace.tabs) { tab in tabButton(tab, width: 168) }
+            RemoteHostRows(hosts: workspace.remoteHosts, edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
             Spacer()
         }
         .frame(width: 178)
         .accessibilityLabel("Sidebar")
+    }
+
+    private struct RemoteHostRows: View {
+        @ObservedObject var hosts: RemoteHosts
+        let edit: (SSHRemoteHost?) -> Void
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(hosts.hosts) { host in
+                    Button { edit(host) } label: {
+                        Label(host.title, systemImage: "globe")
+                    }
+                    .help(host.address.absoluteString)
+                    .accessibilityLabel("Edit \(host.title)")
+                }
+                Button { edit(nil) } label: {
+                    Label("Add Remote Host…", systemImage: "plus")
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            .padding(.horizontal, 9)
+        }
     }
 
     private func tabButton(_ tab: WorkspaceTab, width: CGFloat) -> some View {

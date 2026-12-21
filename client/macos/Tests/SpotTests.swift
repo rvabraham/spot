@@ -194,6 +194,37 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testAddRemoteHostActionAndEditPersistSSHHost() throws {
+        let suite = "SpotRemoteHostTest.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        let workspace = Workspace(remoteHosts: hosts)
+        XCTAssertTrue(workspace.perform("client.host.add"))
+        var draft = try XCTUnwrap(workspace.remoteHostEditor)
+        XCTAssertTrue(draft.isNew)
+        draft.address = "ssh://test:must-not-save@localhost:2222"
+        XCTAssertThrowsError(try hosts.save(draft))
+        XCTAssertTrue(hosts.hosts.isEmpty)
+        draft.address = "ssh://test@localhost:2222"
+        try hosts.save(draft)
+        let host = try XCTUnwrap(hosts.hosts.first)
+        XCTAssertEqual(host.title, "test@localhost")
+        XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, [host])
+
+        draft = RemoteHosts.Draft(host)
+        XCTAssertFalse(draft.isNew)
+        draft.address = "ssh://test@localhost:2223"
+        draft.name = "Loopback"
+        try hosts.save(draft)
+        let edited = try XCTUnwrap(RemoteHosts(defaults: defaults).hosts.first)
+        XCTAssertEqual(edited.id, host.id)
+        XCTAssertEqual(edited.title, "Loopback")
+        XCTAssertEqual(edited.address.port, 2223)
+        XCTAssertEqual(hosts.hosts.count, 1)
+    }
+
+    @MainActor
     func testPaletteRenamesSessionTabAndPaneOnPrivateServer() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

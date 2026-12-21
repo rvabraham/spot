@@ -69,7 +69,7 @@ extension Workspace {
              "client.setting.interface.splits_focus.focus_follows_mouse",
              "client.setting.notifications.activity.tab_activity", "client.setting.notifications.activity.idle_in_activity":
             return openSettings != nil
-        case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle",
+        case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
              "client.window.fullscreen.toggle":
             return true
@@ -115,6 +115,7 @@ extension Workspace {
         case "session.next": cycleSession(1)
         case "session.previous": cycleSession(-1)
         case "client.palette.toggle": palette.toggle(); return true
+        case "client.host.add": remoteHostEditor = RemoteHosts.Draft()
         case "client.settings": openSettings?(.general)
         case "client.setting.interface.appearance.scheme": openSettings?(.appearance)
         case "client.setting.terminal.typography.size": openSettings?(.fontSize)
