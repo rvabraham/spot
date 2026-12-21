@@ -237,12 +237,20 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 			return cmd.Context().Err()
 		case answer := <-input:
 			if strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes") {
-				return t.pairAction(cmd, "confirm", status.Request.DeviceID, false)
+				if err := t.pairAction(cmd, "confirm", status.Request.DeviceID, false); err != nil {
+					return err
+				}
+				return writePairingFollowup(cmd.OutOrStdout(), t.pairInvocation(cmd))
 			}
 			return t.pairAction(cmd, "reject", status.Request.DeviceID, false)
 		}
 	}
 	return nil
+}
+
+func writePairingFollowup(out io.Writer, invocation string) error {
+	_, err := fmt.Fprintf(out, "See paired devices with '%s pair list', and unpair one with '%s pair remove DEVICE'.\n", invocation, invocation)
+	return err
 }
 
 func writePairingInterrupted(out io.Writer) error {

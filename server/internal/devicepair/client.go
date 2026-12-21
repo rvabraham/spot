@@ -115,10 +115,8 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 	}
 	client, closeClient := p.HTTPClient()
 	defer closeClient()
-	device, _ := os.Hostname()
-	if device == "" {
-		device = "spot"
-	}
+	hostname, _ := os.Hostname()
+	device := pairingDeviceName(hostname)
 	payload, _ := json.Marshal(joinInput{Token: token, Name: device})
 	first, err := exchangePair(ctx, client, http.MethodPost, payload)
 	if err != nil {
@@ -175,6 +173,14 @@ poll:
 		return Peer{}, err
 	}
 	return p, nil
+}
+
+func pairingDeviceName(hostname string) string {
+	name, _, _ := strings.Cut(hostname, ".")
+	if name == "" {
+		return "spot"
+	}
+	return name
 }
 
 func exchangePair(ctx context.Context, client *http.Client, method string, body []byte) (joinResult, error) {

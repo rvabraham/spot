@@ -19,6 +19,15 @@ func TestPairingApprovalPrompt(t *testing.T) {
 	}
 }
 
+func TestPairingFollowup(t *testing.T) {
+	var out bytes.Buffer
+	const invocation = "spot -S unix:///tmp/server.sock"
+	const want = "See paired devices with 'spot -S unix:///tmp/server.sock pair list', and unpair one with 'spot -S unix:///tmp/server.sock pair remove DEVICE'.\n"
+	if err := writePairingFollowup(&out, invocation); err != nil || out.String() != want {
+		t.Fatalf("follow-up: %q (%v)", out.String(), err)
+	}
+}
+
 func TestInteractivePairInvite(t *testing.T) {
 	var out bytes.Buffer
 	invite := server.ServerPairingOpenOutput{

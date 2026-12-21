@@ -13,6 +13,14 @@ import (
 	"tailscale.com/types/key"
 )
 
+func TestPairingDeviceName(t *testing.T) {
+	for host, want := range map[string]string{"laptop.example.com": "laptop", "laptop": "laptop", "": "spot"} {
+		if got := pairingDeviceName(host); got != want {
+			t.Errorf("pairingDeviceName(%q) = %q, want %q", host, got, want)
+		}
+	}
+}
+
 func TestRelayCacheRead(t *testing.T) {
 	dir := t.TempDir()
 	valid := relayEntry{ID: 1002, Name: "fixture", Host: "relay.example", State: "active"}
