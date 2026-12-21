@@ -4689,6 +4689,36 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testDefaultShortcutsChangeFontAndToggleSessionActivity() throws {
+        let workspace = Workspace()
+        let suite = "SpotTests.TerminalShortcuts.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        func press(_ text: String, code: UInt16, flags: NSEvent.ModifierFlags = .command) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: preferences)
+        }
+        workspace.fontSize = 16
+        XCTAssertFalse(try press("=", code: 24, flags: []))
+        XCTAssertEqual(workspace.fontSize, 16)
+        XCTAssertTrue(try press("=", code: 24))
+        XCTAssertEqual(workspace.fontSize, 17)
+        XCTAssertTrue(try press("=", code: 24, flags: [.command, .shift]))
+        XCTAssertEqual(workspace.fontSize, 18)
+        XCTAssertTrue(try press("-", code: 27))
+        XCTAssertEqual(workspace.fontSize, 17)
+        XCTAssertTrue(try press("0", code: 29))
+        XCTAssertEqual(workspace.fontSize, 12)
+        XCTAssertTrue(try press(".", code: 47))
+        XCTAssertTrue(workspace.sessionPicker)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
+        XCTAssertTrue(try press(".", code: 47))
+        XCTAssertFalse(workspace.sessionPicker)
+    }
+
+    @MainActor
     func testPaletteScrollActionsMoveTheTerminalViewport() throws {
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
@@ -4726,6 +4756,24 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertTrue(workspace.perform("client.scroll.bottom"))
         XCTAssertEqual(text(), bottom)
         creditPaletteEffects("client.scroll.page_up", "client.scroll.page_down", "client.scroll.top", "client.scroll.bottom")
+        let suite = "SpotTests.ScrollShortcuts.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        func press(_ code: UInt16, _ scalar: UInt32) throws -> Bool {
+            let characters = String(try XCTUnwrap(UnicodeScalar(scalar)))
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: preferences)
+        }
+        XCTAssertTrue(try press(116, 0xF72C))
+        XCTAssertEqual(text(), previous)
+        XCTAssertTrue(try press(121, 0xF72D))
+        XCTAssertEqual(text(), bottom)
+        XCTAssertTrue(try press(115, 0xF729))
+        XCTAssertTrue(text().contains("SCROLL_ROW_001"))
+        XCTAssertTrue(try press(119, 0xF72B))
+        XCTAssertEqual(text(), bottom)
         XCTAssertFalse(workspace.perform("client.scroll.lines", value: "-2.5"))
         XCTAssertTrue(workspace.perform("client.scroll.lines", value: "-2"))
         XCTAssertFalse(text().contains("SCROLL_ROW_120"))
