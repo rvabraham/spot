@@ -430,9 +430,13 @@ final class Workspace: ObservableObject {
     }
 
     func newSession() {
+        newSession(label: nil)
+    }
+
+    func newSession(label: String?) {
         guard currentSession != nil, !modifying else { return }
         modifying = true
-        update(taking: { try $0.newSession() }, finish: { [weak self] in self?.show($0) })
+        update(taking: { try $0.newSession(label: label) }, finish: { [weak self] in self?.show($0) })
     }
 
     var canCloseSession: Bool { currentSession != nil && !modifying && reconnectingHost == nil }
@@ -1244,7 +1248,7 @@ final class Workspace: ObservableObject {
             return LocalServerStatus(pid: pid, apiRevision: revision)
         }
 
-        func newSession(retrySelected: Bool = false,
+        func newSession(retrySelected: Bool = false, label: String? = nil,
                         onEvent: @escaping (ControlConnection.Object) -> Void = { _ in }) throws -> OpenedSession {
             if control == nil {
                 if let serverRoot, let versions {
@@ -1258,7 +1262,7 @@ final class Workspace: ObservableObject {
                     self.server = server
                 }
             }
-            return try createSession()
+            return try createSession(label: label)
         }
 
         func windowSource() -> (server: LocalSpotServer?, remote: SSHRemoteTransport?, localSession: String) {
@@ -1292,9 +1296,11 @@ final class Workspace: ObservableObject {
             }
         }
 
-        private func createSession() throws -> OpenedSession {
+        private func createSession(label: String? = nil) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
-            let result = try control.request("session.create", ["initial_windows": [["layout": Workspace.shell]]])
+            var arguments: [String: Any] = ["initial_windows": [["layout": Workspace.shell]]]
+            if let label { arguments["label"] = label }
+            let result = try control.request("session.create", arguments)
             guard let id = result["session_id"] as? String else { throw SpotError.message("Missing session ID") }
             return try attach(id)
         }

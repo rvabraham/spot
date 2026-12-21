@@ -824,74 +824,115 @@ struct SessionPickerView: View {
         CGRect(x: window.minX + 82, y: window.maxY - 43 - 377, width: 194, height: 377)
     }
 
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var matches: [WorkspaceSession] {
-        workspace.sessions.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
+        workspace.sessions.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Filter Sessions", text: $search)
-                    .textFieldStyle(.plain)
+                    .frame(width: 17)
+                TextEditor(text: $search)
+                    .scrollContentBackground(.hidden)
+                    .contentMargins(0, for: .scrollContent)
+                    .frame(height: 16)
+                    .overlay(alignment: .leading) {
+                        if search.isEmpty {
+                            Text("Filter or create…").foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityLabel("Session Filter")
                     .focused($searchFocused)
-                    .onSubmit { if let session = matches.first { workspace.switchSession(session.id) } }
+                    .onKeyPress(.return) {
+                        if let session = matches.first { workspace.switchSession(session.id) }
+                        else if !query.isEmpty { workspace.newSession(label: query) }
+                        return .handled
+                    }
             }
             .padding(.horizontal, 9)
-            .frame(height: 28)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(matches) { session in
-                        Button { workspace.switchSession(session.id) } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "rectangle.on.rectangle").foregroundStyle(.secondary)
-                                Text(session.title).lineLimit(1)
-                                Spacer(minLength: 0)
-                                if workspace.currentSession == session.id { Image(systemName: "checkmark") }
-                            }
-                            .padding(.horizontal, 9)
-                            .frame(height: 28)
-                            .background(.primary.opacity(workspace.currentSession == session.id ? 0.10 : 0),
-                                        in: RoundedRectangle(cornerRadius: 6))
-                            .contentShape(Rectangle())
+            .frame(height: 30)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(matches) { session in
+                            sessionRow(session).id(session.id)
                         }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button("New Tab in Session") { workspace.newTab(in: session.id) }
-                            Divider()
-                            Button("Rename Session…", systemImage: "pencil") { workspace.renameSession(session) }
-                            Button("Copy Session Link") {
-                                guard let url = WorkspaceSessionLink.url(for: session.id) else { return }
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                            }
-                            .disabled(workspace.currentRemoteHost != nil || WorkspaceSessionLink.url(for: session.id) == nil)
-                            Divider()
-                            Button("Move Session Up") { workspace.moveSession(session.id, by: -1) }
-                                .disabled(workspace.sessions.first?.id == session.id)
-                            Button("Move Session Down") { workspace.moveSession(session.id, by: 1) }
-                                .disabled(workspace.sessions.last?.id == session.id)
-                            Divider()
-                            Button("Close Session") { workspace.closeSession(id: session.id) }
-                                .disabled(!workspace.canCloseSession)
-                        }
-                        .accessibilityAddTraits(workspace.currentSession == session.id ? .isSelected : [])
                     }
+                }
+                .onAppear {
+                    if let current = workspace.currentSession { scroll.scrollTo(current) }
                 }
             }
             Divider()
-            Button("New Session", systemImage: "plus", action: workspace.newSession)
+            Button("New Session", systemImage: "rectangle.on.rectangle.badge.plus", action: workspace.newSession)
                 .buttonStyle(.plain)
                 .padding(.horizontal, 9)
                 .frame(height: 26)
+            Divider()
+            Button("Add Remote Host…", systemImage: "network") {
+                workspace.sessionPicker = false
+                workspace.perform("client.host.add")
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 9)
+            .frame(height: 26)
         }
         .font(.system(size: 12))
         .padding(5)
         .frame(width: 194, height: 377)
         .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.97), in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
-        .onAppear { searchFocused = true }
+        .defaultFocus($searchFocused, true)
+        .onAppear {
+            DispatchQueue.main.async { searchFocused = true }
+        }
+    }
+
+    private func sessionRow(_ session: WorkspaceSession) -> some View {
+        let selected = workspace.currentSession == session.id
+        return Button { workspace.switchSession(session.id) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark")
+                    .opacity(selected ? 1 : 0)
+                    .frame(width: 14)
+                    .accessibilityHidden(true)
+                Text(session.title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("New Tab in Session") { workspace.newTab(in: session.id) }
+            Divider()
+            Button("Rename Session…", systemImage: "pencil") { workspace.renameSession(session) }
+            Button("Copy Session Link") {
+                guard let url = WorkspaceSessionLink.url(for: session.id) else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            }
+            .disabled(workspace.currentRemoteHost != nil || WorkspaceSessionLink.url(for: session.id) == nil)
+            Divider()
+            Button("Move Session Up") { workspace.moveSession(session.id, by: -1) }
+                .disabled(workspace.sessions.first?.id == session.id)
+            Button("Move Session Down") { workspace.moveSession(session.id, by: 1) }
+                .disabled(workspace.sessions.last?.id == session.id)
+            Divider()
+            Button("Close Session") { workspace.closeSession(id: session.id) }
+                .disabled(!workspace.canCloseSession)
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
