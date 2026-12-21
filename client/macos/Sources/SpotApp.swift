@@ -30,8 +30,7 @@ struct SpotApp: App {
     }
 
     private func menuAction(_ title: String, _ action: String) -> some View {
-        Button(title) { activeWorkspace.perform(action) }
-            .disabled(!activeWorkspace.supports(action))
+        WorkspaceMenuAction(title: title, action: action, workspace: activeWorkspace)
     }
 
     var body: some Scene {
@@ -166,6 +165,17 @@ struct SpotApp: App {
                 target.openNewWindow = { openWindow(id: "additional-workspace") }
             }
             .onChange(of: fontSize) { _, size in target.fontSize = size }
+    }
+}
+
+private struct WorkspaceMenuAction: View {
+    let title: String
+    let action: String
+    @ObservedObject var workspace: Workspace
+
+    var body: some View {
+        Button(title) { workspace.perform(action) }
+            .disabled(!workspace.supports(action))
     }
 }
 
