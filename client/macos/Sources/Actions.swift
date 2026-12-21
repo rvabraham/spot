@@ -834,6 +834,37 @@ private struct PalettePreference {
         cycle(key, choices, values: Dictionary(uniqueKeysWithValues: choices.map { ($0, $0) }))
     }
 
+    private static func activityStatus(_ event: ActivityNotificationEvent) -> Self {
+        Self(assign: { text, defaults in
+            if let enabled = Bool(text) {
+                defaults.set(enabled, forKey: event.enabledKey)
+                return true
+            }
+            let arguments = text.split { $0.isWhitespace || $0 == "," }
+            guard !arguments.isEmpty else { return false }
+            let boolKeys = Dictionary(uniqueKeysWithValues: [("value", event.enabledKey)] +
+                ActivityNotificationChannel.allCases.map { ($0.argument, event.key($0)) })
+            var updates: [String: Any] = [:]
+            for argument in arguments {
+                let parts = argument.split(separator: "=", omittingEmptySubsequences: false)
+                guard parts.count == 2 else { return false }
+                let name = String(parts[0])
+                let value = String(parts[1])
+                if name == "sound_name", let sound = ActivitySoundName(rawValue: value), updates[event.soundNameKey] == nil {
+                    updates[event.soundNameKey] = sound.rawValue
+                } else if let key = boolKeys[name], let enabled = Bool(value), updates[key] == nil {
+                    updates[key] = enabled
+                } else {
+                    return false
+                }
+            }
+            for (key, value) in updates { defaults.set(value, forKey: key) }
+            return true
+        }) { defaults in
+            defaults.set(!event.isEnabled(defaults: defaults), forKey: event.enabledKey)
+        }
+    }
+
     static let actions: [String: Self] = [
         "client.setting.notifications.overview.position": Self(assign: { value, defaults in
             guard let position = NoticePosition.allCases.first(where: {
@@ -857,14 +888,10 @@ private struct PalettePreference {
             toggle(WorkspacePreference.showsTabActivity, initial: WorkspacePreference.showsTabActivityDefault),
         "client.setting.notifications.activity.idle_in_activity":
             toggle(WorkspacePreference.showsIdleActivity, initial: WorkspacePreference.showsIdleActivityDefault),
-        "client.setting.notifications.activity.status_working":
-            toggle(ActivityNotificationEvent.working.enabledKey, initial: true, acceptsValue: true),
-        "client.setting.notifications.activity.status_blocked":
-            toggle(ActivityNotificationEvent.blocked.enabledKey, initial: true, acceptsValue: true),
-        "client.setting.notifications.activity.status_error":
-            toggle(ActivityNotificationEvent.error.enabledKey, initial: true, acceptsValue: true),
-        "client.setting.notifications.activity.status_done":
-            toggle(ActivityNotificationEvent.done.enabledKey, initial: true, acceptsValue: true),
+        "client.setting.notifications.activity.status_working": activityStatus(.working),
+        "client.setting.notifications.activity.status_blocked": activityStatus(.blocked),
+        "client.setting.notifications.activity.status_error": activityStatus(.error),
+        "client.setting.notifications.activity.status_done": activityStatus(.done),
         "client.setting.interface.appearance.scheme": cycle("Workspace.appearance", SpotAppearance.allCases.map(\.rawValue)),
         "client.setting.interface.animation.style":
             select(WorkspacePreference.animationStyle, WorkspaceAnimationStyle.allCases.map(\.rawValue)),

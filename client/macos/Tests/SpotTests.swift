@@ -4435,6 +4435,67 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPaletteActivityStatusArgumentsAreAtomicAndScoped() throws {
+        let suite = "SpotTests.ActivityChannels.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        for event in ActivityNotificationEvent.allCases {
+            let action = "client.setting.notifications.activity.status_\(event.rawValue)"
+            XCTAssertTrue(workspace.perform(action, value: "tabs=false notifications=true, dock_badge=true sound=true sound_name=success", preferences: defaults))
+            XCTAssertFalse(event.allows(.tabs, defaults: defaults))
+            XCTAssertTrue(event.allows(.alerts, defaults: defaults))
+            XCTAssertTrue(event.allows(.badge, defaults: defaults))
+            XCTAssertTrue(event.allows(.sound, defaults: defaults))
+            XCTAssertEqual(event.soundName(defaults: defaults), .success)
+            XCTAssertEqual(event.soundName(defaults: defaults)?.systemSound, "Hero")
+            for malformed in ["tabs=true sound_name=unknown", "tabs=true tabs=true", "tabs=true sound=maybe", "tabs=true unknown=false"] {
+                XCTAssertFalse(workspace.perform(action, value: malformed, preferences: defaults), malformed)
+                XCTAssertFalse(event.allows(.tabs, defaults: defaults))
+            }
+            XCTAssertTrue(workspace.perform(action, value: "value=false", preferences: defaults))
+            XCTAssertFalse(event.allows(.sound, defaults: defaults))
+            XCTAssertTrue(workspace.perform(action, value: "value=true", preferences: defaults))
+            XCTAssertTrue(event.allows(.sound, defaults: defaults))
+            XCTAssertFalse(event.allows(.tabs, defaults: defaults))
+        }
+    }
+
+    @MainActor
+    func testWorkingStatusCanDeliverExplicitlyEnabledNotificationAndEffects() throws {
+        let defaults = UserDefaults.standard
+        let event = ActivityNotificationEvent.working
+        let keys = [event.enabledKey, event.key(.alerts), event.key(.badge), NotificationPreference.activityAlerts]
+        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in previous { defaults.set(value, forKey: key) } }
+        defaults.set(true, forKey: NotificationPreference.activityAlerts)
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        XCTAssertTrue(workspace.perform("client.setting.notifications.activity.status_working",
+                                        value: "value=true notifications=true dock_badge=true"))
+        let effects = expectation(description: "Working status delivers effects")
+        workspace.deliverActivityEffects = { status in
+            XCTAssertEqual(status, .working)
+            effects.fulfill()
+        }
+        let alerts = expectation(description: "Working status delivers notification")
+        workspace.deliverTerminalNotification = { tab, notice in
+            XCTAssertEqual(tab, workspace.selection)
+            XCTAssertEqual(notice.title, "Parity")
+            alerts.fulfill()
+        }
+        defer { workspace.deliverTerminalNotification = nil }
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.activePane == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let pane = try XCTUnwrap(workspace.activePane)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]7501;id=build:state=working:title=UGFyaXR5\\007'\r"])
+        wait(for: [effects, alerts], timeout: 8)
+    }
+
+    @MainActor
     func testPaletteActivityStatusEnableMutesChannelsWithoutOverwritingTheirSettings() throws {
         let suite = "SpotTests.ActivityStatus.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -4657,6 +4718,178 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testDefaultSplitAndZoomShortcutsUsePrivatePaneLayout() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        let suite = "SpotTests.SplitShortcuts.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !condition(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(condition())
+        }
+        func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: defaults)
+        }
+        let shifted: NSEvent.ModifierFlags = [.command, .shift]
+        XCTAssertFalse(try press("d", 2, .command))
+        XCTAssertFalse(try press("\r", 36, shifted))
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let original = try XCTUnwrap(workspace.activePane)
+        let splits: [(String, UInt16, NSEvent.ModifierFlags, CGRect)] = [
+            ("d", 2, .command, CGRect(x: 0.5, y: 0, width: 0.5, height: 1)),
+            ("\u{F703}", 124, shifted, CGRect(x: 0.5, y: 0, width: 0.5, height: 1)),
+            ("d", 2, shifted, CGRect(x: 0, y: 0.5, width: 1, height: 0.5)),
+            ("\u{F701}", 125, shifted, CGRect(x: 0, y: 0.5, width: 1, height: 0.5)),
+            ("\u{F702}", 123, shifted, CGRect(x: 0, y: 0, width: 0.5, height: 1)),
+            ("\u{F700}", 126, shifted, CGRect(x: 0, y: 0, width: 1, height: 0.5)),
+            ("\r", 36, .command, CGRect(x: 0, y: 0.5, width: 1, height: 0.5))
+        ]
+        for (text, code, flags, expected) in splits {
+            if code == 36 {
+                XCTAssertTrue(original.resized(["columns": 80, "rows": 48, "cell_width_px": 8, "cell_height_px": 16]))
+            }
+            XCTAssertTrue(try press(text, code, flags))
+            waitFor { workspace.tab?.tree.panes.count == 2 }
+            let split = try XCTUnwrap(workspace.activePane?.id)
+            XCTAssertNotEqual(split, original.id)
+            XCTAssertEqual(workspace.tab?.tree.positions()[split], expected)
+            if code == 36 {
+                XCTAssertTrue(try press("\r", 36, shifted))
+                XCTAssertTrue(workspace.zoom)
+                XCTAssertTrue(try press("\r", 36, shifted))
+                XCTAssertFalse(workspace.zoom)
+            }
+            workspace.closePane(preferences: defaults)
+            waitFor { workspace.tab?.tree.panes.map(\.id) == [original.id] }
+        }
+    }
+
+    @MainActor
+    func testDefaultTabNavigationShortcutsUsePrivateWorkspace() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        let suite = "SpotTests.TabNavigationShortcuts.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("above", forKey: WorkspacePreference.toolbarPlacement)
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !condition(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(condition())
+        }
+        func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: defaults)
+        }
+
+        XCTAssertFalse(try press("t", 17, .command))
+        XCTAssertFalse(try press("\t", 48, .control))
+        workspace.start()
+        waitFor { workspace.selection != nil }
+        let first = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(try press("t", 17, .command))
+        waitFor { workspace.tabs.count == 2 }
+        let second = try XCTUnwrap(workspace.selection)
+        XCTAssertNotEqual(second, first)
+        XCTAssertTrue(try press("\t", 48, .control))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(try press("\t", 48, [.control, .shift]))
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertTrue(try press("]", 30, [.command, .shift]))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(try press("[", 33, [.command, .shift]))
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertTrue(try press("\u{F700}", 126, [.control, .shift]))
+        XCTAssertEqual(workspace.tabs.map(\.id), [second, first])
+        XCTAssertTrue(try press("\u{F701}", 125, [.control, .shift]))
+        XCTAssertEqual(workspace.tabs.map(\.id), [first, second])
+        XCTAssertTrue(try press("w", 13, [.command, .option]))
+        waitFor { workspace.tabs.map(\.id) == [first] }
+    }
+
+    @MainActor
+    func testDefaultNumberShortcutsSelectTabsAndRejectMissingTargets() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        let suite = "SpotTests.TabShortcuts.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func waitForTabs(_ count: Int) throws {
+            let deadline = Date().addingTimeInterval(8)
+            while (workspace.tabs.count != count || workspace.selection == nil), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertNotNil(workspace.selection)
+            _ = try XCTUnwrap(workspace.tabs.indices.contains(count - 1) && workspace.tabs.count == count ? workspace.tabs.last : nil)
+        }
+        func press(_ index: Int, code: UInt16) throws -> Bool {
+            let text = String(index)
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: defaults)
+        }
+        XCTAssertFalse(try press(1, code: 18))
+        workspace.start()
+        try waitForTabs(1)
+        XCTAssertFalse(try press(9, code: 25))
+        for count in 2...9 {
+            workspace.newTab()
+            try waitForTabs(count)
+        }
+        for (offset, code) in ([18, 19, 20, 21, 23, 22, 26, 28, 25] as [UInt16]).enumerated() {
+            let tab = try XCTUnwrap(workspace.tabs.indices.contains(offset) ? workspace.tabs[offset] : nil)
+            XCTAssertTrue(try press(offset + 1, code: code))
+            XCTAssertEqual(workspace.selection, tab.id)
+        }
+    }
+
+    @MainActor
+    func testDefaultShortcutsChangeFontAndToggleSessionActivity() throws {
+        let workspace = Workspace()
+        let suite = "SpotTests.TerminalShortcuts.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        func press(_ text: String, code: UInt16, flags: NSEvent.ModifierFlags = .command) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: preferences)
+        }
+        workspace.fontSize = 16
+        XCTAssertFalse(try press("=", code: 24, flags: []))
+        XCTAssertEqual(workspace.fontSize, 16)
+        XCTAssertTrue(try press("=", code: 24))
+        XCTAssertEqual(workspace.fontSize, 17)
+        XCTAssertTrue(try press("=", code: 24, flags: [.command, .shift]))
+        XCTAssertEqual(workspace.fontSize, 18)
+        XCTAssertTrue(try press("-", code: 27))
+        XCTAssertEqual(workspace.fontSize, 17)
+        XCTAssertTrue(try press("0", code: 29))
+        XCTAssertEqual(workspace.fontSize, 12)
+        XCTAssertTrue(try press(".", code: 47))
+        XCTAssertTrue(workspace.sessionPicker)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
+        XCTAssertTrue(try press(".", code: 47))
+        XCTAssertFalse(workspace.sessionPicker)
+    }
+
+    @MainActor
     func testPaletteScrollActionsMoveTheTerminalViewport() throws {
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
@@ -4694,6 +4927,24 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertTrue(workspace.perform("client.scroll.bottom"))
         XCTAssertEqual(text(), bottom)
         creditPaletteEffects("client.scroll.page_up", "client.scroll.page_down", "client.scroll.top", "client.scroll.bottom")
+        let suite = "SpotTests.ScrollShortcuts.\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        func press(_ code: UInt16, _ scalar: UInt32) throws -> Bool {
+            let characters = String(try XCTUnwrap(UnicodeScalar(scalar)))
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            return workspace.performShortcut(event, preferences: preferences)
+        }
+        XCTAssertTrue(try press(116, 0xF72C))
+        XCTAssertEqual(text(), previous)
+        XCTAssertTrue(try press(121, 0xF72D))
+        XCTAssertEqual(text(), bottom)
+        XCTAssertTrue(try press(115, 0xF729))
+        XCTAssertTrue(text().contains("SCROLL_ROW_001"))
+        XCTAssertTrue(try press(119, 0xF72B))
+        XCTAssertEqual(text(), bottom)
         XCTAssertFalse(workspace.perform("client.scroll.lines", value: "-2.5"))
         XCTAssertTrue(workspace.perform("client.scroll.lines", value: "-2"))
         XCTAssertFalse(text().contains("SCROLL_ROW_120"))
