@@ -1333,7 +1333,8 @@ final class Workspace: ObservableObject {
     }
 
     func terminal(_ method: String, pane: String, args: [String: Any]) {
-        send("com.superlogical.terminal." + method, ["block_id": pane, "args": args])
+        guard let session = currentSession, tabs.contains(where: { $0.panes.contains { $0.id == pane } }) else { return }
+        send("com.superlogical.terminal." + method, ["block_id": pane, "args": args], in: session)
     }
 
     func loadTabHover(_ tab: WorkspaceTab, completion: @escaping ([TabHoverPane]) -> Void) {
@@ -1363,8 +1364,9 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func send(_ method: String, _ args: [String: Any]) {
+    private func send(_ method: String, _ args: [String: Any], in session: String? = nil) {
         worker.async { [weak self, runtime] in
+            guard session == nil || session == runtime.session else { return }
             do { _ = try runtime.request(method, args) }
             catch { DispatchQueue.main.async { self?.failure = error.localizedDescription } }
         }

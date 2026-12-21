@@ -1258,6 +1258,7 @@ final class WorkspaceChromeView: NSVisualEffectView {
     private func updateWindowTitle() {
         guard let window, let windowTitle, window.title != windowTitle else { return }
         window.title = windowTitle
+        NSApp.changeWindowsItem(window, title: windowTitle, filename: false)
     }
 
     private func applyStyle() {
@@ -1535,7 +1536,9 @@ struct ActionPalette: View {
     }
 
     private var commandList: some View {
-        VStack(spacing: 0) {
+        let rows = rows
+        let selectedID = rows.indices.contains(index) ? rows[index].id : nil
+        return VStack(spacing: 0) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search commands…", text: $query)
@@ -1555,7 +1558,8 @@ struct ActionPalette: View {
                             .frame(maxWidth: .infinity).padding(22)
                     } else {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
+                            ForEach(rows, id: \.id) { row in
+                                let selected = row.id == selectedID
                                 Button { activate(row) } label: {
                                     HStack(spacing: 8) {
                                         Text(row.title)
@@ -1567,20 +1571,22 @@ struct ActionPalette: View {
                                         }
                                     }
                                     .padding(.horizontal, 10).frame(height: 28)
-                                    .foregroundStyle(offset == index ? .white : .primary)
-                                    .background(offset == index ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 11))
+                                    .foregroundStyle(selected ? .white : .primary)
+                                    .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 11))
                                     .contentShape(Rectangle())
                                 }
-                                .id(offset)
+                                .id(row.id)
                                 .buttonStyle(.plain)
-                                .accessibilityAddTraits(offset == index ? .isSelected : [])
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
                         .padding(.horizontal, 4)
                     }
                 }
                 .frame(maxHeight: 420)
-                .onChange(of: index) { _, value in scroll.scrollTo(value, anchor: .center) }
+                .onChange(of: selectedID) { _, id in
+                    if let id { scroll.scrollTo(id, anchor: .center) }
+                }
             }
             HStack {
                 Spacer()

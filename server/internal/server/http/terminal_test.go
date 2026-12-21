@@ -224,6 +224,57 @@ func TestTerminalWorkingStatusInvalidatesForegroundObservation(t *testing.T) {
 	}
 }
 
+func TestTerminalDelayedStatusWhileNextCommandRuns(t *testing.T) {
+	if _, err := os.Stat("/bin/zsh"); err != nil {
+		t.Skip("/bin/zsh unavailable")
+	}
+	sess, err := session.New(TerminalCreator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	block, err := sess.NewBlock(ctx, "com.superlogical.terminal.shell", session.WithBlockOptions(json.RawMessage(`{"command":["/bin/zsh","-f"],"shell":"none"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan apitypes.SessionEventPayload, 64)
+	stop := sess.EventListener(events)
+	defer stop()
+	data, err := json.Marshal(map[string]string{
+		"data": "sleep 3; printf '\\033]7501;id=parity:state=working:progress=41:msg=UzIzIFdvcmtpbmc=\\007'; sleep 40\r",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.CallBlockAPI(ctx, block.ID(), "com.superlogical.terminal", "write", data); err != nil {
+		t.Fatal(err)
+	}
+	var check <-chan time.Time
+	for {
+		select {
+		case event := <-events:
+			if e, ok := event.(apitypes.BlockEvent); ok {
+				if e.Kind == "program_status_changed" {
+					check = time.After(500 * time.Millisecond)
+				}
+			}
+		case <-check:
+			status, err := sess.CallBlockAPI(ctx, block.ID(), "com.superlogical.terminal", "program_status", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if records := status.(terminal.ProgramStatusResp).Records; len(records) != 1 || records[0].ID != "parity" {
+				t.Fatalf("expected the status to remain while sleep runs, got %+v", records)
+			}
+			return
+		case <-ctx.Done():
+			t.Fatal("no working status event")
+		}
+	}
+}
+
 func TestTerminalStyledFormat(t *testing.T) {
 	if !terminal.SnapshotsAvailable {
 		t.Skip("requires Ghostty")

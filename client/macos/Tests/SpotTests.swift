@@ -530,7 +530,22 @@ final class SpotTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let helper = ServerVersions.bundledHelper(in: bundle)
         let versions = ServerVersions(directory: root.appendingPathComponent("Versions"), bundledHelper: helper)
-        try versions.prepare()
+        let previous = root.appendingPathComponent("Previous").appendingPathComponent(ServerVersions.helperName)
+        try FileManager.default.createDirectory(at: previous.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: helper, to: previous)
+        let infoURL = previous.appendingPathComponent("Contents/Info.plist")
+        var info = try XCTUnwrap(Bundle(url: previous)?.infoDictionary)
+        info["CFBundleName"] = "Previous Spot Server"
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: infoURL)
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", previous.path]
+        try sign.run()
+        sign.waitUntilExit()
+        XCTAssertEqual(sign.terminationStatus, 0)
+        let previousVersions = ServerVersions(directory: versions.directory, bundledHelper: previous)
+        try previousVersions.prepare()
+        let oldExecutable = previousVersions.executable.resolvingSymlinksInPath()
         let run = root.appendingPathComponent("run")
         let state = run.appendingPathComponent("state")
         try FileManager.default.createDirectory(at: run, withIntermediateDirectories: false,
@@ -573,7 +588,7 @@ final class SpotTests: XCTestCase {
         while FileManager.default.fileExists(atPath: path), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.02)
         }
-        let (oldPID, old) = try orphan(versions.executable)
+        let (oldPID, old) = try orphan(oldExecutable)
         defer {
             try? _ = old.request("server.stop")
             old.close()
@@ -592,6 +607,8 @@ final class SpotTests: XCTestCase {
         }
         XCTAssertNil(workspace.serverStartupFailure)
         XCTAssertNotEqual(try XCTUnwrap(workspace.localServerStatus?.pid), Int(oldPID))
+        XCTAssertNotEqual(versions.executable.resolvingSymlinksInPath(), oldExecutable)
+        XCTAssertEqual(kill(oldPID, 0), -1)
         XCTAssertEqual(workspace.currentSession, session)
         XCTAssertNotNil(workspace.activePane)
     }
@@ -2235,10 +2252,17 @@ final class SpotTests: XCTestCase {
         let workspace = Workspace(bundle: try appBundle())
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
                               styleMask: .titled, backing: .buffered, defer: false)
+        let previousWindowsMenu = NSApp.windowsMenu
+        let windowsMenu = NSMenu(title: "Window")
+        NSApp.windowsMenu = windowsMenu
+        NSApp.addWindowsItem(window, title: "Spot", filename: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: WorkspaceView(workspace: workspace))
         window.orderBack(nil)
-        defer { window.close() }
+        defer {
+            window.close()
+            NSApp.windowsMenu = previousWindowsMenu
+        }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -2280,12 +2304,14 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tab?.title, "Build tab")
         XCTAssertEqual(workspace.activePane?.title, "Build pane")
         waitFor { window.title == "Build tab - Build session" }
+        waitFor { windowsMenu.items.contains { $0.title == "Build tab - Build session" } }
         let tab = try XCTUnwrap(workspace.tab)
         workspace.beginTabRename(tab, inline: true)
         XCTAssertTrue(workspace.rename?.inline == true && workspace.rename?.editsTab(tab.id) == true)
         workspace.submitRename(restoringDefault: true)
         waitFor { workspace.tab?.title == "zsh ~" }
         waitFor { window.title == "zsh ~ - Build session" }
+        waitFor { windowsMenu.items.contains { $0.title == "zsh ~ - Build session" } }
         creditPaletteEffects("session.rename", "client.tab.rename", "pane.rename")
     }
 
@@ -2518,6 +2544,43 @@ final class SpotTests: XCTestCase {
         workspace.terminal("write", pane: pane.id, args: ["data": "printf 'after-%s\\n' \"$spot_test_token\"\r"])
         waitFor { visibleText().contains("after-7391") }
         creditPaletteEffects("com.superlogical.terminal.reset")
+    }
+
+    @MainActor
+    func testActivityReceivesDelayedStatusFromBackgroundTab() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let first = try XCTUnwrap(workspace.selection)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 && workspace.selection != first }
+        let second = try XCTUnwrap(workspace.selection)
+        workspace.select(first)
+        let openActivityAt = ProcessInfo.processInfo.systemUptime + 3.5
+        workspace.terminal("write", pane: pane, args: [
+            "data": "sleep 3; printf '\\033]7501;id=parity:state=working:progress=41:msg=UzIzIFdvcmtpbmc=\\007'; sleep 40\r"
+        ])
+        workspace.select(second)
+        defer { workspace.terminal("write", pane: pane, args: ["data": "\u{3}"]) }
+        waitFor {
+            ProcessInfo.processInfo.systemUptime >= openActivityAt &&
+                workspace.activity.contains { $0.block == pane && $0.recordID == "parity" }
+        }
+        workspace.showSessionPicker(page: .activity)
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
+        let item = try XCTUnwrap(workspace.activity.first { $0.block == pane && $0.recordID == "parity" })
+        XCTAssertEqual(item.state, "working")
+        XCTAssertEqual(item.tabStatus, "S23 Working · 41%")
     }
 
     @MainActor

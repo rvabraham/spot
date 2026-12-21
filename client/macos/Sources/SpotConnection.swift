@@ -212,7 +212,14 @@ final class LocalSpotServer {
             guard status["pid"] as? Int == Int(pid) else { throw occupied }
             _ = try connection.request("server.stop")
             connection.close()
-            let deadline = ProcessInfo.processInfo.systemUptime + 8
+            let deadline = ProcessInfo.processInfo.systemUptime + 15
+            while kill(pid, 0) == 0 {
+                guard ProcessInfo.processInfo.systemUptime < deadline else {
+                    throw SpotError.message("The previous Spot server did not finish saving its state")
+                }
+                Thread.sleep(forTimeInterval: 0.025)
+            }
+            guard errno == ESRCH else { throw occupied }
             while lstat(path, &old) == 0 {
                 guard ProcessInfo.processInfo.systemUptime < deadline else {
                     throw SpotError.message("The previous Spot server did not release its socket")
