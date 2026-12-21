@@ -2186,7 +2186,7 @@ struct SpotSettingsView: View {
     }
 
     private func menu(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
-                      subtitle: String? = nil, roundIndicator: Bool = false) -> some View {
+                      subtitle: String? = nil, roundIndicator: Bool = false, popupTitlePadding: CGFloat = 50) -> some View {
         row(title, subtitle: subtitle) {
             let picker = Picker(title, selection: selection) {
                 ForEach(choices, id: \.1) { choice in
@@ -2196,7 +2196,8 @@ struct SpotSettingsView: View {
             .labelsHidden().fixedSize()
             if roundIndicator {
                 let text = choices.first { $0.1 == selection.wrappedValue }?.0 ?? title
-                let width = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width) + 50
+                let width = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width)
+                    + popupTitlePadding
                 roundPopUp(title, selection, choices, width: width)
             } else {
                 picker
@@ -2600,10 +2601,10 @@ struct SpotSettingsView: View {
         section("Window") {
             card {
                 menu("Open on", $quickDisplay, [("Display containing mouse", ""), ("Primary display", "primary")],
-                     roundIndicator: true)
+                     roundIndicator: true, popupTitlePadding: 48)
                 rule
                 menu("Toolbar", $quickToolbar, [("Always show", ""), ("Show on hover", "onHover"), ("Hidden", "hidden")],
-                     roundIndicator: true)
+                     roundIndicator: true, popupTitlePadding: 48)
                 rule
                 row("Hide during screen sharing",
                     subtitle: "Leave the quick terminal out of screen sharing, recordings, and screenshots.",
@@ -2616,7 +2617,7 @@ struct SpotSettingsView: View {
         section("Position") {
             card {
                 menu("Pin to", $quickPin, [("Off", ""), ("Top", "top"), ("Left", "left"), ("Right", "right"), ("Bottom", "bottom")],
-                     roundIndicator: true)
+                     roundIndicator: true, popupTitlePadding: 48)
                 if !quickPin.isEmpty {
                     let vertical = quickPin == "top" || quickPin == "bottom"
                     rule
@@ -2628,18 +2629,21 @@ struct SpotSettingsView: View {
         }
         section("Style") {
             card {
-                menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], roundIndicator: true)
+                menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")],
+                     roundIndicator: true, popupTitlePadding: 48)
                 rule
-                row("Pane style") {
+                row("Pane style", minHeight: 40) {
                     SettingsSegmentedPicker(title: "Quick terminal pane style", comfortableValue: "", selection: $quickDensity)
                     .controlSize(.large)
                     .fixedSize()
                     .disabled(quickStyle != "custom")
                     .opacity(quickStyle == "custom" ? 1 : 0.5)
                 }
+                .offset(y: -2)
                 rule
                 percent("Transparency", Binding(get: { Double(quickTransparency) / 100 },
-                                                 set: { quickTransparency = Int(($0 * 100).rounded()) }))
+                                                 set: { quickTransparency = Int(($0 * 100).rounded()) }),
+                        controlSize: .small)
                     .disabled(quickStyle != "custom")
             }
         }
