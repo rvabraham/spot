@@ -2,7 +2,7 @@
 
 Reference: Rex 1.1.0-snapshot.3555 (Linux amd64); Spot built from this branch. `rex`/`Rex` are mapped to `spot`/`Spot`; help lines have trailing spaces stripped. Runtime transcripts replace the explicit Unix socket with `<SERVER>`, the invitation with `[LINK]`, and its expiration with `[TIME]`. Status queries and mutations ran on isolated idle lab servers. Output combines stdout and stderr; `exit=` is the command status.
 
-## Help: normalized unified diff
+## Historical help diff
 
 ```diff
 
@@ -321,4 +321,22 @@ exit=3
 
 The Spot `pair --no-wait` and following close above were recaptured after correcting relay-region persistence. An earlier run could not start Spot's pairing transport. The historical close difference above is now covered by a Spot regression test: the close response reports `on` without an open window, and the following list reports `off`. A later live certificate test found and corrected the Tailscale pairing URL JSON indentation.
 
-This is not an exhaustive parity result. See [the loopback ACME test](tailscale-parity.md#loopback-acme-test) for verified HTTPS and the remaining QR scan gap. Interactive invitation and confirmation wording and named success messages have been aligned to the observed Rex text, but IDs and all interactive paths have not been compared. `--outbound` requires host-side tailnet routing; the Spot tsnet listener only accepts inbound traffic. Spot does not implement Rex's global color/verbosity controls, and paired labels are stored separately from `spot hosts`.
+## Current CLI comparison
+
+All seven Tailscale help pages and all six account-free pairing help pages were compared with both `--color never` and `--color always`. The only normalized help difference, in both modes, is:
+
+```diff
+--- Rex pair
++++ Spot pair
+@@
+-You can run spot pair with ssh with -S to pair a remote machine.
+-
+ Usage:
+   spot pair [LINK] [flags]
+```
+
+Spot accepts repeated `-v` and uses it to enable debug logging on `server run` unless `--log-level` was given explicitly. Rex emitted no additional output for the tested `-vvv pair list` and `-vvv pair --no-wait` invocations. Diagnostics and color outside the networking help and networking errors were not exhaustively compared.
+
+On an isolated Spot server, `tailscale on --outbound --json` returned `{"state":"starting","outbound":true}`. The local tailnet dial route returned 409 for a registered address before enrollment and 403 for an unregistered address. Repeating `on` without the flag cleared outbound while the node was still awaiting login. The route uses a same-user Unix connection and a host-list allowlist; it does not install OS routes. Automatic routing was wired for the main CLI control path, not every data path. A successful outbound stream through an enrolled node was not exercised.
+
+The [loopback ACME test](tailscale-parity.md#loopback-acme-test) verified inbound HTTPS; neither terminal QR was scanned. Spot entries now appear in `hosts`, can be renamed, checked, and removed, and support replacement with ordinary endpoints when a host-list server is available. Spot does not mirror Rex's home synchronization or retain extra endpoints alongside a pairing. SSH pairing and exhaustive terminal interaction parity are not established.
