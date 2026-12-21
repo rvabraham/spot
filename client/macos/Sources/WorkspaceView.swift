@@ -7,6 +7,7 @@ struct WorkspaceView: View {
     var primary: Workspace? = nil
     var isQuickTerminal = false
     @State private var keyboardMonitor: Any?
+    @State private var tabShortcutModifiers: NSEvent.ModifierFlags = []
     @State private var hoveringToolbar = false
     @State private var hoveredPane: String?
     @State private var showReconnectDiagnostics = false
@@ -252,7 +253,13 @@ struct WorkspaceView: View {
         .onAppear {
             workspace.start(sharingLocalServerWith: primary)
             if keyboardMonitor == nil {
-                keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .swipe]) { event in
+                keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .swipe]) { event in
+                    if event.type == .flagsChanged {
+                        if let window = workspace.window, window.isKeyWindow, event.window == nil || event.window === window {
+                            tabShortcutModifiers = event.modifierFlags
+                        }
+                        return event
+                    }
                     guard let window = workspace.window, event.window === window else { return event }
                     if event.type == .swipe {
                         guard trackpadGestures, !workspace.palette, !workspace.sessionPicker, workspace.rename == nil,
@@ -285,8 +292,23 @@ struct WorkspaceView: View {
         .onDisappear {
             if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
             keyboardMonitor = nil
+            tabShortcutModifiers = []
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
+            if let window = notification.object as? NSWindow, window === workspace.window { tabShortcutModifiers = [] }
         }
         .onChange(of: workspace.tabFilterFocus) { _, _ in sidebarFilterFocused = true }
+    }
+
+    static func tabShortcutHint(at index: Int, modifiers: NSEvent.ModifierFlags,
+                                defaults: UserDefaults = .standard) -> String? {
+        guard modifiers.intersection([.command, .control, .option, .shift, .function]) == .command,
+              (0..<9).contains(index) else { return nil }
+        let chord = "cmd+\(index + 1)"
+        guard ShortcutPreferences.bindings(for: chord, defaults: defaults).contains(where: { $0.action == "client.tab.goto" }) else {
+            return nil
+        }
+        return ActionCatalog.display(chord)
     }
 
     static func tabSwipeDelta(_ x: CGFloat, _ y: CGFloat) -> Int {
@@ -555,6 +577,13 @@ struct WorkspaceView: View {
                     } else {
                         Image(systemName: "waveform").accessibilityLabel(status.tabStatus)
                     }
+                }
+                if inline, let index = workspace.tabs.firstIndex(where: { $0.id == tab.id }),
+                   let hint = Self.tabShortcutHint(at: index, modifiers: tabShortcutModifiers) {
+                    Text(hint)
+                        .font(.system(size: 9, weight: .medium))
+                        .padding(.horizontal, 4)
+                        .background(.primary.opacity(0.06), in: Capsule())
                 }
             }
             .font(.system(size: 11))

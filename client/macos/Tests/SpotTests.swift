@@ -119,6 +119,23 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.tabSwipeDelta(0, 1), 0)
     }
 
+    func testHorizontalTabShortcutHintsRequireCommandAndAnActiveNumberBinding() throws {
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        func hint(_ index: Int, _ flags: NSEvent.ModifierFlags) -> String? {
+            WorkspaceView.tabShortcutHint(at: index, modifiers: flags, defaults: preferences)
+        }
+        XCTAssertNil(hint(0, []))
+        XCTAssertEqual(hint(0, .command), "⌘1")
+        XCTAssertEqual(hint(1, [.command, .capsLock]), "⌘2")
+        XCTAssertNil(hint(0, [.command, .shift]))
+        XCTAssertNil(hint(9, .command))
+        let binding = try XCTUnwrap(ShortcutPreferences.bindings(for: "cmd+1", defaults: preferences).first)
+        XCTAssertTrue(ShortcutPreferences.record("", for: binding, defaults: preferences))
+        XCTAssertNil(hint(0, .command))
+    }
+
     func testPaneHeaderBehaviorReflectsExistingWorkspacePreferences() {
         XCTAssertEqual(PaneHeaderBehavior(visible: true, preference: ""), .always)
         XCTAssertEqual(PaneHeaderBehavior(visible: false, preference: "onHover"), .onHover)
