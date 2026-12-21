@@ -808,10 +808,12 @@ struct SpotSettingsView: View {
                     } else {
                         Button("Stop Server…", role: .destructive) { confirmStopServer = true }
                             .buttonBorderShape(.capsule)
+                            .foregroundStyle(.red)
                             .disabled(stopServer == nil)
                     }
                 }
                 .frame(minHeight: 56)
+                .padding(.leading, 2)
             }
             section("Pair from Another Device") {
                 card {
@@ -835,12 +837,13 @@ struct SpotSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Installed").font(.system(size: 13))
-                            Text("Spot Server").foregroundStyle(.secondary)
+                            Text("Bundled with Spot.").foregroundStyle(.secondary)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(Color.accentColor)
+                            .font(.system(size: 12))
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
@@ -850,7 +853,7 @@ struct SpotSettingsView: View {
                             Button {
                                 showServerChannel = true
                             } label: {
-                                Image(systemName: "info.circle").frame(width: 17, height: 17)
+                                Image(systemName: "info.circle").font(.system(size: 16)).frame(width: 17, height: 17)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Server Channel")
@@ -872,8 +875,11 @@ struct SpotSettingsView: View {
                 card {
                     HStack(spacing: 10) {
                         Image(systemName: "circle.grid.3x3.fill")
+                            .font(.system(size: 15))
                             .frame(width: 32, height: 32)
-                            .background(.primary.opacity(0.08), in: Circle())
+                            .background(.black.opacity(scheme == .dark ? 0.65 : 0.8),
+                                        in: Circle())
+                            .foregroundStyle(.white)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Sign in to Tailscale").font(.system(size: 13, weight: .semibold))
@@ -887,6 +893,7 @@ struct SpotSettingsView: View {
                             .accessibilityLabel("Sign in to Tailscale")
                     }
                     .frame(minHeight: 56)
+                    .padding(.leading, 2)
                 }
             }
             if serverUpdateFailure != nil || showBundledServerManagement {
@@ -1394,8 +1401,9 @@ struct SpotSettingsView: View {
         case .shortcuts:
             searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
             Text("Shortcuts you set here override the defaults. Search for a key, such as cmd+k, to see what it does.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.top, -16)
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+                .frame(minHeight: 28, alignment: .topLeading)
+                .padding(.horizontal, 10).padding(.top, -14).padding(.bottom, -2)
             let globalTitles = GlobalShortcutSettings.titles(matching: shortcutSearch)
             if !globalTitles.isEmpty {
                 section("Global") {
@@ -1410,7 +1418,8 @@ struct SpotSettingsView: View {
                                         Button("Record Shortcut") {}
                                             .buttonStyle(.plain)
                                             .frame(width: 160, height: 24)
-                                            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                                            .background(color(dark: (29, 33, 39), light: (229, 230, 230)),
+                                                        in: RoundedRectangle(cornerRadius: 5))
                                             .disabled(true)
                                             .accessibilityLabel("Record a shortcut for \(title)")
                                     }
@@ -1438,7 +1447,7 @@ struct SpotSettingsView: View {
                                     recordingShortcut = entry.binding
                                 }
                                     .buttonStyle(.plain)
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.system(size: 13, weight: .semibold))
                                     .frame(width: 160, height: 24)
                                     .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
                                                 in: RoundedRectangle(cornerRadius: 5))
@@ -1459,7 +1468,7 @@ struct SpotSettingsView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                        Grid(horizontalSpacing: 3, verticalSpacing: 16) {
                             ForEach(0..<2) { row in
                                 GridRow {
                                     ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
@@ -1473,8 +1482,8 @@ struct SpotSettingsView: View {
                                                             .foregroundStyle(.white)
                                                     }
                                                 }
-                                                .frame(width: 27, height: 12)
-                                                .frame(width: 34, height: 27)
+                                                .frame(width: 28, height: 14)
+                                                .frame(width: 34, height: 24)
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -1484,7 +1493,6 @@ struct SpotSettingsView: View {
                                 }
                             }
                         }
-                        .padding(5)
                         .frame(width: 112)
                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
@@ -1522,12 +1530,32 @@ struct SpotSettingsView: View {
                         .buttonStyle(.plain)
                         .disabled(!notificationSound)
                     }
-                    ForEach(ActivityNotificationEvent.allCases, id: \.self) { event in
-                        rule
-                        row(event.rawValue.capitalized) {
-                            ForEach(event == .working ? [.tabs] : ActivityNotificationChannel.allCases, id: \.self) { channel in
-                                ActivityNotificationToggle(event: event, channel: channel)
+                }
+                card {
+                    ForEach(Array(ActivityNotificationEvent.allCases.enumerated()), id: \.element) { index, event in
+                        if index > 0 { rule }
+                        DisclosureGroup {
+                            HStack {
+                                ForEach(notificationChannels(for: event), id: \.self) { channel in
+                                    ActivityNotificationToggle(event: event, channel: channel)
+                                }
                             }
+                            .padding(.bottom, 8)
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(event.rawValue.capitalized).font(.system(size: 13))
+                                    Text(notificationChannels(for: event).map(\.rawValue).joined(separator: ", "))
+                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            } icon: {
+                                Image(systemName: notificationIcon(for: event))
+                                    .font(.system(size: 12)).foregroundStyle(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(notificationColor(for: event), in: Circle())
+                            }
+                            .frame(minHeight: 44)
                         }
                     }
                     rule
@@ -1560,6 +1588,28 @@ struct SpotSettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func notificationChannels(for event: ActivityNotificationEvent) -> [ActivityNotificationChannel] {
+        event == .working ? [.tabs] : ActivityNotificationChannel.allCases
+    }
+
+    private func notificationIcon(for event: ActivityNotificationEvent) -> String {
+        switch event {
+        case .working: "ellipsis"
+        case .blocked: "hand.raised.fill"
+        case .error: "exclamationmark"
+        case .done: "checkmark"
+        }
+    }
+
+    private func notificationColor(for event: ActivityNotificationEvent) -> Color {
+        switch event {
+        case .working: .blue
+        case .blocked: .orange
+        case .error: .red
+        case .done: .green
         }
     }
 
@@ -1872,8 +1922,8 @@ struct SpotSettingsView: View {
                 TextField(title, text: text).textFieldStyle(.plain)
             }
         }
-        .padding(.horizontal, 10).frame(height: 28)
-        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
+        .padding(.leading, 10).padding(.trailing, outlined ? 6 : 10).frame(height: 28)
+        .background(outlined ? color(dark: (30, 32, 35), light: (249, 250, 251)) : .primary.opacity(0.07),
                     in: Capsule())
         .overlay {
             if outlined {
@@ -1919,12 +1969,21 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func percent(_ title: String, _ value: Binding<Double>, controlSize: ControlSize = .regular) -> some View {
+    private func percent(_ title: String, _ value: Binding<Double>, controlSize: ControlSize = .regular,
+                         showsTickMarks: Bool = true) -> some View {
         row(title) {
-            Slider(value: value, in: 0...1, step: 0.05) { Text(title) }
-                .labelsHidden().controlSize(controlSize).frame(width: 120)
+            Group {
+                if showsTickMarks {
+                    Slider(value: value, in: 0...1, step: 0.05) { Text(title) }
+                } else {
+                    Slider(value: Binding(get: { value.wrappedValue },
+                                          set: { value.wrappedValue = ($0 * 20).rounded() / 20 }),
+                           in: 0...1) { Text(title) }
+                }
+            }
+            .labelsHidden().controlSize(controlSize).frame(width: 120)
             Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
-                .foregroundStyle(.secondary).monospacedDigit().frame(width: 44, alignment: .trailing)
+                .foregroundStyle(.secondary).monospacedDigit().frame(width: 41, alignment: .trailing)
         }
     }
 
@@ -2233,14 +2292,14 @@ struct SpotSettingsView: View {
         section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder, controlSize: .mini) } }
         section("Inactive Panes") {
             card {
-                percent("Content opacity", $inactiveContent, controlSize: .small)
+                percent("Content opacity", $inactiveContent, controlSize: .small, showsTickMarks: false)
                 rule
-                percent("Surface opacity", $inactiveSurface, controlSize: .small)
+                percent("Surface opacity", $inactiveSurface, controlSize: .small, showsTickMarks: false)
             }
         }
         section("Splits & Focus") {
             card {
-                toggleRow("Autobalance splits", value: $autobalance)
+                toggleRow("Autobalance splits", value: $autobalance, controlSize: .mini)
                 rule
                 toggleRow("Focus follows mouse", value: $focusFollowsMouse)
             }
@@ -2263,7 +2322,7 @@ struct SpotSettingsView: View {
         .buttonStyle(.plain)
         .foregroundStyle(shortcut == nil ? .secondary : .primary)
         .frame(width: 160, height: 24)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+        .background(color(dark: (29, 33, 39), light: (229, 230, 230)), in: RoundedRectangle(cornerRadius: 5))
         .accessibilityLabel(shortcut == nil ? "Record a shortcut for Toggle Quick Terminal" : "Change the shortcut for Toggle Quick Terminal")
         .contextMenu {
             if shortcut != nil {
@@ -2305,7 +2364,7 @@ struct SpotSettingsView: View {
             card {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], borderless: true)
                 rule
-                row("Pane style") {
+                row("Pane style", minHeight: 40) {
                     Picker("Pane style", selection: $quickDensity) {
                         Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("")
                         Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
@@ -2533,7 +2592,8 @@ struct SpotSettingsView: View {
 
     private var rule: some View { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
 
-    private func row<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+    private func row<Content: View>(_ title: String, subtitle: String? = nil, minHeight: CGFloat? = nil,
+                                    @ViewBuilder content: () -> Content) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -2545,7 +2605,7 @@ struct SpotSettingsView: View {
             content()
         }
         .font(.system(size: 13))
-        .frame(minHeight: subtitle == nil ? 38 : 45)
+        .frame(minHeight: minHeight ?? (subtitle == nil ? 38 : 45))
     }
 
     private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
