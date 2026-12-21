@@ -120,6 +120,14 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(WorkspaceView.tabSwipeDelta(0, 1), 0)
     }
 
+    func testHorizontalTabIconStackRespectsFocusAndIconCount() {
+        let panes = ["one", "two", "three", "four", "five", "six"]
+        XCTAssertEqual(WorkspaceView.horizontalTabIconIDs(panes, focused: "three", limit: 3), ["three", "one", "two"])
+        XCTAssertEqual(WorkspaceView.horizontalTabIconIDs(panes, focused: "missing", limit: 1), ["one"])
+        XCTAssertEqual(WorkspaceView.horizontalTabIconIDs(panes, focused: "two", limit: 99), ["two", "one", "three", "four", "five"])
+        XCTAssertTrue(WorkspaceView.horizontalTabIconIDs(panes, focused: "two", limit: 0).isEmpty)
+    }
+
     func testHorizontalTabShortcutHintsRequireCommandAndAnActiveNumberBinding() throws {
         let suite = UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
