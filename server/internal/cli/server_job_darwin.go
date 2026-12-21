@@ -18,7 +18,7 @@ import (
 
 func serverJobLabel(socket string) string {
 	address := (&url.URL{Scheme: "unix", Path: socket}).String()
-	return fmt.Sprintf("com.superlogical.spot.server.%x", sha256.Sum256([]byte(address)))
+	return fmt.Sprintf("io.github.rvabraham.spot.server.%x", sha256.Sum256([]byte(address)))
 }
 
 func serverJobDomain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }

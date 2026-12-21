@@ -31,7 +31,7 @@ func TestDarwinDefaultServerEndpoint(t *testing.T) {
 func TestDarwinServerJobPlist(t *testing.T) {
 	socket := "/tmp/an endpoint.sock"
 	label := serverJobLabel(socket)
-	if !strings.HasPrefix(label, "com.superlogical.spot.server.") || len(label) != len("com.superlogical.spot.server.")+64 ||
+	if !strings.HasPrefix(label, "io.github.rvabraham.spot.server.") || len(label) != len("io.github.rvabraham.spot.server.")+64 ||
 		label == serverJobLabel("/tmp/other.sock") {
 		t.Fatalf("unexpected endpoint label %q", label)
 	}
