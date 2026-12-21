@@ -36,6 +36,10 @@ enum ShortcutPreferences {
         return first.flatMap { bindings[$0.id] ?? [] } + recordable.filter { !firstIDs.contains($0.action) }
     }()
 
+    static func editableBinding(for action: String) -> DefaultShortcut {
+        recordable.first { $0.action == action } ?? DefaultShortcut(chord: "", action: action, evidence: "Palette")
+    }
+
     static func overrides(from data: Data?) -> [String: String] {
         guard let data else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
@@ -46,9 +50,9 @@ enum ShortcutPreferences {
     }
 
     static func record(_ chord: String, for shortcut: DefaultShortcut, defaults: UserDefaults = .standard) -> Bool {
-        guard !recordable.contains(where: {
-            $0.preferenceID != shortcut.preferenceID && self.chord(for: $0, defaults: defaults) == chord
-        }) || chord == shortcut.chord else { return false }
+        guard chord == shortcut.chord ||
+                !bindings(for: chord, defaults: defaults).contains(where: { $0.preferenceID != shortcut.preferenceID })
+        else { return false }
         var overrides = overrides(from: defaults.data(forKey: key))
         overrides[shortcut.preferenceID] = chord == shortcut.chord ? nil : chord
         guard let data = try? JSONEncoder().encode(overrides) else { return false }
@@ -59,7 +63,10 @@ enum ShortcutPreferences {
     static func bindings(for chord: String, defaults: UserDefaults = .standard) -> [DefaultShortcut] {
         let overrides = overrides(from: defaults.data(forKey: key))
         guard !chord.isEmpty else { return [] }
-        return recordable.filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
+        let known = Set(recordable.map(\.action))
+        let custom = ActionCatalog.actions.filter { !known.contains($0.id) && overrides["\($0.id):"] != nil }
+            .map { editableBinding(for: $0.id) }
+        return (recordable + custom).filter { (overrides[$0.preferenceID] ?? $0.chord) == chord }
     }
 }
 

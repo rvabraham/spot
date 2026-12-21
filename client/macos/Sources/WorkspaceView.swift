@@ -1026,9 +1026,14 @@ struct ActionPalette: View {
     @State private var index = 0
     @State private var inputAction: ClientAction?
     @State private var inputValue = ""
+    @State private var editingShortcut: ClientAction?
+    @State private var recordingShortcut = false
+    @State private var shortcutConflict = false
+    @State private var paletteMonitor: Any?
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
+    @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
 
     private static let suggested = [
         "session.switch", "session.rename", "client.tab.rename", "client.host.add",
@@ -1081,6 +1086,8 @@ struct ActionPalette: View {
                     }
                 }
                 .padding(12)
+            } else if let editingShortcut {
+                shortcutEditor(editingShortcut)
             } else {
                 commandList
             }
@@ -1103,8 +1110,74 @@ struct ActionPalette: View {
         }
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
         .shadow(radius: scheme == .dark ? 18 : 0, y: scheme == .dark ? 8 : 0)
-        .onAppear { searchFocused = true }
+        .onAppear {
+            searchFocused = true
+            paletteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard let window = workspace.window, window === event.window, workspace.sshChallenge == nil,
+                      inputAction == nil else { return event }
+                let chord = ActionCatalog.chord(event)
+                if let editingShortcut, recordingShortcut {
+                    if event.keyCode == 53 { recordingShortcut = false; return nil }
+                    guard !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                          let chord else { return nil }
+                    let global = QuickTerminalShortcut.decode(UserDefaults.standard.data(forKey: QuickTerminalShortcut.preferenceKey))
+                    shortcutConflict = global?.chord == chord || !ShortcutPreferences.record(
+                        chord, for: ShortcutPreferences.editableBinding(for: editingShortcut.id)
+                    )
+                    if !shortcutConflict { recordingShortcut = false }
+                    return nil
+                }
+                guard editingShortcut == nil else { return event }
+                if chord == "cmd+enter", rows.indices.contains(index) {
+                    editingShortcut = rows[index]
+                    return nil
+                }
+                if let next = Self.moveSelection(from: index, chord: chord, count: rows.count) {
+                    index = next
+                    return nil
+                }
+                return event
+            }
+        }
+        .onDisappear {
+            if let paletteMonitor { NSEvent.removeMonitor(paletteMonitor) }
+            paletteMonitor = nil
+        }
         .accessibilityLabel("Command Palette")
+    }
+
+    private func shortcutEditor(_ action: ClientAction) -> some View {
+        let binding = ShortcutPreferences.editableBinding(for: action.id)
+        let chord = ShortcutPreferences.overrides(from: shortcutOverrides)[binding.preferenceID] ?? binding.chord
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(action.title).font(.headline)
+            Text(recordingShortcut ? "Press a shortcut" : chord.isEmpty ? "No shortcut yet" : ActionCatalog.display(chord))
+            if shortcutConflict { Text("That shortcut is already assigned.").foregroundStyle(.secondary) }
+            HStack {
+                Button("Back") { editingShortcut = nil; recordingShortcut = false; searchFocused = true }
+                Spacer()
+                Button("Reset to Default") {
+                    _ = ShortcutPreferences.record(binding.chord, for: binding)
+                    recordingShortcut = false
+                    shortcutConflict = false
+                }
+                Button("Record Shortcut") { recordingShortcut = true; shortcutConflict = false }
+            }
+        }
+        .padding(12)
+    }
+
+    static func moveSelection(from index: Int, chord: String?, count: Int) -> Int? {
+        let last = max(0, count - 1)
+        switch chord {
+        case "up": return max(0, index - 1)
+        case "down": return min(last, index + 1)
+        case "pageup", "alt+up": return max(0, index - 15)
+        case "pagedown", "alt+down": return min(last, index + 15)
+        case "cmd+up": return 0
+        case "cmd+down": return last
+        default: return nil
+        }
     }
 
     private var commandList: some View {
@@ -1133,8 +1206,10 @@ struct ActionPalette: View {
                                     HStack(spacing: 8) {
                                         Text(row.title)
                                         Spacer()
-                                        if let chord = ActionCatalog.byAction[row.id]?.first {
-                                            Text(ActionCatalog.display(ShortcutPreferences.chord(for: chord))).foregroundStyle(.secondary)
+                                        let binding = ShortcutPreferences.editableBinding(for: row.id)
+                                        let chord = ShortcutPreferences.overrides(from: shortcutOverrides)[binding.preferenceID] ?? binding.chord
+                                        if !chord.isEmpty {
+                                            Text(ActionCatalog.display(chord)).foregroundStyle(.secondary)
                                         }
                                     }
                                     .padding(.horizontal, 10).frame(height: 28)
@@ -1144,6 +1219,7 @@ struct ActionPalette: View {
                                 }
                                 .id(offset)
                                 .buttonStyle(.plain)
+                                .accessibilityAddTraits(offset == index ? .isSelected : [])
                             }
                         }
                         .padding(.horizontal, 4)
@@ -1154,20 +1230,13 @@ struct ActionPalette: View {
             }
             HStack {
                 Spacer()
-                Text("Action  ↩")
+                Text("Change Keybinding ⌘↩     Action ↩")
             }
             .font(.caption2).foregroundStyle(.secondary)
             .padding(.horizontal, 12).frame(height: scheme == .light ? 35 : 29)
             .background(.primary.opacity(0.025))
         }
         .onChange(of: query) { _, _ in index = 0 }
-        .onMoveCommand {
-            switch $0 {
-            case .up: index = max(0, index - 1)
-            case .down: index = min(max(0, rows.count - 1), index + 1)
-            default: break
-            }
-        }
     }
 
     private func performSelection() {

@@ -227,6 +227,22 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(ShortcutPreferences.chord(for: shortcut, defaults: defaults), shortcut.chord)
     }
 
+    func testPalettePagingAndShortcutRecording() throws {
+        XCTAssertEqual(ActionPalette.moveSelection(from: 0, chord: "pagedown", count: 37), 15)
+        XCTAssertEqual(ActionPalette.moveSelection(from: 30, chord: "pagedown", count: 37), 36)
+        XCTAssertEqual(ActionPalette.moveSelection(from: 15, chord: "pageup", count: 37), 0)
+        XCTAssertEqual(ActionPalette.moveSelection(from: 15, chord: "cmd+down", count: 37), 36)
+        XCTAssertEqual(ActionCatalog.chord(keyCode: 36, flags: .command, characters: "\r", shiftedCharacters: nil), "cmd+enter")
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let binding = ShortcutPreferences.editableBinding(for: "session.switch")
+        XCTAssertTrue(ShortcutPreferences.record("ctrl+shift+9", for: binding, defaults: defaults))
+        XCTAssertEqual(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).map(\.action), ["session.switch"])
+        XCTAssertTrue(ShortcutPreferences.record(binding.chord, for: binding, defaults: defaults))
+        XCTAssertTrue(ShortcutPreferences.bindings(for: "ctrl+shift+9", defaults: defaults).isEmpty)
+    }
+
     func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {
         XCTAssertNil(try SSHAgentChoice.system.customSocket("/unused/agent.sock"))
         XCTAssertEqual(try SSHAgentChoice.custom.customSocket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
