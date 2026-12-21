@@ -1050,7 +1050,6 @@ struct SpotSettingsView: View {
                                         .offset(y: page == .server && serverStatus != nil ? -1 : 0)
                                     if page == .server, serverStatus != nil {
                                         Text("Running").font(.system(size: 10)).foregroundStyle(settingsFootnoteColor)
-                                            .offset(x: -1)
                                     }
                                 }
                                 Spacer()
@@ -1090,7 +1089,7 @@ struct SpotSettingsView: View {
                     if let page = history.popLast() { forward.append(destination); destination = page }
                 } label: {
                     Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
-                        .offset(y: -1).frame(width: 37, height: 36).contentShape(Rectangle())
+                        .frame(width: 37, height: 36).contentShape(Rectangle())
                 }
                     .disabled(history.isEmpty).accessibilityLabel("Back")
                 Divider().frame(height: 18)
@@ -1098,7 +1097,7 @@ struct SpotSettingsView: View {
                     if let page = forward.popLast() { history.append(destination); destination = page }
                 } label: {
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium))
-                        .offset(y: -1).frame(width: 36, height: 36).contentShape(Rectangle())
+                        .frame(width: 36, height: 36).contentShape(Rectangle())
                 }
                     .disabled(forward.isEmpty).accessibilityLabel("Forward")
             }
@@ -1513,7 +1512,7 @@ struct SpotSettingsView: View {
                     card {
                         ForEach(remoteHosts.hosts) { host in
                             if host.id != remoteHosts.hosts.first?.id {
-                                rule
+                                rule.offset(y: 1)
                             }
                             settingsRemoteHostRow(host)
                         }
@@ -1612,7 +1611,7 @@ struct SpotSettingsView: View {
                                     interfaceStyle = .glass
                                 } preview: {
                                     Circle().fill(color(dark: (19, 26, 38), light: (219, 236, 250)))
-                                        .overlay { Circle().strokeBorder(.white.opacity(0.12)) }
+                                        .overlay { Circle().strokeBorder(.primary.opacity(0.08)) }
                                         .frame(width: 40, height: 40)
                                 }
                             }
@@ -1816,7 +1815,7 @@ struct SpotSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
                     .padding(.bottom, 10)
-                    terminalSample
+                    terminalSample(directory: "~/spot")
                         .padding(.horizontal, -4)
                         .padding(.bottom, 6)
                 }
@@ -2255,7 +2254,7 @@ struct SpotSettingsView: View {
                 .background {
                     previewBackdrop(radius: 14, appIcon: true)
                 }
-                .overlay { selectionOutline(selected, radius: 16, tint: previewSelectionTint) }
+                .overlay { selectionOutline(selected, radius: 16, tint: previewSelectionTint, softened: true) }
                 Group {
                     if icon == .system {
                         let name = Text("Spot").fontWeight(.semibold).foregroundStyle(.primary)
@@ -2411,8 +2410,8 @@ struct SpotSettingsView: View {
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
-        let divider = dark ? Color(white: 0.19) : Color(white: 0.90)
-        let detail = dark ? Color(red: 0.060, green: 0.075, blue: 0.094) : Color(white: 0.96)
+        let divider = Color(nsColor: SettingsTheme.color(dark ? 0x25292e : 0xededed))
+        let detail = dark ? Color(nsColor: SettingsTheme.color(0x0d1117)) : .white
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 1.5) {
                 ForEach([Color(red: 1, green: 0.33, blue: 0.29), .yellow, .green], id: \.self) { color in
@@ -2422,6 +2421,7 @@ struct SpotSettingsView: View {
             VStack(spacing: 2) {
                 RoundedRectangle(cornerRadius: 2).fill(detail)
                     .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(divider, lineWidth: 0.7) }
+                    .frame(height: 14)
                 HStack(spacing: 2) {
                     ForEach(0..<2) { _ in
                         RoundedRectangle(cornerRadius: 2).fill(detail)
@@ -2432,15 +2432,15 @@ struct SpotSettingsView: View {
         }
         .padding(3)
         .frame(width: 44, height: 40)
-        .background(dark ? Color(white: 0.045) : .white, in: RoundedRectangle(cornerRadius: 6))
+        .background(Color(nsColor: SettingsTheme.color(dark ? 0x090d13 : 0xf9f9f9)), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         let top = appIcon ? color(dark: (0, 72, 136), light: (0, 166, 255))
-            : color(dark: (1, 72, 137), light: (0, 162, 252))
+            : color(dark: (0, 70, 136), light: (0, 168, 255))
         let bottom = appIcon ? color(dark: (0, 42, 91), light: (0, 89, 196))
-            : color(dark: (0, 42, 93), light: (0, 92, 196))
+            : color(dark: (0, 41, 91), light: (0, 88, 189))
         let highlight = appIcon ? color(dark: (0, 117, 187), light: (0, 194, 255))
             : color(dark: (0, 115, 191), light: (0, 193, 255))
         let shadow = appIcon ? color(dark: (0, 24, 67), light: (0, 63, 165))
@@ -2467,12 +2467,17 @@ struct SpotSettingsView: View {
                         facet([.init(x: 0.32, y: 1), .init(x: 1, y: 0.25), .init(x: 1, y: 0.51),
                                .init(x: 0.56, y: 1)], gradient([.clear, highlight.opacity(0.17), highlight.opacity(0.44)]))
                     } else {
-                        facet([.init(x: 0, y: 0.38), .init(x: 0.23, y: 0.76), .init(x: 0.05, y: 1),
-                               .init(x: 0, y: 1)], .color(shadow.opacity(0.55)))
-                        facet([.init(x: 0, y: 0.68), .init(x: 0.43, y: 0), .init(x: 0.59, y: 0),
-                               .init(x: 0.15, y: 1), .init(x: 0, y: 1)], .color(highlight.opacity(0.45)))
-                        facet([.init(x: 0.37, y: 1), .init(x: 1, y: 0.35), .init(x: 1, y: 0.63),
-                               .init(x: 0.61, y: 1)], .color(highlight.opacity(0.35)))
+                        func diagonalGradient(_ colors: [Color]) -> GraphicsContext.Shading {
+                            .linearGradient(Gradient(colors: colors), startPoint: .zero,
+                                            endPoint: CGPoint(x: size.width, y: size.height))
+                        }
+                        facet([.init(x: 0.29, y: 0), .init(x: 0.48, y: 0), .init(x: 1, y: 0.44),
+                               .init(x: 1, y: 0.68)], diagonalGradient([shadow.opacity(0.65), shadow.opacity(0.20)]))
+                        facet([.init(x: 0.40, y: 0), .init(x: 0.56, y: 0), .init(x: 0.10, y: 1),
+                               .init(x: 0, y: 1), .init(x: 0, y: 0.68)],
+                              diagonalGradient([.clear, highlight.opacity(0.85), highlight.opacity(0.25)]))
+                        facet([.init(x: 0.39, y: 1), .init(x: 1, y: 0.47), .init(x: 1, y: 0.70),
+                               .init(x: 0.64, y: 1)], diagonalGradient([.clear, highlight.opacity(0.50)]))
                     }
                 }
                 .clipShape(shape)
@@ -2664,12 +2669,12 @@ struct SpotSettingsView: View {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 8) {
                         if let defaultTheme = choices.first {
-                            themeGroup("Default") { themeButton(defaultTheme, selection: selection) }
+                            themeGroup("Default") { themeButton(defaultTheme, selection: selection, dark: dark) }
                             Divider().frame(height: 44).padding(.horizontal, 4).padding(.top, 36)
                             themeGroup("Built-in") {
                                 HStack(spacing: 8) {
                                     ForEach(choices.dropFirst()) { theme in
-                                        themeButton(theme, selection: selection)
+                                        themeButton(theme, selection: selection, dark: dark)
                                     }
                                 }
                             }
@@ -2749,11 +2754,11 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func themeButton(_ theme: SettingsTheme, selection: Binding<String>) -> some View {
+    private func themeButton(_ theme: SettingsTheme, selection: Binding<String>, dark: Bool) -> some View {
         let selected = selection.wrappedValue == theme.id
         let foreground = Color(nsColor: SettingsTheme.color(theme.foreground))
         let background = Color(nsColor: SettingsTheme.color(theme.background))
-        let promptTint = Color(nsColor: SettingsTheme.color(theme.palette[4]))
+        let ringTint = Color(nsColor: SettingsTheme.color(dark ? 0x2b83ff : 0x0061f6))
         let accentIndex = theme.id == "buttercream-diner" ? 1 : theme.id == "cathode-amber" ? 3
             : ["coastal-linen", "abyssal-trench", "basalt-shore"].contains(theme.id) ? 6 : 4
         let accent = Color(nsColor: SettingsTheme.color(theme.palette[accentIndex]))
@@ -2767,7 +2772,7 @@ struct SpotSettingsView: View {
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
-                            .background(selected ? foreground : promptTint.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
+                            .background(selected ? foreground : accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
                         RoundedRectangle(cornerRadius: 3)
                             .fill(accent)
                             .frame(width: 12, height: 22)
@@ -2781,7 +2786,7 @@ struct SpotSettingsView: View {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb)))
                                 .frame(width: 14, height: 14)
-                                .background(Circle().fill(background).padding(-1))
+                                .background(Circle().fill(background).padding(-2))
                                 .zIndex(-Double(index))
                         }
                     }
@@ -2793,8 +2798,8 @@ struct SpotSettingsView: View {
                 .foregroundStyle(foreground)
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    selectionOutline(selected, radius: 15, tint: previewSelectionTint)
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(foreground.opacity(0.16))
+                    selectionOutline(selected, radius: 15, tint: ringTint, softened: true)
                 }
                 Text(theme.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
@@ -2809,11 +2814,13 @@ struct SpotSettingsView: View {
 
     private var previewSelectionTint: Color { color(dark: (43, 131, 255), light: (0, 97, 246)) }
 
-    private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color) -> some View {
+    private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color, softened: Bool = false) -> some View {
         Canvas { context, size in
             guard selected else { return }
             let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
-            context.stroke(Path(roundedRect: rect, cornerRadius: radius - 1), with: .color(tint), lineWidth: 2)
+            let ring = Path(roundedRect: rect, cornerRadius: radius - 1)
+            if softened { context.stroke(ring, with: .color(tint.opacity(0.25)), lineWidth: 4) }
+            context.stroke(ring, with: .color(tint), lineWidth: 2)
         }
         .padding(-4)
         .accessibilityHidden(true)
@@ -2896,7 +2903,7 @@ struct SpotSettingsView: View {
         }
     }
 
-    private var terminalSample: some View {
+    private func terminalSample(directory: String) -> some View {
         let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic)
         let font = options.font(size: fontSize)
         let advance = TerminalFontOptions.cellAdvance(for: font)
@@ -2904,7 +2911,7 @@ struct SpotSettingsView: View {
                                                     unit: characterSpacingUnit, scale: 1) - advance
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            (Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
+            (Text(directory).foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
                 + Text(" ⑂ main").foregroundColor(scheme == .dark ? Color(red: 188/255, green: 140/255, blue: 1) : .purple)
                 + Text(" $ swift build && swift test"))
                 .tracking(spacing)
@@ -3018,7 +3025,7 @@ struct SpotSettingsView: View {
         )
         return VStack(spacing: 10) {
             card {
-                terminalSample.padding(.horizontal, -4).padding(.top, 6)
+                terminalSample(directory: "~/app").padding(.horizontal, -4).padding(.top, 6)
                 row("Character spacing", minHeight: 39) {
                     HStack(spacing: 5) {
                         HStack(spacing: 4) {
@@ -3443,7 +3450,7 @@ struct SpotSettingsView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.title).font(.system(size: 13)).foregroundStyle(settingsPrimaryLabelColor).lineLimit(1)
-                HStack(spacing: 4) {
+                HStack(spacing: 7) {
                     Text(host.address.absoluteString)
                         .foregroundStyle(settingsSecondaryLabelColor)
                         .lineLimit(1)
@@ -3457,6 +3464,7 @@ struct SpotSettingsView: View {
                     }
                 }
                 .font(.system(size: 11))
+                .offset(y: -0.5)
             }
             .offset(y: 0.5)
             Spacer(minLength: 5)

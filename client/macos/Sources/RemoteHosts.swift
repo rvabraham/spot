@@ -355,16 +355,32 @@ struct RemoteHostEditor: View {
                 .background(scheme == .dark ? Color(.sRGB, red: 30 / 255, green: 32 / 255, blue: 35 / 255)
                             : Color(.sRGB, red: 250 / 255, green: 251 / 255, blue: 252 / 255), in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
+                    let border = scheme == .dark ? Color(.sRGB, red: 48 / 255, green: 51 / 255, blue: 54 / 255)
+                        : Color(.sRGB, red: 229 / 255, green: 231 / 255, blue: 233 / 255)
                     if focused {
+                        let focus = scheme == .dark ? Color(.sRGB, red: 29 / 255, green: 74 / 255, blue: 137 / 255)
+                            : Color(.sRGB, red: 126 / 255, green: 173 / 255, blue: 244 / 255)
                         RoundedRectangle(cornerRadius: 7)
                             .inset(by: -3)
-                            .strokeBorder(scheme == .dark ? Color(.sRGB, red: 29 / 255, green: 74 / 255, blue: 137 / 255)
-                                          : Color(.sRGB, red: 126 / 255, green: 173 / 255, blue: 244 / 255), lineWidth: 3)
+                            .strokeBorder(focus, lineWidth: 3)
+                            .allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 5)
+                            .inset(by: -1)
+                            .strokeBorder(border.opacity(0.75), lineWidth: 2)
+                            .allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 5)
+                            .inset(by: -1)
+                            .strokeBorder(focus.opacity(0.72), lineWidth: 2)
+                            .allowsHitTesting(false)
+                    } else {
+                        RoundedRectangle(cornerRadius: 5)
+                            .inset(by: -1)
+                            .strokeBorder(border.opacity(0.65))
+                            .allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(border)
                             .allowsHitTesting(false)
                     }
-                    RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(Color.primary.opacity(focused ? 0.18 : 0.12))
-                        .allowsHitTesting(false)
                 }
         }
     }
