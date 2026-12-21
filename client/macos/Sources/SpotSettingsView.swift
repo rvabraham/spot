@@ -1,4 +1,5 @@
 import ServiceManagement
+import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -1051,7 +1052,7 @@ struct SpotSettingsView: View {
                             Text(tailscaleStatus?.isRunning == true
                                  ? "This doesn’t publish Spot Server to your tailnet."
                                  : "Sign in to Tailscale to get a remote address.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         Spacer()
                         Button("Set Up…", systemImage: "qrcode", action: openTailscaleSetup)
@@ -1084,6 +1085,7 @@ struct SpotSettingsView: View {
                                 showServerChannel = true
                             } label: {
                                 Image(systemName: "info.circle").font(.system(size: 16)).frame(width: 17, height: 17)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Server Channel")
@@ -1690,7 +1692,7 @@ struct SpotSettingsView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Grid(horizontalSpacing: 3, verticalSpacing: 16) {
+                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(0..<2) { row in
                                 GridRow {
                                     ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
@@ -1705,7 +1707,7 @@ struct SpotSettingsView: View {
                                                     }
                                                 }
                                                 .frame(width: 28, height: 14)
-                                                .frame(width: 34, height: 24)
+                                                .frame(width: 34, height: 27)
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -1743,6 +1745,7 @@ struct SpotSettingsView: View {
                             Slider(value: $notificationVolume, in: 0...1, step: 0.125)
                                 .accessibilityLabel("Sound volume")
                                 .help("Sets how loud the blocked, error, and done sounds play.")
+                                .controlSize(.small)
                                 .frame(width: 158)
                                 .tint(settingsControlTint)
                             Button { notificationVolume = min(1, notificationVolume + 0.1) } label: {
@@ -1874,6 +1877,7 @@ struct SpotSettingsView: View {
                 }
                 .font(.caption)
             }
+            .contentShape([.interaction, .accessibility], Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(icon == .system ? "Spot – Default" : icon.rawValue)
@@ -2108,6 +2112,7 @@ struct SpotSettingsView: View {
             .padding(.top, 2)
             .frame(width: 76)
             .fixedSize(horizontal: true, vertical: true)
+            .contentShape([.interaction, .accessibility], Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -2367,6 +2372,7 @@ struct SpotSettingsView: View {
                     .foregroundStyle(selected ? .primary : .secondary)
             }
             .frame(width: 112, height: 88)
+            .contentShape([.interaction, .accessibility], Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.name) theme")
@@ -2387,6 +2393,7 @@ struct SpotSettingsView: View {
     private func typographyControl<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             settingsControlHeading(title)
+                .accessibilityAddTraits(.isHeader)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2405,8 +2412,9 @@ struct SpotSettingsView: View {
                     .frame(width: compact ? 14 : nil)
                 TextField(title, value: bounded, format: .number)
                     .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : 26)
+                    .accessibilityLabel(title)
                 Stepper(title, value: bounded, in: range, step: step)
-                    .labelsHidden().controlSize(compact ? .mini : .small)
+                    .labelsHidden().controlSize(.mini)
             }
             .padding(.leading, 6)
             .frame(width: compact ? 64 : nil, height: compact ? 23 : nil, alignment: .leading)
@@ -2432,7 +2440,8 @@ struct SpotSettingsView: View {
                 + Text(" $ swift build && swift test")
             Text("main.swift:4: ") + Text("warning:").foregroundColor(.orange)
                 + Text(" 'run() -> Bool' is deprecated")
-            Text("Build complete!").foregroundColor(.green) + Text(" (1.24 sec)").italic().foregroundColor(.secondary)
+            Text("Build complete!").bold().foregroundColor(color(dark: (125, 215, 143), light: (0, 104, 48)))
+                + Text(" (1.24 sec)").italic().foregroundColor(.secondary)
         }
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2472,6 +2481,7 @@ struct SpotSettingsView: View {
                             .foregroundStyle(.secondary).accessibilityHidden(true)
                         TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
                             .labelsHidden().textFieldStyle(.plain).frame(width: 28)
+                            .accessibilityLabel("Character spacing adjustment in pixels")
                         Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
                             .labelsHidden().controlSize(.mini)
                     }
@@ -2490,13 +2500,17 @@ struct SpotSettingsView: View {
                 menu("Render bold and italic", Binding(
                     get: { String((bold ? 1 : 0) | (italic ? 2 : 0)) },
                     set: { if let flags = Int($0) { bold = flags & 1 != 0; italic = flags & 2 != 0 } }
-                ), [("Both", "3"), ("Bold", "1"), ("Italic", "2"), ("Neither", "0")], roundIndicator: true)
+                ), [("Both", "3"), ("Bold", "1"), ("Italic", "2"), ("Neither", "0")],
+                     roundIndicator: true, popupTitlePadding: 48)
                 rule
-                menu("Bold face", $boldFace, [("Automatic (Bold)", ""), ("Regular", "Regular")], roundIndicator: true)
+                menu("Bold face", $boldFace, [("Automatic (Bold)", ""), ("Regular", "Regular")],
+                     roundIndicator: true, popupTitlePadding: 48)
                 rule
-                menu("Italic face", $italicFace, [("Automatic (Italic)", ""), ("Regular", "Regular")], roundIndicator: true)
+                menu("Italic face", $italicFace, [("Automatic (Italic)", ""), ("Regular", "Regular")],
+                     roundIndicator: true, popupTitlePadding: 48)
                 rule
-                menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")], roundIndicator: true)
+                menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")],
+                     roundIndicator: true, popupTitlePadding: 48)
             }
             card {
                 row("Font smoothing") {
@@ -2828,10 +2842,35 @@ struct SpotSettingsView: View {
         }
     }
 
+    private struct RemoteHostDrag: Codable, Transferable {
+        let id: UUID
+
+        static var transferRepresentation: some TransferRepresentation {
+            CodableRepresentation(contentType: UTType(exportedAs: "com.rvabraham.spot.remote-host-row"))
+                .visibility(.ownProcess)
+        }
+    }
+
     private func settingsRemoteHostRow(_ host: SSHRemoteHost) -> some View {
         let failure = remoteHosts.failures[host.id]
+        let index = remoteHosts.hosts.firstIndex(where: { $0.id == host.id })
         return HStack(spacing: 8) {
-            Image(systemName: "globe")
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.tertiary)
+                .frame(width: 20, height: 28)
+                .contentShape(Rectangle())
+                .draggable(RemoteHostDrag(id: host.id))
+                .accessibilityLabel("Reorder \(host.title)")
+                .accessibilityActions {
+                    if let index, index > 0 {
+                        Button("Move Up") { moveRemoteHost(host.id, by: -1) }
+                    }
+                    if let index, index + 1 < remoteHosts.hosts.count {
+                        Button("Move Down") { moveRemoteHost(host.id, by: 1) }
+                    }
+                }
+            Image(systemName: host.displayIcon.symbol)
                 .font(.system(size: 17))
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 32)
@@ -2874,10 +2913,36 @@ struct SpotSettingsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Host Details")
         }
-        .padding(.leading, 28)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(host.title)
         .frame(height: 51)
+        .contentShape(Rectangle())
+        .dropDestination(for: RemoteHostDrag.self) { items, _ in
+            guard let item = items.first, item.id != host.id,
+                  remoteHosts.hosts.contains(where: { $0.id == item.id }) else { return false }
+            return reorderRemoteHost(item.id, to: host.id)
+        }
+        .contextMenu {
+            Button("Move Up") { moveRemoteHost(host.id, by: -1) }
+                .disabled(index == nil || index == 0)
+            Button("Move Down") { moveRemoteHost(host.id, by: 1) }
+                .disabled(index == nil || index == remoteHosts.hosts.count - 1)
+        }
+    }
+
+    private func moveRemoteHost(_ id: UUID, by offset: Int) {
+        guard let index = remoteHosts.hosts.firstIndex(where: { $0.id == id }),
+              remoteHosts.hosts.indices.contains(index + offset) else { return }
+        _ = reorderRemoteHost(id, to: remoteHosts.hosts[index + offset].id)
+    }
+
+    private func reorderRemoteHost(_ id: UUID, to target: UUID) -> Bool {
+        do {
+            try withAnimation { try remoteHosts.move(id, to: target) }
+            return true
+        } catch {
+            return false
+        }
     }
 
     private var settingsFootnoteColor: Color { color(dark: (120, 125, 132), light: (140, 142, 144)) }
