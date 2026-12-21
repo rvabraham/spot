@@ -187,7 +187,7 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 		return map[string]any{"tailscale": disabledTailscale()}, nil
 	})
 	methods["server.version"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
-		version := map[string]any{"rex_version": "fixture", "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": Revision}
+		version := map[string]any{"rex_version": "fixture", "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": s.apiRevision}
 		if build, ok := debug.ReadBuildInfo(); ok {
 			if build.Main.Version != "" && build.Main.Version != "(devel)" {
 				version["rex_version"] = build.Main.Version
@@ -300,7 +300,7 @@ func (s *SessionControl) fixtureStatus() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
-		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": Revision,
+		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": s.apiRevision,
 		"config": s.config.status(), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
 		"tailscale": disabledTailscale()}
 }

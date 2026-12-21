@@ -28,6 +28,7 @@ type SessionControl struct {
 	closed        bool
 	transitioning int
 	maxSessions   uint
+	apiRevision   int
 	creating      uint
 	exitEmpty     bool
 	hadSession    bool
@@ -40,11 +41,15 @@ type SessionControl struct {
 }
 
 func NewSessionControl(authorize func(*http.Request) bool, options ...session.Option) (*SessionControl, Control, error) {
+	return NewSessionControlRevision(authorize, Revision, options...)
+}
+
+func NewSessionControlRevision(authorize func(*http.Request) bool, revision int, options ...session.Option) (*SessionControl, Control, error) {
 	registry, err := NewRegistry()
 	if err != nil {
 		return nil, Control{}, err
 	}
-	store := &SessionControl{options: slices.Clone(options), events: server.NewEventBus(256)}
+	store := &SessionControl{options: slices.Clone(options), events: server.NewEventBus(256), apiRevision: revision}
 	store.config.path, store.config.pathErr = script.ConfigPath()
 	store.fixture.started = time.Now().UTC()
 	store.fixture.instance = strings.TrimPrefix(apitypes.NewSessionID().String(), "session:")
@@ -103,7 +108,7 @@ func NewSessionControl(authorize func(*http.Request) bool, options ...session.Op
 			return callBlockMethod(ctx, sess, input.BlockID, creator, name, input.Args)
 		})
 	}
-	return store, Control{Authorize: authorize, Registry: registry, Methods: methods, connectionContext: store.connectionScope, dataHandler: &store.data}, nil
+	return store, Control{Authorize: authorize, Registry: registry, APIRevision: revision, Methods: methods, connectionContext: store.connectionScope, dataHandler: &store.data}, nil
 }
 
 func callBlockMethod(ctx context.Context, sess *session.Session, id apitypes.BlockID, creator, method string, args json.RawMessage) (any, error) {

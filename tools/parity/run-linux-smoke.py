@@ -15,7 +15,7 @@ from types import SimpleNamespace
 Control = runpy.run_path(str(Path(__file__).with_name("fixture-control.py")))["Control"]
 
 
-def probe(prefix, client, server, root):
+def probe(prefix, client, server, root, server_flags=()):
     sock = root / "s"
     endpoint = f"unix://{sock}"
     env = {**os.environ, "HOME": str(root), "XDG_RUNTIME_DIR": str(root), "XDG_CONFIG_HOME": str(root),
@@ -27,7 +27,7 @@ def probe(prefix, client, server, root):
 
     shell, wire = {}, {}
     with (root / "server.log").open("wb") as log:
-        process = subprocess.Popen([*prefix, server, "server", "run", "--listen", endpoint, "--restore=false"],
+        process = subprocess.Popen([*prefix, server, "server", "run", "--listen", endpoint, "--restore=false", *server_flags],
                                    env=env, stdout=log, stderr=log)
         try:
             end = time.monotonic() + 12
@@ -102,7 +102,8 @@ def main():
         r.mkdir(mode=0o700)
         s.mkdir(mode=0o700)
         baseline_shell, baseline_wire = probe(prefix, client.resolve(), client.resolve(), r)
-        spot_shell, spot_wire = probe(prefix, client.resolve(), args.spot.resolve(), s)
+        flags = ("--api-revision=57",) if label == "Preview" else ()
+        spot_shell, spot_wire = probe(prefix, client.resolve(), args.spot.resolve(), s, flags)
         shell = [k for k, ok in baseline_shell.items() if ok]
         shell_diff = [k for k in shell if not spot_shell[k]]
         wire_diff = [k for k, expected in baseline_wire.items() if expected != spot_wire[k]]

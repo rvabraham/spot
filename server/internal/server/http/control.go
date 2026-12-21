@@ -24,6 +24,7 @@ import (
 
 const ControlProtocol = "rex.control.v1"
 const Revision = 31
+const PreviewRevision = 57
 const maxControlBytes = 1 << 20
 
 func isLocalControl(ctx context.Context) bool {
@@ -86,6 +87,7 @@ type Control struct {
 	ObserveRequest    func(method string, elapsed time.Duration)
 	ObserveOpen       func(context.Context)
 	RevisionChanges   map[string]RevisionChange
+	APIRevision       int
 	Methods           map[string]Method
 	Registry          *Registry
 	connectionContext func(context.Context) (context.Context, func())
@@ -168,15 +170,18 @@ func (h Control) handleControl(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h Control) initializeControl(ctx context.Context, r *http.Request, data []byte) (context.Context, control.Welcome, error) {
+	revision := h.APIRevision
+	if revision == 0 {
+		revision = Revision
+	}
 	var hello ControlMessage
 	if err := json.Unmarshal(data, &hello); err != nil || hello.Type != "hello" || hello.APIRevision == nil || *hello.APIRevision < 0 ||
 		uint64(*hello.APIRevision) > uint64(^uint32(0)) ||
-		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > min(*hello.APIRevision, Revision))) {
+		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > min(*hello.APIRevision, revision))) {
 		return ctx, control.Welcome{}, control.InvalidHello()
 	}
-	revision := Revision
 	negotiated := min(*hello.APIRevision, revision)
-	message := ControlMessage{Type: "welcome", Protocol: ControlProtocol, APIRevision: &negotiated, ServerRevision: &revision, Limits: map[string]int{"max_message_bytes": maxControlBytes}}
+	message := ControlMessage{Type: "welcome", Protocol: ControlProtocol, ServerRevision: &revision, Limits: map[string]int{"max_message_bytes": maxControlBytes}}
 	welcome := control.Welcome{Open: h.ObserveOpen}
 	var core *server.Stream
 	if h.api != nil && h.principal != nil {
@@ -189,6 +194,9 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 		message.Client = &welcomeClient{client.ID, base64.RawURLEncoding.EncodeToString(client.ReconnectToken[:]), client.Resumed}
 		core = connection.Stream()
 		welcome.Confirm = connection.ConfirmWelcome
+	}
+	if negotiated != 0 {
+		message.APIRevision = &negotiated
 	}
 	if h.connectionContext != nil {
 		ctx, welcome.Close = h.connectionContext(ctx)

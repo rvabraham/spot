@@ -41,16 +41,20 @@ type serverRunOptions struct {
 	listeners        serverListeners
 	exitEmpty        bool
 	logMax           logSize
+	apiRevision      int
 }
 
 func newServerRunCommand() *cobra.Command {
 	opts := serverRunOptions{mode: 0600}
 	cmd := &cobra.Command{Use: "run", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if opts.apiRevision != control.Revision && opts.apiRevision != control.PreviewRevision {
+			return fmt.Errorf("unsupported control API revision %d", opts.apiRevision)
+		}
 		socket, stateDir, err := opts.lifecycleConfig()
 		if err != nil {
 			return err
 		}
-		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, opts.level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty)
+		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, opts.level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty, opts.apiRevision)
 	}}
 	addServerRunFlags(cmd, &opts.listen, &opts.stateDir, &opts.restore, &opts.format, &opts.level)
 	socketModeFlag(cmd, &opts.mode)
@@ -61,6 +65,7 @@ func newServerRunCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.filesystem, "fixture-filesystem", false, "enable filesystem transfers with the server user's file permissions")
 	cmd.Flags().BoolVar(&opts.noFS, "no-fs", false, "disable filesystem transfers")
 	cmd.Flags().StringVar(&opts.config, "config", "", "read configuration from PATH")
+	cmd.Flags().IntVar(&opts.apiRevision, "api-revision", control.Revision, "advertise the Stable (31) or Preview (57) control API revision")
 	return cmd
 }
 
@@ -145,9 +150,9 @@ func serverStateRoot(dir string) (string, error) {
 }
 
 // ? The fixture factory does not load external block plugins or expose native listeners.
-func newServerFactory(stop context.CancelFunc, terminalCreator session.Option, options ...session.Option) func() (*control.SessionControl, control.Control, error) {
+func newServerFactory(stop context.CancelFunc, revision int, terminalCreator session.Option, options ...session.Option) func() (*control.SessionControl, control.Control, error) {
 	return func() (*control.SessionControl, control.Control, error) {
-		store, handler, err := control.NewSessionControl(func(*http.Request) bool { return true }, append(options,
+		store, handler, err := control.NewSessionControlRevision(func(*http.Request) bool { return true }, revision, append(options,
 			terminalCreator, control.OnboardingCreator(), session.WithSnapshotDecoder(validateBlockSnapshot))...)
 		if err == nil {
 			store.EnableStop(stop)
@@ -251,13 +256,13 @@ func addServerLimitFlags(cmd *cobra.Command, l *serverLimits) {
 	cmd.Flags().UintVar(&l.panes, "max-panes", 64, "maximum panes per window (0 for no limit)")
 }
 
-func runServer(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool) error {
+func runServer(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool, revision int) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runServerContext(ctx, socket, stateDir, mode, logger, filesystem, config, limits, listen, exitEmpty)
+	return runServerContext(ctx, socket, stateDir, mode, logger, filesystem, config, limits, listen, exitEmpty, revision)
 }
 
-func runServerContext(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool) error {
+func runServerContext(ctx context.Context, socket, stateDir string, mode os.FileMode, logger *slog.Logger, filesystem bool, config string, limits serverLimits, listen serverListeners, exitEmpty bool, revision int) error {
 	if err := requirePrivateDirectory(filepath.Dir(socket)); err != nil {
 		return err
 	}
@@ -293,7 +298,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			}
 		}
 	}
-	store, handler, err := newServerFactory(stop, control.TerminalCreatorWithConfig(creator), options...)()
+	store, handler, err := newServerFactory(stop, revision, control.TerminalCreatorWithConfig(creator), options...)()
 	if err != nil {
 		return err
 	}
