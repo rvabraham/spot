@@ -117,13 +117,18 @@ func TestSSHHostProbeParsing(t *testing.T) {
 }
 
 func TestSpotPackageSource(t *testing.T) {
+	t.Setenv("SPOT_RELEASE_BASE_URL", "")
 	t.Setenv("SPOT_PACKAGE_HOST", "")
-	if _, err := FetchScript(context.Background(), nil, ""); err == nil || !strings.Contains(err.Error(), "SPOT_PACKAGE_HOST") {
-		t.Fatalf("fetch without a package host: %v", err)
+	if got := DefaultScriptURL(); got != "https://github.com/rvabraham/spot/releases/download/channel-stable/install.sh" {
+		t.Fatalf("unexpected default package URL: %s", got)
 	}
 	t.Setenv("SPOT_PACKAGE_HOST", "packages.example.org")
 	if got := DefaultScriptURL(); got != "https://packages.example.org/spot/install.sh" {
 		t.Fatalf("unexpected package URL: %s", got)
+	}
+	t.Setenv("SPOT_RELEASE_BASE_URL", "http://mirror.test/releases/download/")
+	if got := DefaultScriptURL(); got != "http://mirror.test/releases/download/channel-stable/install.sh" {
+		t.Fatalf("unexpected mirror URL: %s", got)
 	}
 }
 

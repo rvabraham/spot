@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/internal/install"
+	"github.com/spf13/cobra"
 )
 
 func serverInstallArgs(cmd *cobra.Command, args []string) error {
@@ -89,7 +89,8 @@ func (t *endpoint) serverInstallSSH(cmd *cobra.Command, operand string, opts ser
 	if err != nil {
 		return err
 	}
-	result, err := install.ApplyRemote(cmd.Context(), install.SSHRunner{Options: sshOptions}, host, t.remoteInstallOptions(cmd, opts))
+	runner := install.SSHRunner{Options: sshOptions, ReleaseBaseURL: install.ReleaseBaseOverride()}
+	result, err := install.ApplyRemote(cmd.Context(), runner, host, t.remoteInstallOptions(cmd, opts))
 	if err != nil {
 		return err
 	}
@@ -137,6 +138,9 @@ func (t *endpoint) serverUninstallSSH(cmd *cobra.Command, operand string, opts s
 func renderServerInstallSSH(out io.Writer, remote install.RemoteResult) error {
 	if _, err := fmt.Fprintf(out, "Installed Spot on %s at %s\n", remote.Host, remote.Executable); err != nil {
 		return err
+	}
+	if len(remote.Install) == 0 {
+		return renderWarnings(out, remote.Warnings)
 	}
 	report, err := (serverInstallSSHOutput{remote}).Result()
 	if err != nil {

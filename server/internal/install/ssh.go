@@ -18,9 +18,10 @@ import (
 const hostProbe = `printf "os=%s\n" "$(uname -s)"; printf "uid=%s\n" "$(id -u)"; printf "user=%s\n" "$(id -un)"; printf "sudo=%s\n" "$(command -v sudo)"; printf "spot=%s\n" "$(command -v spot)"; printf "systemctl=%s\n" "$(command -v systemctl)"; u="$HOME/.local/bin/spot"; [ -x "$u" ] && printf "user_spot=%s\n" "$u"; true`
 
 type SSHRunner struct {
-	SSHPath string
-	Options []string
-	Verify  func(context.Context, string, string, bool) (*RemoteServer, error)
+	SSHPath        string
+	Options        []string
+	ReleaseBaseURL string
+	Verify         func(context.Context, string, string, bool) (*RemoteServer, error)
 }
 
 func quoteArg(arg string) string { return sshtunnel.QuoteArg(arg) }
@@ -142,6 +143,9 @@ func (r SSHRunner) removeStaged(ctx context.Context, host, staged string) error 
 }
 
 func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method, channel string, input io.Reader, log io.Writer, args []string) (string, json.RawMessage, error) {
+	if r.ReleaseBaseURL != "" {
+		args = append(args, "--release-base", r.ReleaseBaseURL)
+	}
 	if channel != "" {
 		args = append(args, "--channel", channel)
 	}

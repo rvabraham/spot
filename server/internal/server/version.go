@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"time"
+
+	"github.com/rvabraham/spot/server/internal/buildversion"
 )
 
 type VersionInput struct{}
@@ -22,7 +24,7 @@ type VersionOutput struct {
 // ? Read fixture build metadata instead of the original release's build constants.
 func (s *Server) serverVersion(_ context.Context, _ VersionInput) (VersionOutput, error) {
 	out := VersionOutput{
-		RexVersion: "fixture", Platform: runtime.GOOS + "_" + runtime.GOARCH,
+		RexVersion: buildversion.Or("fixture"), Platform: runtime.GOOS + "_" + runtime.GOARCH,
 		APIRevision: s.revision, APIMinRevision: s.minRevision,
 	}
 	info, ok := debug.ReadBuildInfo()

@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/rvabraham/spot/server/internal/buildversion"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
@@ -179,10 +180,11 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 		return map[string]any{"tailscale": disabledTailscale()}, nil
 	})
 	methods["server.version"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
-		version := map[string]any{"rex_version": "fixture", "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": Revision}
+		fallback := "fixture"
+		version := map[string]any{"platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": Revision}
 		if build, ok := debug.ReadBuildInfo(); ok {
 			if build.Main.Version != "" && build.Main.Version != "(devel)" {
-				version["rex_version"] = build.Main.Version
+				fallback = build.Main.Version
 			}
 			for _, field := range build.Settings {
 				switch field.Key {
@@ -195,6 +197,7 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 				}
 			}
 		}
+		version["rex_version"] = buildversion.Or(fallback)
 		return version, nil
 	})
 	methods["server.whoami"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) {
@@ -293,7 +296,8 @@ func (s *SessionControl) fixtureStatus() map[string]any {
 	defer s.mu.RUnlock()
 	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
 		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": Revision,
-		"config": s.config.status(), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
+		"rex_version": buildversion.Or("fixture"),
+		"config":      s.config.status(), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
 		"tailscale": disabledTailscale()}
 }
 
