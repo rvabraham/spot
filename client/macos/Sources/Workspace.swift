@@ -61,11 +61,13 @@ enum SplitDirection: String {
 }
 
 indirect enum PaneTree {
+    case empty
     case terminal(TerminalPane)
     case split(Bool, PaneTree, PaneTree)
 
     var panes: [TerminalPane] {
         switch self {
+        case .empty: return []
         case let .terminal(pane): return [pane]
         case let .split(_, a, b): return a.panes + b.panes
         }
@@ -73,6 +75,7 @@ indirect enum PaneTree {
 
     func positions(in rect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> [String: CGRect] {
         switch self {
+        case .empty: return [:]
         case let .terminal(pane):
             return [pane.id: rect]
         case let .split(horizontal, a, b):
@@ -87,7 +90,7 @@ indirect enum PaneTree {
         case let .terminal(pane) where pane.id == id:
             let new = Self.terminal(newPane)
             return direction.before ? .split(direction.horizontal, new, self) : .split(direction.horizontal, self, new)
-        case .terminal:
+        case .empty, .terminal:
             return self
         case let .split(horizontal, a, b):
             return .split(horizontal, a.inserting(newPane, at: id, direction: direction),
@@ -97,6 +100,7 @@ indirect enum PaneTree {
 
     func removing(_ id: String) -> Self? {
         switch self {
+        case .empty: return nil
         case let .terminal(pane): return pane.id == id ? nil : self
         case let .split(horizontal, a, b):
             let left = a.removing(id), right = b.removing(id)
@@ -106,13 +110,39 @@ indirect enum PaneTree {
     }
 }
 
+struct FloatingPaneLayer: Identifiable {
+    let id: String
+    let bounds: CGRect
+    var tree: PaneTree
+    var minimized = false
+}
+
 struct WorkspaceTab: Identifiable {
     let id: String
     var tree: PaneTree
     var focus: String
     var label = ""
+    var floating: [FloatingPaneLayer] = []
 
     var title: String { label.isEmpty ? "zsh ~" : label }
+    var panes: [TerminalPane] { tree.panes + floating.flatMap { $0.tree.panes } }
+    var visiblePanes: [TerminalPane] { tree.panes + floating.filter { !$0.minimized }.flatMap { $0.tree.panes } }
+
+    func floatingIndex(containing id: String) -> Int? {
+        floating.firstIndex { $0.tree.panes.contains { $0.id == id } }
+    }
+
+    mutating func removePane(_ id: String) {
+        if let layer = floatingIndex(containing: id) {
+            if let remaining = floating[layer].tree.removing(id) {
+                floating[layer].tree = remaining
+            } else {
+                floating.remove(at: layer)
+            }
+        } else {
+            tree = tree.removing(id) ?? .empty
+        }
+    }
 }
 
 struct WorkspaceSession: Identifiable {
@@ -147,6 +177,8 @@ final class Workspace: ObservableObject {
 
     @Published private(set) var tabs: [WorkspaceTab] = []
     @Published private(set) var selection: String?
+    @Published private(set) var mutedTabs = Set<String>()
+    @Published private(set) var unreadTabs = Set<String>()
     @Published var failure: String?
     @Published var sidebar = false
     @Published var tabFilter = ""
@@ -191,7 +223,7 @@ final class Workspace: ObservableObject {
     private var retryRemoteNow: (() -> Void)?
 
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
-    var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
+    var activePane: TerminalPane? { tab.flatMap { tab in tab.visiblePanes.first { $0.id == tab.focus } } }
 
     var sidebarTabs: [WorkspaceTab] {
         if let currentSession, collapsedSessions.contains(currentSession) { return [] }
@@ -465,7 +497,7 @@ final class Workspace: ObservableObject {
                     self.tabs[index].label = label
                 }
             case let .pane(id):
-                self.tabs.lazy.flatMap { $0.tree.panes }.first { $0.id == id }?.label = label
+                self.tabs.lazy.flatMap(\.panes).first { $0.id == id }?.label = label
             }
         })
     }
@@ -536,23 +568,44 @@ final class Workspace: ObservableObject {
             }
             let pane = TerminalPane(opened.id, stream: opened.stream)
             if self.selection == tab.id { self.dismissFind() }
-            self.tabs[index].tree = self.tabs[index].tree.inserting(pane, at: anchor, direction: direction)
+            if let layer = self.tabs[index].floatingIndex(containing: anchor) {
+                let tree = self.tabs[index].floating[layer].tree
+                self.tabs[index].floating[layer].tree = tree.inserting(pane, at: anchor, direction: direction)
+            } else {
+                self.tabs[index].tree = self.tabs[index].tree.inserting(pane, at: anchor, direction: direction)
+            }
             self.tabs[index].focus = pane.id
         })
     }
 
     func select(_ id: String) {
-        guard selection != id, tabs.contains(where: { $0.id == id }) else { return }
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        unreadTabs.remove(id)
+        guard selection != id else { return }
         dismissFind()
         selection = id
         zoom = false
         send("session.focus_window", ["window_id": id])
     }
 
+    func toggleTabMute(_ id: String) {
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        if mutedTabs.remove(id) == nil { mutedTabs.insert(id) }
+    }
+
+    func markTabUnread(_ id: String) {
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        unreadTabs.insert(id)
+    }
+
     func focus(_ id: String) {
         guard let index = tabs.firstIndex(where: { $0.id == selection }), tabs[index].focus != id else { return }
         dismissFind()
         tabs[index].focus = id
+        if let layer = tabs[index].floatingIndex(containing: id) {
+            let raised = tabs[index].floating.remove(at: layer)
+            tabs[index].floating.append(raised)
+        }
         send("session.focus_block", ["block_id": id])
     }
 
@@ -562,8 +615,9 @@ final class Workspace: ObservableObject {
     }
 
     func cyclePane(_ delta: Int) {
-        guard let tab, let index = tab.tree.panes.firstIndex(where: { $0.id == tab.focus }) else { return }
-        let panes = tab.tree.panes
+        guard let tab else { return }
+        let panes = tab.visiblePanes
+        guard let index = panes.firstIndex(where: { $0.id == tab.focus }) else { return }
         focus(panes[(index + delta + panes.count) % panes.count].id)
     }
 
@@ -573,9 +627,10 @@ final class Workspace: ObservableObject {
 
     func neighbor(in direction: SplitDirection, wrap: Bool = false) -> String? {
         guard let tab else { return nil }
-        let positions = tab.tree.positions()
+        let tree = tab.floatingIndex(containing: tab.focus).map { tab.floating[$0].tree } ?? tab.tree
+        let positions = tree.positions()
         guard let base = positions[tab.focus] else { return nil }
-        let offsets = tab.tree.panes.compactMap { pane -> (id: String, primary: CGFloat, secondary: CGFloat)? in
+        let offsets = tree.panes.compactMap { pane -> (id: String, primary: CGFloat, secondary: CGFloat)? in
             guard pane.id != tab.focus, let rect = positions[pane.id] else { return nil }
             let dx = rect.midX - base.midX, dy = rect.midY - base.midY
             let primary = direction.horizontal ? dx : dy
@@ -600,9 +655,32 @@ final class Workspace: ObservableObject {
                 "side": direction.before ? "before" : "after"
             ])
         }, finish: { [weak self] _ in
-            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }),
-                  let tree = self.tabs[index].tree.removing(pane.id) else { return }
-            self.tabs[index].tree = tree.inserting(pane, at: anchor, direction: direction)
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+            if let layer = self.tabs[index].floatingIndex(containing: pane.id),
+               let tree = self.tabs[index].floating[layer].tree.removing(pane.id) {
+                self.tabs[index].floating[layer].tree = tree.inserting(pane, at: anchor, direction: direction)
+            } else if let tree = self.tabs[index].tree.removing(pane.id) {
+                self.tabs[index].tree = tree.inserting(pane, at: anchor, direction: direction)
+            }
+        })
+    }
+
+    func floatPane(_ pane: TerminalPane) {
+        guard let tab, tab.tree.panes.contains(where: { $0.id == pane.id }), !modifying else { return }
+        modifying = true
+        let bounds = [0.2, 0.18, 0.6, 0.64]
+        update(taking: { runtime in
+            let result = try runtime.request("session.float_block", ["block_id": pane.id, "bounds": bounds])
+            guard let id = result["layer_id"] as? String else { throw SpotError.message("Missing floating layer ID") }
+            return id
+        }, finish: { [weak self] id in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+            self.tabs[index].removePane(pane.id)
+            self.tabs[index].floating.append(.init(id: id, bounds: CGRect(x: bounds[0], y: bounds[1],
+                                                                        width: bounds[2], height: bounds[3]),
+                                                   tree: .terminal(pane)))
+            self.focus(pane.id)
+            self.zoom = false
         })
     }
 
@@ -617,24 +695,28 @@ final class Workspace: ObservableObject {
     }
 
     func closePane() {
-        guard let tab, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        guard let tab, activePane != nil, !modifying, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         dismissFind()
-        guard let tree = tab.tree.removing(tab.focus) else {
+        guard tab.panes.count > 1 else {
             closeTab()
             return
         }
         send("block.close", ["block_id": tab.focus])
-        tabs[index].tree = tree
-        tabs[index].focus = tree.panes[0].id
+        tabs[index].removePane(tab.focus)
+        tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
     }
 
     func closeTab() {
         guard let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
         dismissFind()
         guard tabs.count > 1 else { NSApp.keyWindow?.performClose(nil); return }
-        send("session.close_window", ["window_id": tabs[index].id])
+        let id = tabs[index].id
+        send("session.close_window", ["window_id": id])
         tabs.remove(at: index)
+        mutedTabs.remove(id)
+        unreadTabs.remove(id)
         selection = tabs[min(index, tabs.count - 1)].id
+        unreadTabs.remove(tabs[min(index, tabs.count - 1)].id)
         zoom = false
     }
 
@@ -644,18 +726,22 @@ final class Workspace: ObservableObject {
         let others = tabs.map(\.id).filter { $0 != selection }
         update(taking: { runtime in
             for id in others { _ = try runtime.request("session.close_window", ["window_id": id]) }
-        }, finish: { [weak self] _ in self?.tabs.removeAll { others.contains($0.id) } })
+        }, finish: { [weak self] _ in
+            self?.tabs.removeAll { others.contains($0.id) }
+            self?.mutedTabs.subtract(others)
+            self?.unreadTabs.subtract(others)
+        })
     }
 
     func closeOtherPanes() {
-        guard let tab, let activePane, tab.tree.panes.count > 1, !modifying else { return }
+        guard let tab, let activePane, tab.panes.count > 1, !modifying else { return }
         modifying = true
-        let others = tab.tree.panes.map(\.id).filter { $0 != activePane.id }
+        let others = tab.panes.map(\.id).filter { $0 != activePane.id }
         update(taking: { runtime in
             for id in others { _ = try runtime.request("block.close", ["block_id": id]) }
         }, finish: { [weak self] _ in
             guard let self, let index = self.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-            self.tabs[index].tree = .terminal(activePane)
+            for id in others { self.tabs[index].removePane(id) }
             self.tabs[index].focus = activePane.id
             self.zoom = false
         })
@@ -852,23 +938,35 @@ final class Workspace: ObservableObject {
                 let tabs = try windows.map { window -> WorkspaceTab in
                     guard let windowID = window["window_id"] as? String,
                           let layers = window["layers"] as? [[String: Any]],
-                          let tiled = layers.first(where: { $0["kind"] as? String == "tiled" }),
-                          let layout = tiled["layout"] as? [String: Any]
+                          let tiled = layers.first(where: { $0["kind"] as? String == "tiled" })
                     else { throw SpotError.message("Missing tiled window layout") }
                     var labels: [String: String] = [:]
-                    for block in tiled["blocks"] as? [[String: Any]] ?? [] {
+                    for block in layers.flatMap({ $0["blocks"] as? [[String: Any]] ?? [] }) {
                         if let blockID = block["block_id"] as? String { labels[blockID] = block["label"] as? String }
                     }
-                    let tree = try openTree(layout, control: control, session: id, labels: labels)
+                    let tree = try (tiled["layout"] as? [String: Any]).map {
+                        try openTree($0, control: control, session: id, labels: labels)
+                    } ?? .empty
+                    let floating = try layers.filter { $0["kind"] as? String == "floating" }.map { layer in
+                        guard let layerID = layer["layer_id"] as? String, let bounds = layer["bounds"] as? [Double],
+                              bounds.count == 4, let layout = layer["layout"] as? [String: Any] else {
+                            throw SpotError.message("Invalid floating window layout")
+                        }
+                        return FloatingPaneLayer(id: layerID, bounds: CGRect(x: bounds[0], y: bounds[1],
+                                                                              width: bounds[2], height: bounds[3]),
+                                                 tree: try openTree(layout, control: control, session: id, labels: labels),
+                                                 minimized: layer["state"] as? String == "minimized")
+                    }
                     let focused = window["focused_block_id"] as? String
-                    return WorkspaceTab(id: windowID, tree: tree,
-                                        focus: tree.panes.first(where: { $0.id == focused })?.id ?? tree.panes[0].id,
-                                        label: window["label"] as? String ?? "")
+                    var tab = WorkspaceTab(id: windowID, tree: tree, focus: "", label: window["label"] as? String ?? "",
+                                           floating: floating)
+                    tab.focus = tab.visiblePanes.first(where: { $0.id == focused })?.id ?? tab.visiblePanes.first?.id ?? ""
+                    return tab
                 }
                 let active = view["active_window_id"] as? String
                 if !session.isEmpty && session != id { _ = try control.request("session.detach", ["session_id": session]) }
                 session = id
-                let activity = tabs.flatMap { $0.tree.panes }.flatMap { pane -> [TerminalActivity] in
+                let activity = tabs.flatMap(\.panes).flatMap { pane -> [TerminalActivity] in
                     let status = try? request("com.superlogical.terminal.program_status", ["block_id": pane.id])
                     return (status?["records"] as? [ControlConnection.Object] ?? []).compactMap {
                         TerminalActivity($0, session: id, block: pane.id)

@@ -153,6 +153,10 @@ struct WorkspaceView: View {
             workspace.start()
             if keyboardMonitor == nil {
                 keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    if workspace.sessionPicker, event.keyCode == 53 {
+                        workspace.sessionPicker = false
+                        return nil
+                    }
                     if workspace.palette {
                         if event.keyCode == 53 { workspace.palette = false; return nil }
                         guard ActionCatalog.chord(event) == "cmd+shift+p" else { return event }
@@ -232,6 +236,18 @@ struct WorkspaceView: View {
             }
             .buttonStyle(.plain).font(.caption)
             .padding(.horizontal, 9)
+            .contextMenu {
+                Button("Rename Session…", systemImage: "pencil") {
+                    workspace.rename = .init(target: .session(session.id), label: session.label)
+                }
+                .disabled(!active)
+                Button(collapsed ? "Expand Session" : "Collapse Session") {
+                    workspace.setSessionCollapsed(!collapsed)
+                }
+                .disabled(!active)
+                Button("Collapse Other Sessions", action: workspace.collapseOtherSessions)
+                    .disabled(!active)
+            }
             if active {
                 ForEach(workspace.sidebarTabs) { tab in tabButton(tab, width: 168) }
             }
@@ -274,8 +290,13 @@ struct WorkspaceView: View {
                 Image(systemName: "terminal")
                 Text(tab.title)
                 Spacer(minLength: 0)
-                if showsInTabs, let status = workspace.activity
-                    .filter({ item in item.state != "idle" && tab.tree.panes.contains { $0.id == item.block } })
+                if workspace.unreadTabs.contains(tab.id) {
+                    Image(systemName: "circle.fill").font(.system(size: 6)).accessibilityLabel("Unread")
+                }
+                if workspace.mutedTabs.contains(tab.id) {
+                    Image(systemName: "speaker.slash").accessibilityLabel("Muted")
+                } else if showsInTabs, let status = workspace.activity
+                    .filter({ item in item.state != "idle" && tab.panes.contains { $0.id == item.block } })
                     .min(by: { $0.priority < $1.priority }) {
                     Image(systemName: "waveform").accessibilityLabel(status.state.capitalized)
                 }
@@ -291,6 +312,12 @@ struct WorkspaceView: View {
         .contextMenu {
             Button("Rename Tab…", systemImage: "pencil") {
                 workspace.rename = .init(target: .tab(tab.id), label: tab.label)
+            }
+            Button(workspace.mutedTabs.contains(tab.id) ? "Unmute Tab" : "Mute Tab", systemImage: "speaker.slash") {
+                workspace.toggleTabMute(tab.id)
+            }
+            Button("Mark as Unread", systemImage: "circle.fill") {
+                workspace.markTabUnread(tab.id)
             }
             Divider()
             Button("Move Tab Left", systemImage: "arrow.left") {
@@ -318,6 +345,23 @@ struct WorkspaceView: View {
                     paneView(pane, focused: true)
                 } else {
                     tree(tab.tree, focus: tab.focus)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay {
+                            if !tab.floating.isEmpty {
+                                GeometryReader { geometry in
+                                    ForEach(tab.floating.filter { !$0.minimized }) { layer in
+                                        tree(layer.tree, focus: tab.focus)
+                                            .frame(width: geometry.size.width * layer.bounds.width,
+                                                   height: geometry.size.height * layer.bounds.height)
+                                            .shadow(radius: 14, y: 5)
+                                            .position(x: geometry.size.width * layer.bounds.midX,
+                                                      y: geometry.size.height * layer.bounds.midY)
+                                            .accessibilityElement(children: .contain)
+                                            .accessibilityLabel("Floating pane")
+                                    }
+                                }
+                            }
+                        }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -355,6 +399,7 @@ struct WorkspaceView: View {
 
     private func tree(_ node: PaneTree, focus: String) -> AnyView {
         switch node {
+        case .empty: return AnyView(Color.clear)
         case let .terminal(pane): return AnyView(paneView(pane, focused: focus == pane.id))
         case let .split(horizontal, a, b):
             if horizontal {
@@ -403,6 +448,8 @@ struct WorkspaceView: View {
                             workspace.focus(pane.id)
                             workspace.split(.down)
                         }
+                        Button("Float Pane", systemImage: "macwindow") { workspace.floatPane(pane) }
+                            .disabled(workspace.tab?.floatingIndex(containing: pane.id) != nil)
                         Divider()
                         Button(workspace.zoom ? "Unzoom Pane" : "Zoom Pane", systemImage: "arrow.up.left.and.arrow.down.right") {
                             workspace.focus(pane.id)
