@@ -497,6 +497,11 @@ struct SpotSettingsView: View {
     @State private var clientLabelMessage: String?
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
+    @State private var showTailscaleSetup = false
+    @State private var tailscaleCLI: TailscaleCLI?
+    @State private var tailscaleStatus: TailscaleCLI.Status?
+    @State private var tailscaleBusy = false
+    @State private var tailscaleError: String?
     @State private var confirmBundledServer = false
     @State private var confirmStopServer = false
     @State private var confirmServerChannel: ServerHelperCatalog.Channel?
@@ -671,6 +676,16 @@ struct SpotSettingsView: View {
             }
             .frame(width: 480)
         }
+        .sheet(isPresented: $showTailscaleSetup) {
+            TailscaleSetupSheet(cli: tailscaleCLI, status: tailscaleStatus, busy: tailscaleBusy,
+                               error: tailscaleError, refresh: refreshTailscale, signIn: signInToTailscale)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if destination == .server { refreshTailscale() }
+        }
+        .task(id: destination) {
+            if destination == .server { refreshTailscale() }
+        }
         .sheet(item: $hostEditor) { draft in
             RemoteHostEditor(draft: draft, save: remoteHosts.save)
         }
@@ -844,6 +859,60 @@ struct SpotSettingsView: View {
         useBundledServer != nil && serverStartupFailure == nil
     }
 
+    private func openTailscaleSetup() {
+        showTailscaleSetup = true
+        refreshTailscale()
+    }
+
+    private func refreshTailscale() {
+        guard !tailscaleBusy else { return }
+        tailscaleError = nil
+        tailscaleCLI = TailscaleCLI.detect()
+        guard let cli = tailscaleCLI else {
+            tailscaleStatus = nil
+            return
+        }
+        tailscaleBusy = true
+        Task { @MainActor in
+            defer { tailscaleBusy = false }
+            do {
+                tailscaleStatus = try await Task.detached { try cli.status() }.value
+            } catch {
+                tailscaleStatus = nil
+                tailscaleError = "Open Tailscale on this Mac, then try again."
+            }
+        }
+    }
+
+    private func signInToTailscale(_ options: TailscaleCLI.Options) {
+        guard let cli = tailscaleCLI, !tailscaleBusy, tailscaleStatus?.isRunning != true else { return }
+        let arguments: [String]
+        do {
+            arguments = try options.arguments()
+        } catch {
+            tailscaleError = error.localizedDescription
+            return
+        }
+        tailscaleBusy = true
+        tailscaleError = nil
+        Task { @MainActor in
+            defer { tailscaleBusy = false }
+            do {
+                let status = try await Task.detached { try cli.signIn(arguments: arguments) }.value
+                tailscaleStatus = status
+                if !status.isRunning {
+                    if let url = status.signInURL(controlServer: options.controlURL), NSWorkspace.shared.open(url) {
+                        tailscaleError = "Complete sign-in in your browser, then return to Spot."
+                    } else {
+                        tailscaleError = "Open Tailscale to finish signing in."
+                    }
+                }
+            } catch {
+                tailscaleError = "Tailscale couldn’t connect. Open Tailscale to check its status and try again."
+            }
+        }
+    }
+
     @ViewBuilder private var detail: some View {
         switch destination {
         case .server:
@@ -882,14 +951,16 @@ struct SpotSettingsView: View {
                 card {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Set Up Required").font(.system(size: 13, weight: .medium))
-                            Text("Sign in to Tailscale to get a remote address.")
+                            Text(tailscaleStatus?.isRunning == true ? "Tailscale Connected" : "Set Up Required")
+                                .font(.system(size: 13, weight: .medium))
+                            Text(tailscaleStatus?.isRunning == true
+                                 ? "This doesn’t publish Spot Server to your tailnet."
+                                 : "Sign in to Tailscale to get a remote address.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Set Up…", systemImage: "qrcode") {}
+                        Button("Set Up…", systemImage: "qrcode", action: openTailscaleSetup)
                             .buttonBorderShape(.capsule)
-                            .disabled(true)
                             .accessibilityLabel("Set up Tailscale to pair a device")
                     }
                     .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
@@ -937,32 +1008,27 @@ struct SpotSettingsView: View {
             section("Tailscale") {
                 card {
                     HStack(spacing: 10) {
-                        Grid(horizontalSpacing: 2, verticalSpacing: 2) {
-                            ForEach(0..<3) { row in
-                                GridRow {
-                                    ForEach(0..<3) { column in
-                                        Circle()
-                                            .fill(.white.opacity(column == 1 || (row == 1 && column == 2) ? 1 : 0.25))
-                                            .frame(width: 4, height: 4)
-                                    }
-                                }
-                            }
-                        }
-                            .frame(width: 32, height: 32)
-                            .background(.linearGradient(colors: [.init(white: 0.19), .init(white: 0.08)],
-                                                        startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
-                            .accessibilityHidden(true)
+                        TailscaleBadge()
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Sign in to Tailscale").font(.system(size: 13, weight: .semibold))
-                            Text("Tailscale is unavailable on this server.")
+                            Text(tailscaleStatus?.isRunning == true ? "Tailscale is connected" : "Sign in to Tailscale")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(tailscaleStatus?.isRunning == true
+                                 ? tailscaleStatus?.address ?? "This Mac is on your tailnet."
+                                 : tailscaleCLI == nil ? "Tailscale is unavailable on this server."
+                                 : "Connect this Mac to your tailnet.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)
                         Spacer()
-                        Button("Sign In") {}
-                            .buttonBorderShape(.capsule)
-                            .disabled(true)
-                            .accessibilityLabel("Sign in to Tailscale")
+                        if tailscaleStatus?.isRunning == true {
+                            Button("Refresh", action: refreshTailscale)
+                                .buttonBorderShape(.capsule)
+                                .disabled(tailscaleBusy)
+                        } else {
+                            Button("Sign In", action: openTailscaleSetup)
+                                .buttonBorderShape(.capsule)
+                                .accessibilityLabel("Sign in to Tailscale")
+                        }
                     }
                     .frame(minHeight: 56)
                     .padding(.leading, 2)
