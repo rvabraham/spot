@@ -16,6 +16,37 @@ import (
 	"tailscale.com/types/key"
 )
 
+func TestPairedHostLifecycle(t *testing.T) {
+	root := t.TempDir()
+	saved := peerFile{Label: "Studio", Key: key.NewNode()}
+	if err := writePrivate(peerPath(root, saved.Label), &saved); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := ListHosts(root)
+	if err != nil || len(hosts) != 1 || hosts[0].Label != "Studio" {
+		t.Fatalf("hosts: %v, %v", hosts, err)
+	}
+	icon := "star"
+	if err := EditHost(root, "studio", "Lab", &icon); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Lookup(root, "Studio"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old label: %v", err)
+	}
+	if peer, err := LookupEndpoint(root, hosts[0].Endpoint()); err != nil || peer.Label != "Lab" || peer.key.Public() != saved.Key.Public() {
+		t.Fatalf("lookup after rename: %v, %v", peer.Label, err)
+	}
+	if all, err := ListHosts(root); err != nil || len(all) != 1 || all[0].Icon != icon {
+		t.Fatalf("hosts after edit: %v, %v", all, err)
+	}
+	if err := RemoveHost(root, "lab"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LookupEndpoint(root, hosts[0].Endpoint()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed endpoint: %v", err)
+	}
+}
+
 func TestPairingConfirmationAndRevocation(t *testing.T) {
 	var denied atomic.Bool
 	root := t.TempDir()

@@ -30,6 +30,7 @@ type peerFile struct {
 	Label   string
 	Address tailcat.Addr
 	Key     key.NodePrivate
+	Icon    string `json:",omitempty"`
 }
 
 func Join(ctx context.Context, root, link, label string, progress func(string, string) error) (Peer, error) {
@@ -94,7 +95,12 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 	if !*last.Accepted {
 		return Peer{}, errors.New("the server's owner did not allow this device")
 	}
-	if err := writePrivate(peerPath(root, label), &peerFile{label, address, p.key}); err != nil {
+	saved := peerFile{Label: label, Address: address, Key: p.key}
+	var previous peerFile
+	if readPrivate(peerPath(root, label), &previous) == nil {
+		saved.Icon = previous.Icon
+	}
+	if err := writePrivate(peerPath(root, label), &saved); err != nil {
 		return Peer{}, err
 	}
 	return p, nil

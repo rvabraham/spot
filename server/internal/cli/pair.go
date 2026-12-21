@@ -89,7 +89,8 @@ func joinPairedServer(cmd *cobra.Command, link, label string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "\nPaired with %s. To reach it, run:\n\n  spot -S %s ls\n", peer.Label, peer.Label)
+	target := endpoint{server: peer.Label}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "\nPaired with %s. To reach it, run:\n\n  %s ls\n", peer.Label, target.networkInvocation())
 	return err
 }
 
@@ -119,6 +120,11 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Run this on the other device:\n\n  spot pair %s\n\nThe link pairs one device, and works until %s.\nWhen the device asks, see its code with '%s pair list', and answer with '%s pair confirm CODE' or '%s pair reject CODE'.\n", shellQuote(invite.Link), invite.Pairing.OpenUntil.Local().Format("15:04"), cmdPrefix, cmdPrefix, cmdPrefix)
 		return err
 	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), t.timeout)
+		defer cancel()
+		_, _ = t.invokeAPI(ctx, "", "server.pairing.close", nil)
+	}()
 	qr, err := renderQRCode(invite.Link)
 	if err != nil {
 		return err
@@ -126,11 +132,6 @@ func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Scan this code with Spot on the other device:\n\n%s\nOr run this there:\n\n  spot pair %s\n\nWaiting for a device to ask. Press Ctrl-C to stop.\n", qr, shellQuote(invite.Link)); err != nil {
 		return err
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), t.timeout)
-		defer cancel()
-		_, _ = t.invokeAPI(ctx, "", "server.pairing.close", nil)
-	}()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for time.Now().Before(invite.Pairing.OpenUntil) {

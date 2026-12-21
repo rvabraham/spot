@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
 
+	"github.com/rvabraham/spot/server/internal/devicepair"
 	"github.com/spf13/cobra"
 )
 
@@ -59,13 +61,50 @@ func (t *endpoint) hostsList(cmd *cobra.Command, asJSON bool) error {
 }
 
 func (t *endpoint) readHosts(cmd *cobra.Command) ([]hostRecord, error) {
-	raw, err := t.callAPIMethod(cmd, "", "hosts.list", nil)
+	root, err := serverStateRoot("")
+	if err != nil {
+		return nil, err
+	}
+	paired, err := devicepair.ListHosts(root)
 	if err != nil {
 		return nil, err
 	}
 	var response struct{ Hosts []hostRecord }
-	err = json.Unmarshal(raw, &response)
-	return response.Hosts, err
+	target := t.pairEndpoint()
+	if socket, local := strings.CutPrefix(target.server, "unix://"); t.server != "" || os.Getenv("SPOT_SERVER") != "" || (local && socketExists(socket)) {
+		raw, err := target.callAPIMethod(cmd, "", "hosts.list", nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &response); err != nil {
+			return nil, err
+		}
+	}
+	for _, host := range paired {
+		record := hostRecord{}
+		record.set("id", host.ID)
+		record.set("label", host.Label)
+		record.set("endpoints", []string{host.Endpoint()})
+		record.set("source", "stored")
+		record.set("paired_here", true)
+		if host.Icon != "" {
+			record.set("icon", host.Icon)
+		}
+		i := slices.IndexFunc(response.Hosts, func(record hostRecord) bool {
+			return strings.EqualFold(record.field("label"), host.Label)
+		})
+		if i >= 0 {
+			response.Hosts[i] = record
+		} else {
+			response.Hosts = append(response.Hosts, record)
+		}
+	}
+	return response.Hosts, nil
+}
+
+func socketExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode()&os.ModeSocket != 0
 }
 
 func renderHostsJSON(out io.Writer, items []hostRecord) error {
@@ -78,6 +117,11 @@ func renderHosts(out io.Writer, items []hostRecord) error {
 	for _, item := range items {
 		var endpoints []string
 		_ = json.Unmarshal(item["endpoints"], &endpoints)
+		for i, endpoint := range endpoints {
+			if strings.HasPrefix(endpoint, "pair://") {
+				endpoints[i] = "paired with this device"
+			}
+		}
 		source := item.field("source")
 		if source == "" {
 			source = "stored"
@@ -124,6 +168,43 @@ func (t *endpoint) hostsEdit(cmd *cobra.Command, selector, label, icon string, e
 	if err != nil {
 		return err
 	}
+	if address := pairedHostAddress(host); address != "" {
+		root, err := serverStateRoot("")
+		if err != nil {
+			return err
+		}
+		if !cmd.Flags().Changed("label") {
+			label = host.field("label")
+		}
+		if !cmd.Flags().Changed("endpoint") || slices.Equal(endpoints, []string{address}) {
+			if label != host.field("label") {
+				existing, err := t.readHosts(cmd)
+				if err != nil {
+					return err
+				}
+				for _, other := range existing {
+					if pairedHostAddress(other) != address && strings.EqualFold(other.field("label"), label) {
+						return errors.New("host label already exists")
+					}
+				}
+			}
+			var newIcon *string
+			if cmd.Flags().Changed("icon") {
+				newIcon = &icon
+			}
+			return devicepair.EditHost(root, host.field("label"), label, newIcon)
+		}
+		if slices.Contains(endpoints, address) {
+			return errors.New("additional endpoints for a paired host are not supported")
+		}
+		if !cmd.Flags().Changed("icon") {
+			icon = host.field("icon")
+		}
+		if err := t.hostsAdd(cmd, label, endpoints, icon); err != nil {
+			return err
+		}
+		return removeClientPairing(cmd, root, host.field("label"), false)
+	}
 	if cmd.Flags().Changed("label") {
 		host.set("label", label)
 	}
@@ -151,6 +232,13 @@ func (t *endpoint) hostsRemove(cmd *cobra.Command, label string) error {
 	if err != nil {
 		return err
 	}
+	if pairedHostAddress(host) != "" {
+		root, err := serverStateRoot("")
+		if err != nil {
+			return err
+		}
+		return removeClientPairing(cmd, root, host.field("label"), true)
+	}
 	raw, err := t.changeHost(cmd, "hosts.remove", map[string]string{"id": host.field("id")})
 	if err != nil {
 		return err
@@ -165,13 +253,35 @@ func (t *endpoint) hostsRemove(cmd *cobra.Command, label string) error {
 	return nil
 }
 
+func removeClientPairing(cmd *cobra.Command, root, label string, removed bool) error {
+	if err := devicepair.RemoveHost(root, label); err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	if removed {
+		if _, err := fmt.Fprintf(out, "Removed %s.\n", label); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(out, "This was a paired host. This device is now unpaired on the client. The server will still\nlist it as paired until it is removed there.")
+	return err
+}
+
+func pairedHostAddress(host hostRecord) string {
+	var endpoints []string
+	if string(host["paired_here"]) == "true" && json.Unmarshal(host["endpoints"], &endpoints) == nil && len(endpoints) == 1 && strings.HasPrefix(endpoints[0], "pair://") {
+		return endpoints[0]
+	}
+	return ""
+}
+
 func (t *endpoint) findHost(cmd *cobra.Command, label string) (hostRecord, error) {
 	items, err := t.readHosts(cmd)
 	if err != nil {
 		return nil, err
 	}
 	for _, item := range items {
-		if strings.EqualFold(item.field("label"), label) {
+		if strings.EqualFold(item.field("label"), label) || (strings.HasPrefix(label, "pair://") && pairedHostAddress(item) == label) {
 			return item, nil
 		}
 	}
@@ -188,7 +298,8 @@ func (t *endpoint) changeHost(cmd *cobra.Command, method string, input any) (jso
 	if err != nil {
 		return nil, err
 	}
-	return t.callAPIMethod(cmd, "", method, raw)
+	target := t.pairEndpoint()
+	return target.callAPIMethod(cmd, "", method, raw)
 }
 
 type hostsCheckJSONAttempt struct {

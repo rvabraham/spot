@@ -188,8 +188,9 @@ prints the link and exits, and the link keeps working. Answer the device with
 
 On the device with the client wanting to pair to the server, spot pair LINK
 asks the server to pair, where LINK is the link received from spot pair
-called on the server. Once paired, you can use -S to reach it by name.
-Set the host label with --name.
+called on the server. Once paired, Spot adds it to the host list, so you
+can use -S to reach it by name. You can change the host list label with
+--name or spot hosts edit later.
 
 Usage:
   spot pair [LINK] [flags]

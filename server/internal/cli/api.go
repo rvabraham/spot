@@ -50,7 +50,7 @@ func (t *endpoint) callAPIMethod(cmd *cobra.Command, session, method string, pay
 }
 
 func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
-	if t.isHostLabel() {
+	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
 		client, err := t.openPairedControl(ctx)
 		if err != nil {
 			return nil, err
@@ -83,7 +83,7 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 }
 
 func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, error) {
-	if t.isHostLabel() {
+	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
 		return t.openPairedControl(ctx)
 	}
 	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
@@ -111,7 +111,12 @@ func (t *endpoint) openPairedControl(ctx context.Context) (*control.ControlClien
 	if err != nil {
 		return nil, err
 	}
-	peer, err := devicepair.Lookup(root, t.server)
+	var peer devicepair.Peer
+	if strings.HasPrefix(t.server, "pair://") {
+		peer, err = devicepair.LookupEndpoint(root, t.server)
+	} else {
+		peer, err = devicepair.Lookup(root, t.server)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("explicit HTTP or WebSocket server URL required")
 	}
