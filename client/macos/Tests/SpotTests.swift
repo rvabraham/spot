@@ -186,13 +186,13 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
-    func testGlassTerminalDrawableLetsBackdropShowThrough() throws {
+    func testInactiveTerminalDrawableLetsBackdropShowThrough() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
                               styleMask: .borderless, backing: .buffered, defer: false)
         defer { window.orderOut(nil) }
         let view = PlatformRenderView(frame: window.contentView!.bounds)
-        view.showsGlassBackdrop = true
+        view.showsBackdrop = true
         window.contentView?.addSubview(view)
         let layer = try XCTUnwrap(view.layer as? CAMetalLayer)
         layer.framebufferOnly = false

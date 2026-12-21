@@ -903,7 +903,7 @@ struct WorkspaceView: View {
 
     private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
         let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: effectiveInterfaceStyle, focused: focused)
-        let showsGlassBackdrop = effectiveInterfaceStyle.isGlass && !focused
+        let showsBackdrop = !focused
         let paneBackground = glassTint > 0
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
@@ -979,7 +979,7 @@ struct WorkspaceView: View {
                 }
             }
             NativeTerminalView(pane: pane, workspace: workspace, focused: focused, glassTint: glassTint,
-                               showsGlassBackdrop: showsGlassBackdrop)
+                               showsBackdrop: showsBackdrop)
                 .overlay(alignment: .bottomLeading) {
                     if workspace.reconnectingHost == nil, let failure = pane.failure {
                         Text(failure).font(.caption).padding(8)
@@ -1004,7 +1004,7 @@ struct WorkspaceView: View {
             if inside { hoveredPane = pane.id }
             else if hoveredPane == pane.id { hoveredPane = nil }
         }
-        .background(showsGlassBackdrop ? Color.clear : Color(nsColor: paneBackground))
+        .background(showsBackdrop ? Color.clear : Color(nsColor: paneBackground))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
