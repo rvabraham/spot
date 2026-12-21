@@ -1884,18 +1884,31 @@ struct SpotSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var terminalPreview: some View {
+    private var terminalPreview: some View { terminalSample(advanced: false) }
+
+    private func terminalSample(advanced: Bool) -> some View {
         let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
         let font = options.font(size: fontSize)
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            Text("~/spot ❯ main $ swift build && swift test")
-            Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
-            Text("Build complete!").foregroundStyle(.green)
+            if advanced {
+                Text("~/spot").foregroundColor(.blue) + Text(" ❯ ") + Text("main").foregroundColor(.purple)
+                    + Text(" $ swift build && swift test")
+                Text("main.swift:4: ") + Text("warning:").foregroundColor(.orange)
+                    + Text(" 'run() -> Bool' is deprecated")
+                Text("Build complete!").foregroundColor(.green) + Text(" (1.24 sec)").italic().foregroundColor(.secondary)
+            } else {
+                Text("~/spot ❯ main $ swift build && swift test")
+                Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
+                Text("Build complete!").foregroundStyle(.green)
+            }
         }
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8).background(sidebarColor, in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if advanced { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.09)) }
+        }
     }
 
     private var cursorPreview: some View {
@@ -1916,17 +1929,28 @@ struct SpotSettingsView: View {
     }
 
     private var advancedFontSettings: some View {
-        VStack(spacing: 10) {
+        let spacing = Binding(
+            get: { Int(characterSpacing) ?? 0 },
+            set: { characterSpacing = String(min(16, max(-3, $0))) }
+        )
+        return VStack(spacing: 10) {
             card {
-                terminalPreview.padding(.top, 6)
+                terminalSample(advanced: true).padding(.top, 6)
                 row("Character spacing") {
-                    Stepper("\(characterSpacing) px", value: Binding(
-                        get: { Int(characterSpacing) ?? 0 },
-                        set: { characterSpacing = String($0) }
-                    ), in: -3...16)
+                    HStack(spacing: 4) {
+                        TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
+                            .labelsHidden().textFieldStyle(.plain).frame(width: 28)
+                        Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
+                            .labelsHidden().controlSize(.small)
+                    }
+                    .padding(.leading, 6)
+                    .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+                    Text("px").foregroundStyle(.secondary)
                 }
                 rule
-                toggleRow("Ligatures", value: $ligatures)
+                row("Ligatures") {
+                    Toggle("Ligatures", isOn: $ligatures).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                }
                 rule
                 row("Render bold and italic") {
                     Picker("Render bold and italic", selection: Binding(
@@ -1946,19 +1970,20 @@ struct SpotSettingsView: View {
                 rule
                 menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")])
             }
-            card { toggleRow("Font smoothing", value: $fontSmoothing) }
             card {
-                row("Fallback fonts") {
+                row("Font smoothing") {
+                    Toggle("Font smoothing", isOn: $fontSmoothing).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                }
+            }
+            card {
+                row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.") {
                     Menu("Add…") {
                         ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
                             Button(family) { saveFallbackFonts(fallbackFonts + [family]) }
                                 .disabled(fallbackFonts.contains(family))
                         }
-                    }.fixedSize()
+                    }.menuIndicator(.hidden).fixedSize()
                 }
-                Text("Used in order for characters the terminal font doesn’t have.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
                 ForEach(fallbackFonts, id: \.self) { family in
                     rule
                     row(family) {
