@@ -67,7 +67,7 @@ final class RemoteHosts: ObservableObject {
 
     private static let storageKey = "Spot.remoteSSHHosts"
     static let nativePairingJoinKey = "Spot.internal.nativePairingJoin"
-    static let addressPlaceholder = "ssh://me@host, https://host, /sock"
+    static let addressPlaceholder = "ssh://studio.local:22"
     private let defaults: UserDefaults
     var nativePairingJoinEnabled: Bool { defaults.bool(forKey: Self.nativePairingJoinKey) }
     @Published private(set) var hosts: [SSHRemoteHost]
@@ -330,7 +330,7 @@ struct RemoteHostEditor: View {
                             .modifier(fieldPrompt(RemoteHosts.addressPlaceholder, text: draft.address,
                                                   dark: 0x505357, light: 0xc3c5c7))
                             .accessibilityLabel("Host URL")
-                            .accessibilityHint(RemoteHosts.addressPlaceholder)
+                            .accessibilityHint("For example, \(RemoteHosts.addressPlaceholder)")
                             .focused($urlFocused)
                             .modifier(HostTextFieldBezel(focused: urlFocused))
                     }
@@ -366,8 +366,8 @@ struct RemoteHostEditor: View {
                 .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 Text(footnote ?? (hosts.nativePairingJoinEnabled
-                    ? "Enter an ssh:// login or a pairing invitation."
-                    : "Enter an ssh:// login."))
+                    ? "Enter an ssh:// login, an absolute socket path, or a pairing invitation."
+                    : "Enter an ssh:// login or an absolute socket path."))
                     .font(.system(size: 11))
                     .foregroundStyle(footnote == nil ? footnoteColor : .red)
                     .lineLimit(rejection == nil ? nil : 1)
