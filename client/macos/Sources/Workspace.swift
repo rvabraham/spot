@@ -218,8 +218,12 @@ final class Workspace: ObservableObject {
 
     @Published private(set) var tabs: [WorkspaceTab] = []
     @Published private(set) var selection: String?
-    private var tabBack: [String: [String]] = [:]
-    private var tabForward: [String: [String]] = [:]
+    private struct TabVisit: Equatable {
+        let session: String
+        let tab: String
+    }
+    private var tabBack: [TabVisit] = []
+    private var tabForward: [TabVisit] = []
     @Published private(set) var mutedTabs = Set<String>()
     @Published private(set) var unreadTabs = Set<String>()
     @Published var failure: String?
@@ -261,7 +265,14 @@ final class Workspace: ObservableObject {
     @Published var remoteSignIn: RemoteSignIn?
     @Published private(set) var sshChallenge: SSHChallenge?
     @Published private(set) var sshChallengeNotice = false
-    @Published private(set) var currentRemoteHost: UUID?
+    @Published private(set) var currentRemoteHost: UUID? {
+        didSet {
+            if oldValue != currentRemoteHost {
+                tabBack.removeAll()
+                tabForward.removeAll()
+            }
+        }
+    }
     @Published private(set) var portForwards: [SSHPortForward] = []
     @Published private(set) var connectingHost: UUID?
     @Published private(set) var reconnectingHost: SSHRemoteHost?
@@ -478,7 +489,7 @@ final class Workspace: ObservableObject {
         }, finish: { [weak self] opened in
             self?.currentRemoteHost = remoteHost
             self?.remoteConnection = remoteConnection
-            self?.show(opened)
+            self?.show(opened, recordingVisit: false)
             self?.refreshLocalServerStatus()
         })
     }
@@ -601,9 +612,10 @@ final class Workspace: ObservableObject {
                     self.reconnectingHost = nil
                     self.reconnectFailures = 0
                     self.reconnectError = nil
+                    let sameHost = self.currentRemoteHost == host.id
                     self.currentRemoteHost = host.id
                     self.portForwards = []
-                    self.show(opened)
+                    self.show(opened, recordingVisit: sameHost)
                 case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
                 case .failure(SSHRemoteError.wrongPassword): self.remoteSignIn = .password(host, wrong: true)
                 case .failure(SSHRemoteError.challengeCancelled): break
@@ -687,7 +699,7 @@ final class Workspace: ObservableObject {
             self?.retryRemoteNow = nil
             self?.reconnectFailures = 0
             self?.reconnectError = nil
-            self?.show(opened)
+            self?.show(opened, recordingVisit: false)
         })
     }
 
@@ -794,14 +806,14 @@ final class Workspace: ObservableObject {
             modifying = true
             update(taking: { try $0.attach(item.session) }, finish: { [weak self] opened in
                 self?.show(opened)
-                self?.focusActivity(item)
+                self?.focusActivity(item, recordingVisit: false)
             })
         }
     }
 
-    private func focusActivity(_ item: TerminalActivity) {
+    private func focusActivity(_ item: TerminalActivity, recordingVisit: Bool = true) {
         guard let tab = tabs.first(where: { $0.visiblePanes.contains { $0.id == item.block } }) else { return }
-        select(tab.id)
+        select(tab.id, recordingVisit: recordingVisit)
         zoom = false
         focus(item.block)
         activityVisible = false
@@ -836,7 +848,7 @@ final class Workspace: ObservableObject {
             guard let self else { return }
             self.show($0)
             if let tab {
-                self.select(tab)
+                self.select(tab, recordingVisit: false)
                 self.window?.makeKeyAndOrderFront(nil)
             }
         })
@@ -904,7 +916,8 @@ final class Workspace: ObservableObject {
         })
     }
 
-    private func show(_ opened: Runtime.OpenedSession) {
+    private func show(_ opened: Runtime.OpenedSession, recordingVisit: Bool = true) {
+        if recordingVisit, opened.id != currentSession { recordTabVisit() }
         dismissFind()
         tabs = opened.tabs
         selection = opened.active ?? tabs.first?.id
@@ -933,6 +946,8 @@ final class Workspace: ObservableObject {
               let event = session["event"] as? ControlConnection.Object,
               let data = event["payload"] as? ControlConnection.Object else { return }
         if event["type"] as? String == "window_closed", let tab = data["window_id"] as? String {
+            tabBack.removeAll { $0.session == sessionID && $0.tab == tab }
+            tabForward.removeAll { $0.session == sessionID && $0.tab == tab }
             removeTerminalNotifications?(tab)
             return
         }
@@ -1056,35 +1071,54 @@ final class Workspace: ObservableObject {
     }
 
     func canNavigateTab(forward: Bool) -> Bool {
-        navigationTarget(forward: forward) != nil
+        !modifying && currentVisit != nil && navigationTarget(forward: forward) != nil
     }
 
-    private func navigationTarget(forward: Bool) -> String? {
-        guard let session = currentSession else { return nil }
-        let history = (forward ? tabForward[session] : tabBack[session]) ?? []
-        return history.last { id in id != selection && tabs.contains { $0.id == id } }
+    private var currentVisit: TabVisit? {
+        guard let session = currentSession, let selection else { return nil }
+        return TabVisit(session: session, tab: selection)
+    }
+
+    private func navigationTarget(forward: Bool) -> TabVisit? {
+        (forward ? tabForward : tabBack).last { visit in
+            guard visit != currentVisit else { return false }
+            if visit.session == currentSession { return tabs.contains { $0.id == visit.tab } }
+            return sessions.contains { $0.id == visit.session }
+        }
     }
 
     func navigateTab(forward: Bool) {
-        guard let session = currentSession, let current = selection,
+        guard !modifying, let current = currentVisit,
               let target = navigationTarget(forward: forward) else { return }
-        var history = (forward ? tabForward[session] : tabBack[session]) ?? []
+        var history = forward ? tabForward : tabBack
         guard let index = history.lastIndex(of: target) else { return }
         history.removeSubrange(index...)
-        if forward {
-            tabForward[session] = history
-            tabBack[session, default: []].append(current)
-        } else {
-            tabBack[session] = history
-            tabForward[session, default: []].append(current)
+        let navigate: () -> Void = { [weak self] in
+            guard let self else { return }
+            if forward {
+                self.tabForward = history
+                self.tabBack.append(current)
+            } else {
+                self.tabBack = history
+                self.tabForward.append(current)
+            }
+            self.select(target.tab, recordingVisit: false)
         }
-        select(target, recordingVisit: false)
+        if target.session == current.session {
+            navigate()
+        } else {
+            modifying = true
+            update(taking: { try $0.attach(target.session) }, finish: { [weak self] opened in
+                self?.show(opened, recordingVisit: false)
+                navigate()
+            })
+        }
     }
 
     private func recordTabVisit() {
-        guard let session = currentSession, let selection else { return }
-        tabBack[session, default: []].append(selection)
-        tabForward[session] = nil
+        guard let currentVisit else { return }
+        tabBack.append(currentVisit)
+        tabForward.removeAll()
     }
 
     func select(_ id: String, recordingVisit: Bool = true) {
@@ -1129,7 +1163,7 @@ final class Workspace: ObservableObject {
             update(taking: { try $0.attach(adjacent) }, finish: { [weak self] opened in
                 guard let self else { return }
                 self.show(opened)
-                if let edge = delta < 0 ? opened.tabs.last : opened.tabs.first { self.select(edge.id) }
+                if let edge = delta < 0 ? opened.tabs.last : opened.tabs.first { self.select(edge.id, recordingVisit: false) }
             })
         } else {
             select(tabs[(target + tabs.count) % tabs.count].id)

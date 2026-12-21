@@ -262,6 +262,7 @@ final class SpotTests: XCTestCase {
         }
         workspace.start()
         waitFor { workspace.selection != nil }
+        let originalSession = try XCTUnwrap(workspace.currentSession)
         let first = try XCTUnwrap(workspace.selection)
         XCTAssertFalse(workspace.supports("client.navigate.back"))
         workspace.newTab()
@@ -271,6 +272,17 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.selection, first)
         XCTAssertTrue(workspace.perform("client.navigate.forward", chord: "alt+cmd+]"))
         XCTAssertEqual(workspace.selection, second)
+        XCTAssertFalse(workspace.supports("client.navigate.forward"))
+
+        workspace.newSession(label: "Navigation destination")
+        waitFor { workspace.currentSession != originalSession && workspace.selection != nil }
+        let destinationSession = try XCTUnwrap(workspace.currentSession)
+        let destinationTab = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.navigate.back", chord: "alt+cmd+["))
+        waitFor { workspace.currentSession == originalSession && workspace.selection == second }
+        waitFor { workspace.supports("client.navigate.forward") }
+        XCTAssertTrue(workspace.perform("client.navigate.forward", chord: "alt+cmd+]"))
+        waitFor { workspace.currentSession == destinationSession && workspace.selection == destinationTab }
         XCTAssertFalse(workspace.supports("client.navigate.forward"))
 
         let suite = UUID().uuidString
