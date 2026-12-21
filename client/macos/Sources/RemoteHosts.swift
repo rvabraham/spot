@@ -135,6 +135,16 @@ struct RemoteHostEditor: View {
     @State private var error: String?
     let save: (RemoteHosts.Draft) throws -> Void
 
+    private var actionTint: Color {
+        scheme == .dark ? Color(.sRGB, red: 36 / 255, green: 128 / 255, blue: 1)
+            : Color(.sRGB, red: 0, green: 97 / 255, blue: 246 / 255)
+    }
+
+    private var footnoteColor: Color {
+        scheme == .dark ? Color(.sRGB, red: 120 / 255, green: 125 / 255, blue: 132 / 255)
+            : Color(.sRGB, red: 140 / 255, green: 142 / 255, blue: 144 / 255)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 18) {
@@ -142,7 +152,7 @@ struct RemoteHostEditor: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .bold))
                     Text("Save an SSH address to connect from this Mac.")
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        .font(.system(size: 13)).foregroundStyle(footnoteColor)
                 }
             }
             .padding(.horizontal, 20)
@@ -161,6 +171,7 @@ struct RemoteHostEditor: View {
                     field("Name") {
                         TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
                             .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
                     }
                     Divider()
                     field("Icon") {
@@ -172,15 +183,20 @@ struct RemoteHostEditor: View {
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 Text(error ?? "Enter an SSH login, such as ssh://you@studio.local.")
                     .font(.system(size: 11))
-                    .foregroundStyle(error == nil ? Color.secondary : .red)
+                    .foregroundStyle(error == nil ? footnoteColor : .red)
                     .padding(.leading, 10)
             }
             .padding(20)
             Divider()
             HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(.bordered).tint(.accentColor).keyboardShortcut(.cancelAction)
+                Button { dismiss() } label: {
+                    Text("Cancel").foregroundStyle(actionTint)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(scheme == .dark ? Color(.sRGB, red: 14 / 255, green: 31 / 255, blue: 55 / 255)
+                      : Color(.sRGB, red: 212 / 255, green: 226 / 255, blue: 249 / 255))
+                .keyboardShortcut(.cancelAction)
                 Button(draft.isNew ? "Add" : "Save") {
                     do {
                         try save(draft)
@@ -190,15 +206,17 @@ struct RemoteHostEditor: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(actionTint)
                 .keyboardShortcut(.defaultAction)
             }
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .padding(.horizontal, 16)
-            .frame(height: 61)
+            .frame(height: 63)
         }
         .frame(width: 480)
-        .background(scheme == .dark ? Color(.sRGB, red: 11 / 255, green: 16 / 255, blue: 22 / 255) : Color(white: 0.98))
+        .background(scheme == .dark ? Color(.sRGB, red: 9 / 255, green: 13 / 255, blue: 19 / 255)
+                    : Color(.sRGB, white: 249 / 255))
         .onAppear { urlFocused = true }
     }
 

@@ -237,28 +237,30 @@ private struct SettingsPopUpPicker: NSViewRepresentable {
     }
 }
 
-struct SettingsPaneStylePicker: NSViewRepresentable {
+struct SettingsSegmentedPicker<Value: Equatable>: NSViewRepresentable {
     let title: String
-    let comfortableValue: String
-    @Binding var selection: String
+    let options: [(label: String, value: Value, width: CGFloat, symbol: String?)]
+    @Binding var selection: Value
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(labels: ["Comfortable", "Compact"], trackingMode: .selectOne,
+        let control = NSSegmentedControl(labels: options.map(\.label), trackingMode: .selectOne,
                                          target: context.coordinator, action: #selector(Coordinator.select(_:)))
         control.controlSize = .large
         control.segmentStyle = .rounded
-        control.setWidth(116, forSegment: 0)
-        control.setWidth(95, forSegment: 1)
-        control.setImage(NSImage(systemSymbolName: "rectangle.grid.2x2", accessibilityDescription: nil), forSegment: 0)
-        control.setImage(NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: nil), forSegment: 1)
+        for (index, option) in options.enumerated() {
+            control.setWidth(option.width, forSegment: index)
+            if let symbol = option.symbol {
+                control.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), forSegment: index)
+            }
+        }
         control.setAccessibilityLabel(title)
         return control
     }
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
         context.coordinator.picker = self
-        control.selectedSegment = selection == "compact" ? 1 : 0
+        control.selectedSegment = options.firstIndex(where: { $0.value == selection }) ?? 0
         control.isEnabled = isEnabled
     }
 
@@ -269,17 +271,23 @@ struct SettingsPaneStylePicker: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(picker: self) }
 
     final class Coordinator: NSObject {
-        var picker: SettingsPaneStylePicker
+        var picker: SettingsSegmentedPicker
 
-        init(picker: SettingsPaneStylePicker) { self.picker = picker }
+        init(picker: SettingsSegmentedPicker) { self.picker = picker }
 
         @objc func select(_ control: NSSegmentedControl) {
-            switch control.selectedSegment {
-            case 0: picker.selection = picker.comfortableValue
-            case 1: picker.selection = "compact"
-            default: break
-            }
+            guard picker.options.indices.contains(control.selectedSegment) else { return }
+            picker.selection = picker.options[control.selectedSegment].value
         }
+    }
+}
+
+extension SettingsSegmentedPicker where Value == String {
+    init(title: String, comfortableValue: String, selection: Binding<String>) {
+        self.init(title: title, options: [
+            ("Comfortable", comfortableValue, 116, "rectangle.grid.2x2"),
+            ("Compact", "compact", 95, "rectangle.split.2x2")
+        ], selection: selection)
     }
 }
 
@@ -1340,7 +1348,7 @@ struct SpotSettingsView: View {
                                 appearanceOption("Classic", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
                                 } preview: {
-                                    Circle().fill(color(dark: (9, 14, 20), light: (248, 249, 251)))
+                                    Circle().fill(color(dark: (9, 14, 20), light: (249, 249, 249)))
                                         .frame(width: 40, height: 40)
                                 }
                                 appearanceOption("Glass", selected: interfaceStyle.isGlass) {
@@ -1371,10 +1379,10 @@ struct SpotSettingsView: View {
             section("Toolbar") {
                 card {
                     row("Toolbar layout", minHeight: 44) {
-                        settingsSegments("Toolbar layout", selection: $toolbarPlacement,
-                                         options: [(.above, 79), (.left, 64), (.right, 72), (.below, 77)]) {
-                            Label($0.rawValue.capitalized, systemImage: toolbarPlacementSymbol($0))
-                        }
+                        SettingsSegmentedPicker(title: "Toolbar layout",
+                                                options: toolbarLayoutOptions, selection: $toolbarPlacement)
+                            .controlSize(.large)
+                            .fixedSize()
                     }
                     rule
                     menu("Toolbar behavior", $toolbarBehavior, [("Always show", ""), ("Show on hover", "onHover")],
@@ -1386,7 +1394,7 @@ struct SpotSettingsView: View {
             section("Panes") {
                 card {
                     row("Pane style", minHeight: 44) {
-                        SettingsPaneStylePicker(title: "Pane style", comfortableValue: "comfortable", selection: $paneDensity)
+                        SettingsSegmentedPicker(title: "Pane style", comfortableValue: "comfortable", selection: $paneDensity)
                             .controlSize(.large)
                             .fixedSize()
                     }
@@ -1434,12 +1442,15 @@ struct SpotSettingsView: View {
             section("Animation") {
                 card {
                     row("Animation Style") {
-                        settingsSegments("Animation style", selection: Binding(
+                        SettingsSegmentedPicker(title: "Animation style",
+                                                options: [("Snappy", .snappy, 62, nil),
+                                                          ("Natural", .natural, 61, nil), ("Off", .off, 36, nil)],
+                                                selection: Binding(
                             get: { animationStyle.effective(reduceMotion: reduceMotion) },
                             set: { animationStyle = $0 }
-                        ), options: [(.snappy, 62), (.natural, 61), (.off, 36)]) { style in
-                            Text(style.rawValue.capitalized)
-                        }
+                        ))
+                        .controlSize(.large)
+                        .fixedSize()
                         .disabled(reduceMotion)
                     }
                     if reduceMotion {
@@ -1848,9 +1859,16 @@ struct SpotSettingsView: View {
                             .padding(-4)
                     }
                 }
-                Text(icon == .system ? "Spot – Default" : icon.rawValue)
-                    .font(.caption)
-                    .foregroundStyle(selected ? .primary : .secondary)
+                Group {
+                    if icon == .system {
+                        let name = Text("Spot").fontWeight(.semibold).foregroundStyle(.primary)
+                        let description = Text("Default").foregroundStyle(settingsFootnoteColor)
+                        Text("\(name) – \(description)")
+                    } else {
+                        Text(icon.rawValue).foregroundStyle(selected ? .primary : .secondary)
+                    }
+                }
+                .font(.caption)
             }
         }
         .buttonStyle(.plain)
@@ -1971,7 +1989,7 @@ struct SpotSettingsView: View {
                     .overlay {
                         appearanceWindow(dark: false)
                             .mask {
-                                Rectangle().rotationEffect(.degrees(15)).offset(x: -22)
+                                Rectangle().rotationEffect(.degrees(15)).offset(x: -18)
                             }
                     }
             } else {
@@ -1980,29 +1998,13 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func toolbarPlacementSymbol(_ placement: WorkspaceToolbarPlacement) -> String {
-        switch placement {
-        case .above: "rectangle.topthird.inset.filled"
-        case .left: "rectangle.leftthird.inset.filled"
-        case .right: "rectangle.rightthird.inset.filled"
-        case .below: "rectangle.bottomthird.inset.filled"
-        }
-    }
-
-    private func settingsSegments<Value: Hashable, Label: View>(_ title: String, selection: Binding<Value>,
-                                                                  options: [(Value, CGFloat)],
-                                                                  @ViewBuilder label: @escaping (Value) -> Label) -> some View {
-        Picker(title, selection: selection) {
-            ForEach(options.indices, id: \.self) { index in
-                let option = options[index].0
-                label(option).tag(option)
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .controlSize(.large)
-        .frame(width: options.reduce(2) { $0 + $1.1 })
-        .tint(settingsControlTint)
+    private var toolbarLayoutOptions: [(String, WorkspaceToolbarPlacement, CGFloat, String?)] {
+        [
+            ("Above", .above, 79, "rectangle.topthird.inset.filled"),
+            ("Left", .left, 64, "rectangle.leftthird.inset.filled"),
+            ("Right", .right, 72, "rectangle.rightthird.inset.filled"),
+            ("Below", .below, 77, "rectangle.bottomthird.inset.filled")
+        ]
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
@@ -2318,7 +2320,7 @@ struct SpotSettingsView: View {
             VStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 7) {
-                        Text("Aa").font(.system(size: 19, weight: .semibold))
+                        Text("Aa").font(.system(size: 19, weight: .medium))
                         Spacer(minLength: 0)
                         Text("~/")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
@@ -2337,7 +2339,7 @@ struct SpotSettingsView: View {
                     HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
-                                .overlay { Circle().strokeBorder(background, lineWidth: 1) }
+                                .overlay { Circle().stroke(background, lineWidth: 2) }
                                 .zIndex(-Double(index))
                         }
                     }
@@ -2629,7 +2631,7 @@ struct SpotSettingsView: View {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], roundIndicator: true)
                 rule
                 row("Pane style") {
-                    SettingsPaneStylePicker(title: "Quick terminal pane style", comfortableValue: "", selection: $quickDensity)
+                    SettingsSegmentedPicker(title: "Quick terminal pane style", comfortableValue: "", selection: $quickDensity)
                     .controlSize(.large)
                     .fixedSize()
                     .disabled(quickStyle != "custom")
@@ -2822,7 +2824,7 @@ struct SpotSettingsView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
                     if let failure {
                         Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -2835,14 +2837,16 @@ struct SpotSettingsView: View {
             }
             Spacer(minLength: 5)
             if failure != nil, let retryRemoteHost {
-                Button("Retry") { retryRemoteHost(host) }
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 8)
-                    .frame(height: 20)
-                    .background(.orange.opacity(0.16), in: Capsule())
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 4)
+                Button { retryRemoteHost(host) } label: {
+                    Text("Retry")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .frame(width: 42, height: 20)
+                        .background(.orange.opacity(0.16), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
             }
             Button { hostEditor = .init(host) } label: {
                 Image(systemName: "info.circle").font(.system(size: 18)).foregroundStyle(.secondary)
