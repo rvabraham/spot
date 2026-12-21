@@ -3295,6 +3295,8 @@ final class SpotTests: XCTestCase {
         layer.framebufferOnly = false
         let rendered = expectation(description: "The window drawable contains the terminal's red cells")
         var found = false
+        var presentedPartial = false
+        var presentedCommit = false
         view.observeDrawable = { drawable, command in
             let texture = drawable.texture
             let width = texture.width
@@ -3309,18 +3311,23 @@ final class SpotTests: XCTestCase {
             blit.endEncoding()
             command.addCompletedHandler { command in
                 let bytes = buffer.contents().assumingMemoryBound(to: UInt8.self)
-                let redCells = (0..<height).reduce(into: 0) { count, row in
-                    for index in stride(from: row * rowBytes, to: row * rowBytes + width * 4, by: 4)
-                    where bytes[index] < 20 && bytes[index + 1] < 20 && bytes[index + 2] > 230 && bytes[index + 3] > 240 {
-                        count += 1
+                let pixels = (0..<height).reduce(into: (red: 0, green: 0, blue: 0)) { count, row in
+                    for index in stride(from: row * rowBytes, to: row * rowBytes + width * 4, by: 4) {
+                        let b = bytes[index], g = bytes[index + 1], r = bytes[index + 2]
+                        guard bytes[index + 3] > 240 else { continue }
+                        if b < 20 && g < 20 && r > 230 { count.red += 1 }
+                        if b < 20 && g > 230 && r < 20 { count.green += 1 }
+                        if b > 230 && g < 20 && r < 20 { count.blue += 1 }
                     }
                 }
                 DispatchQueue.main.async {
                     if let error = command.error { XCTFail(error.localizedDescription) }
-                    if redCells > 200 && !found {
+                    if pixels.red > 200 && !found {
                         found = true
                         rendered.fulfill()
                     }
+                    if pixels.blue > 200 && pixels.green <= 200 { presentedPartial = true }
+                    if pixels.blue > 200 && pixels.green > 200 { presentedCommit = true }
                 }
             }
         }
@@ -3332,6 +3339,31 @@ final class SpotTests: XCTestCase {
         var text = ""
         pane.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
         XCTAssertTrue(text.contains("WINDOW-PTY"), pane.failure ?? "Missing private PTY marker")
+
+        let surface = try XCTUnwrap(pane.surface)
+        let partial = "\u{1b}[?2026h\u{1b}[2J\u{1b}[H\u{1b}[48;2;0;0;255m  PARTIAL WRITE  \u{1b}[0m"
+        try surface.append(Data(partial.utf8))
+        view.requestRender()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        XCTAssertFalse(presentedPartial, "The synchronized partial write reached a drawable")
+        try surface.append(Data("\r\n\u{1b}[48;2;0;255;0m  COMMITTED WRITE  \u{1b}[0m\u{1b}[?2026l".utf8))
+        let commitDeadline = Date().addingTimeInterval(1)
+        while !presentedCommit && Date() < commitDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(presentedCommit, "Reset must present both synchronized writes together")
+        XCTAssertFalse(presentedPartial)
+
+        let timeoutStart = ProcessInfo.processInfo.systemUptime
+        try surface.append(Data(partial.utf8))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        XCTAssertFalse(presentedPartial, "A second synchronized write must also be held")
+        let timeoutDeadline = Date().addingTimeInterval(2)
+        while !presentedPartial && Date() < timeoutDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(presentedPartial, "The synchronized write must be presented even without a reset")
+        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - timeoutStart, 0.9)
     }
 
     func testPrivateServerRunsShellAndRendersOffscreen() throws {

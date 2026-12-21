@@ -278,6 +278,7 @@ final class PlatformRenderView: NSView {
     }
 
     private func renderFrame() {
+        guard surface?.holdsPresentation != true else { return }
         guard let window, window.isVisible, let layer = layer as? CAMetalLayer, let device = layer.device,
               bounds.width > 0, bounds.height > 0 else {
             TerminalRenderDiagnostics.log("skipped window=\(self.window != nil) bounds=\(bounds) layer=\(type(of: layer))")
