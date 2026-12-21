@@ -4,6 +4,7 @@ import SwiftUI
 struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     var primary: Workspace? = nil
+    var isQuickTerminal = false
     @State private var keyboardMonitor: Any?
     @State private var hoveringToolbar = false
     @State private var hoveredPane: String?
@@ -21,12 +22,19 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(QuickTerminal.toolbarKey) private var quickTerminalToolbar = ""
+    @AppStorage(QuickTerminal.styleKey) private var quickTerminalStyle = ""
+    @AppStorage(QuickTerminal.paneDensityKey) private var quickTerminalPaneDensity = ""
+    @AppStorage(QuickTerminal.transparencyKey) private var quickTerminalTransparency = 40
     @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
     private let sidebarWidth: CGFloat = 178
+    private var effectiveToolbarBehavior: String { isQuickTerminal ? quickTerminalToolbar : toolbarBehavior }
+    private var customQuickTerminalStyle: Bool { isQuickTerminal && quickTerminalStyle == "custom" }
+    private var effectiveInterfaceStyle: SettingsInterfaceStyle { customQuickTerminalStyle ? .glass : interfaceStyle }
 
     private var chrome: Color {
         return scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(white: 249.0 / 255)
@@ -35,15 +43,17 @@ struct WorkspaceView: View {
     var body: some View {
         let layout = toolbarPlacement.vertical ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return layout {
-            if toolbarBehavior != "onHover" && toolbarPlacement.precedesContent { toolbar }
+            if effectiveToolbarBehavior != "onHover" && effectiveToolbarBehavior != "hidden" && toolbarPlacement.precedesContent { toolbar }
             workspaceBody.padding(.top, toolbarPlacement == .above ? 0 : 28)
-            if toolbarBehavior != "onHover" && !toolbarPlacement.precedesContent { toolbar }
+            if effectiveToolbarBehavior != "onHover" && effectiveToolbarBehavior != "hidden" && !toolbarPlacement.precedesContent { toolbar }
         }
-        .frame(minWidth: 640, minHeight: 420)
+        .frame(minWidth: isQuickTerminal ? 180 : 640, minHeight: isQuickTerminal ? 100 : 420)
         .background {
             ZStack {
-                WorkspaceChrome(style: interfaceStyle, workspace: workspace)
-                if interfaceStyle == .glass {
+                WorkspaceChrome(style: effectiveInterfaceStyle, workspace: workspace)
+                if customQuickTerminalStyle {
+                    Color(nsColor: TerminalColors.background).opacity(1 - Double(quickTerminalTransparency) / 100)
+                } else if interfaceStyle == .glass {
                     Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
                 } else if !interfaceStyle.isGlass {
                     chrome
@@ -53,7 +63,7 @@ struct WorkspaceView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: toolbarPlacement.alignment) {
-            if toolbarBehavior == "onHover" {
+            if effectiveToolbarBehavior == "onHover" {
                 Group {
                     if hoveringToolbar || workspace.toolbarRevealed { toolbar.background(chrome) }
                     else {
@@ -525,7 +535,7 @@ struct WorkspaceView: View {
     }
 
     private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
-        let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: interfaceStyle, focused: focused)
+        let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: effectiveInterfaceStyle, focused: focused)
         let paneBackground = glassTint > 0
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
@@ -543,7 +553,7 @@ struct WorkspaceView: View {
                         }
                     }
                     .padding(.horizontal, 9)
-                    .frame(height: paneDensity == "compact" ? 18 : 24)
+                    .frame(height: (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact" ? 18 : 24)
                     .contentShape(Rectangle())
                     .onTapGesture { workspace.focus(pane.id) }
                     .contextMenu {

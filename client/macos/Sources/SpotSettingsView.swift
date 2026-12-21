@@ -357,6 +357,9 @@ struct SpotSettingsView: View {
     @State private var search = ""
     @State private var shortcutSearch = ""
     @State private var recordingShortcut: DefaultShortcut?
+    private static let quickTerminalBinding = DefaultShortcut(chord: "", action: "client.quick_terminal.toggle", evidence: "")
+    @AppStorage(QuickTerminalShortcut.preferenceKey) private var quickShortcut = Data()
+    @AppStorage(QuickTerminal.hideOnBlurKey) private var quickHideOnBlur = true
     @State private var shortcutMonitor: Any?
     @State private var shortcutConflict = false
     @AppStorage(SSHAgentChoice.preferenceKey) private var sshAgent = SSHAgentChoice.system
@@ -414,13 +417,15 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.tabIconColor) private var tabIconColor = ""
     @AppStorage(WorkspacePreference.shellIconTheme) private var shellIconTheme = ""
     @AppStorage(WorkspacePreference.lastTabCloseBehavior) private var lastTabClose = ""
-    @AppStorage("Workspace.quickTerminalDisplay") private var quickDisplay = ""
-    @AppStorage("Workspace.quickTerminalToolbarBehavior") private var quickToolbar = ""
-    @AppStorage("Workspace.quickTerminalHidesDuringScreenSharing") private var quickHideSharing = false
-    @AppStorage("Workspace.quickTerminalPin") private var quickPin = ""
-    @AppStorage("Workspace.quickTerminalStyle") private var quickStyle = ""
-    @AppStorage("Workspace.quickTerminalPaneDensity") private var quickDensity = ""
-    @AppStorage("Workspace.quickTerminalTransparencyPercent") private var quickTransparency = 40
+    @AppStorage(QuickTerminal.displayKey) private var quickDisplay = ""
+    @AppStorage(QuickTerminal.toolbarKey) private var quickToolbar = ""
+    @AppStorage(QuickTerminal.hideDuringSharingKey) private var quickHideSharing = false
+    @AppStorage(QuickTerminal.pinKey) private var quickPin = ""
+    @AppStorage(QuickTerminal.widthKey) private var quickWidth = 0
+    @AppStorage(QuickTerminal.heightKey) private var quickHeight = 0
+    @AppStorage(QuickTerminal.styleKey) private var quickStyle = ""
+    @AppStorage(QuickTerminal.paneDensityKey) private var quickDensity = ""
+    @AppStorage(QuickTerminal.transparencyKey) private var quickTransparency = 40
     @State private var integrationEnabled = false
     @State private var integrationBusy = false
     @State private var integrationError: String?
@@ -490,7 +495,17 @@ struct SpotSettingsView: View {
                     }
                     guard !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                           let chord = ActionCatalog.chord(event) else { return nil }
-                    if ShortcutPreferences.record(chord, for: shortcut) {
+                    if shortcut.action == Self.quickTerminalBinding.action {
+                        if ShortcutPreferences.bindings(for: chord).isEmpty,
+                           let binding = QuickTerminalShortcut(keyCode: event.keyCode, flags: event.modifierFlags, chord: chord),
+                           let data = try? JSONEncoder().encode(binding) {
+                            quickShortcut = data
+                            recordingShortcut = nil
+                        } else {
+                            shortcutConflict = true
+                        }
+                    } else if QuickTerminalShortcut.decode(quickShortcut)?.chord != chord,
+                              ShortcutPreferences.record(chord, for: shortcut) {
                         recordingShortcut = nil
                     } else {
                         shortcutConflict = true
@@ -1023,6 +1038,10 @@ struct SpotSettingsView: View {
             }
             section("Quick Terminal") {
                 card {
+                    row("Shortcut") { quickTerminalShortcutEditor }
+                    rule
+                    toggleRow("Close when focus is lost", value: $quickHideOnBlur)
+                    rule
                     settingsLink("Customize Quick Terminal", to: .customizeQuickTerminal)
                 }
             }
@@ -1160,18 +1179,19 @@ struct SpotSettingsView: View {
                             ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
                                 if index > 0 { rule }
                                 row(title) {
-                                    Button("Record Shortcut") {}
-                                        .buttonStyle(.plain)
-                                        .frame(width: 160, height: 24)
-                                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
-                                        .disabled(true)
-                                        .accessibilityLabel("Record a shortcut for \(title)")
+                                    if title == "Toggle Quick Terminal" {
+                                        quickTerminalShortcutEditor
+                                    } else {
+                                        Button("Record Shortcut") {}
+                                            .buttonStyle(.plain)
+                                            .frame(width: 160, height: 24)
+                                            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                                            .disabled(true)
+                                            .accessibilityLabel("Record a shortcut for \(title)")
+                                    }
                                 }
                             }
                         }
-                        Text("Global shortcut recording is not available in Spot yet.")
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
                     }
                 }
             }
@@ -1645,6 +1665,22 @@ struct SpotSettingsView: View {
         }
     }
 
+    private var quickTerminalShortcutEditor: some View {
+        let shortcut = QuickTerminalShortcut.decode(quickShortcut)
+        return Button(shortcut.map { ActionCatalog.display($0.chord) } ?? "Record Shortcut") {
+            recordingShortcut = Self.quickTerminalBinding
+        }
+        .buttonStyle(.plain)
+        .frame(width: 160, height: 24)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+        .accessibilityLabel(shortcut == nil ? "Record a shortcut for Toggle Quick Terminal" : "Change the shortcut for Toggle Quick Terminal")
+        .contextMenu {
+            if shortcut != nil {
+                Button("Remove Shortcut") { quickShortcut = Data() }
+            }
+        }
+    }
+
     @ViewBuilder private var quickTerminalSettings: some View {
         section("Window") {
             card {
@@ -1659,7 +1695,16 @@ struct SpotSettingsView: View {
             }
         }
         section("Position") {
-            card { menu("Pin to", $quickPin, [("Off", ""), ("Top", "top"), ("Bottom", "bottom")]) }
+            card {
+                menu("Pin to", $quickPin, [("Off", ""), ("Top", "top"), ("Left", "left"), ("Right", "right"), ("Bottom", "bottom")])
+                if !quickPin.isEmpty {
+                    let vertical = quickPin == "top" || quickPin == "bottom"
+                    rule
+                    percent("Width", quickTerminalSize($quickWidth, default: vertical ? 100 : 20))
+                    rule
+                    percent("Height", quickTerminalSize($quickHeight, default: vertical ? 20 : 100))
+                }
+            }
         }
         section("Style") {
             card {
@@ -1672,6 +1717,11 @@ struct SpotSettingsView: View {
                                                  set: { quickTransparency = Int(($0 * 100).rounded()) }))
             }
         }
+    }
+
+    private func quickTerminalSize(_ stored: Binding<Int>, default fallback: Int) -> Binding<Double> {
+        Binding(get: { Double(stored.wrappedValue == 0 ? fallback : stored.wrappedValue) / 100 },
+                set: { stored.wrappedValue = max(10, Int(($0 * 100).rounded())) })
     }
 
     @ViewBuilder private var tabsSettings: some View {

@@ -92,9 +92,11 @@ struct SpotApp: App {
     @NSApplicationDelegateAdaptor(TerminalNotifications.self) private var notifications
     @StateObject private var workspace = Workspace(serverRoot: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/spot/Server"))
+    @StateObject private var quickTerminal = QuickTerminal()
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
     @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
+    @AppStorage(QuickTerminalShortcut.preferenceKey) private var quickShortcut = Data()
     @AppStorage(NotificationPreference.badge) private var notificationBadge = true
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
     @State private var didOpenWorkspace = false
@@ -138,6 +140,8 @@ struct SpotApp: App {
         Window("Spot", id: "workspace") {
             workspaceContent(workspace)
                 .onAppear {
+                    quickTerminal.onShortcut = { [weak workspace] in workspace?.perform("client.quick_terminal.toggle") }
+                    quickTerminal.register(QuickTerminalShortcut.decode(quickShortcut))
                     if !showWindowAtLaunch && !didOpenWorkspace {
                         DispatchQueue.main.async { workspace.window?.orderOut(nil) }
                     }
@@ -184,6 +188,7 @@ struct SpotApp: App {
                 menuAction("Close Window", "client.window.close", shortcut: "cmd+shift+w")
             }
             CommandGroup(after: .toolbar) {
+                menuAction("Toggle Quick Terminal", "client.quick_terminal.toggle")
                 menuAction("Command Palette…", "client.palette.toggle", shortcut: "cmd+shift+p")
                 menuAction("Change Session…", "session.switch", shortcut: "cmd+k")
                 menuAction("Refresh Sessions", "session.refresh", shortcut: "cmd+r")
@@ -253,6 +258,7 @@ struct SpotApp: App {
                 .onAppear {
                     notifications.reopenWorkspace = { openWindow(id: "workspace") }
                 }
+                .onChange(of: quickShortcut) { _, data in quickTerminal.register(QuickTerminalShortcut.decode(data)) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 740, height: 520)
@@ -299,6 +305,7 @@ struct SpotApp: App {
                 notifications.reopenWorkspace = { openWindow(id: "workspace") }
                 target.fontSize = fontSize
                 target.openSettings = showSettings
+                target.toggleQuickTerminal = toggleQuickTerminal
                 target.openNewWindow = { [weak target] in
                     guard let target else { return }
                     let id = UUID()
@@ -312,6 +319,16 @@ struct SpotApp: App {
             }
             .onChange(of: fontSize) { _, size in target.fontSize = size }
             .onChange(of: notificationBadge) { _, enabled in if !enabled { notifications.clearBadge() } }
+    }
+
+    private func toggleQuickTerminal() {
+        quickTerminal.toggle(primary: workspace) { target in
+            target.fontSize = fontSize
+            target.openSettings = showSettings
+            target.toggleQuickTerminal = toggleQuickTerminal
+            target.deliverTerminalNotification = notifications.deliver
+            target.deliverActivityEffects = notifications.deliverEffects
+        }
     }
 }
 

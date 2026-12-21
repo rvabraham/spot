@@ -217,6 +217,7 @@ final class Workspace: ObservableObject {
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     var openNewWindow: (() -> Void)?
+    var toggleQuickTerminal: (() -> Void)?
     var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
     var deliverActivityEffects: ((ActivityNotificationEvent) -> Void)?
     @Published var terminalNotice: TerminalNotice?
@@ -233,6 +234,7 @@ final class Workspace: ObservableObject {
     private weak var sharedServerWorkspace: Workspace?
     private var sharedSession: String?
     private var sharedRemoteHost: UUID?
+    private var creatingLocalSession = false
     private var modifying = false
     private var toolbarRevealTask: DispatchWorkItem?
     private var paneHeaderRevealTask: DispatchWorkItem?
@@ -313,12 +315,13 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func start(sharingLocalServerWith primary: Workspace? = nil) {
+    func start(sharingLocalServerWith primary: Workspace? = nil, creatingLocalSession: Bool = false) {
         guard !starting else { return }
         starting = true
         sharedServerWorkspace = primary
-        sharedSession = primary?.currentSession
-        sharedRemoteHost = primary?.currentRemoteHost
+        self.creatingLocalSession = creatingLocalSession
+        sharedSession = creatingLocalSession ? nil : primary?.currentSession
+        sharedRemoteHost = creatingLocalSession ? nil : primary?.currentRemoteHost
         startSelectedServer(retry: false)
     }
 
@@ -330,6 +333,7 @@ final class Workspace: ObservableObject {
     private func startSelectedServer(retry: Bool) {
         let primary = sharedServerWorkspace
         let session = sharedSession
+        let creatingLocalSession = creatingLocalSession
         let host = sharedRemoteHost.flatMap { id in remoteHosts.hosts.first(where: { $0.id == id }) }
         let connectionID = UUID()
         let onDisconnect: () -> Void = { [weak self] in
@@ -346,6 +350,7 @@ final class Workspace: ObservableObject {
             if let primary {
                 let source = primary.worker.sync { primary.runtime.windowSource() }
                 return try runtime.startAdditionalWindow(from: source, sessionID: session, remote: host != nil,
+                                                         creatingLocalSession: creatingLocalSession,
                                                          onDisconnect: onDisconnect, onEvent: onEvent)
             }
             return try runtime.newSession(retrySelected: retry, onEvent: onEvent)
@@ -1193,7 +1198,8 @@ final class Workspace: ObservableObject {
         }
 
         func startAdditionalWindow(from source: (server: LocalSpotServer?, remote: SSHRemoteTransport?, localSession: String),
-                                   sessionID: String?, remote: Bool, onDisconnect: @escaping () -> Void,
+                                   sessionID: String?, remote: Bool, creatingLocalSession: Bool,
+                                   onDisconnect: @escaping () -> Void,
                                    onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
             guard let server = source.server else { throw SpotError.message("The local bundled server is not available") }
             let connection = try server.connect(onEvent: onEvent)
@@ -1201,6 +1207,7 @@ final class Workspace: ObservableObject {
             localControl = connection
             self.server = server
             do {
+                if creatingLocalSession { return try createSession() }
                 if remote {
                     guard let transport = source.remote, let sessionID else {
                         throw SpotError.message("The source window is no longer connected to its remote session")

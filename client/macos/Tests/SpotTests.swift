@@ -1279,6 +1279,49 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(primary.localServerStatus?.pid, additional.localServerStatus?.pid)
     }
 
+    @MainActor
+    func testQuickTerminalUsesAnIndependentSessionAndRetainsThePaneWhenHidden() throws {
+        let primary = Workspace(bundle: try appBundle())
+        let quickTerminal = QuickTerminal()
+        var quickWorkspace: Workspace?
+        primary.toggleQuickTerminal = {
+            quickTerminal.toggle(primary: primary) { quickWorkspace = $0 }
+        }
+        defer {
+            if quickWorkspace?.window?.isVisible == true { primary.perform("client.quick_terminal.toggle") }
+            primary.toggleQuickTerminal = nil
+        }
+        XCTAssertTrue(primary.perform("client.quick_terminal.toggle"))
+        let quick = try XCTUnwrap(quickWorkspace)
+        let deadline = Date().addingTimeInterval(8)
+        while (quick.activePane == nil || quick.window == nil), quick.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let session = try XCTUnwrap(quick.currentSession)
+        let pane = try XCTUnwrap(quick.activePane)
+        let panel = try XCTUnwrap(quick.window as? NSPanel)
+        XCTAssertNotEqual(session, primary.currentSession)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(primary.perform("client.quick_terminal.toggle"))
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(primary.perform("client.quick_terminal.toggle"))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(quick.currentSession, session)
+        XCTAssertTrue(quick.activePane === pane)
+    }
+
+    func testQuickTerminalShortcutPersistsPhysicalKeyAndPinUsesVisibleScreenBounds() throws {
+        XCTAssertNil(QuickTerminalShortcut(keyCode: 17, flags: [.shift], chord: "shift+t"))
+        let shortcut = try XCTUnwrap(QuickTerminalShortcut(keyCode: 17, flags: [.control, .option, .shift],
+                                                          chord: "alt+ctrl+shift+t"))
+        XCTAssertEqual(QuickTerminalShortcut.decode(try JSONEncoder().encode(shortcut)), shortcut)
+        XCTAssertEqual(shortcut.keyCode, 17)
+        let screen = CGRect(x: -400, y: 30, width: 1_000, height: 700)
+        XCTAssertEqual(QuickTerminal.frame(in: screen, pin: "top"), CGRect(x: -400, y: 590, width: 1_000, height: 140))
+        XCTAssertEqual(QuickTerminal.frame(in: screen, pin: "right"), CGRect(x: 400, y: 30, width: 200, height: 700))
+    }
+
     func testWorkspaceClientLabelUsesServerValidation() throws {
         let workspace = Workspace(bundle: try appBundle())
         workspace.start()

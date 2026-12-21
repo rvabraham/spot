@@ -156,6 +156,8 @@ extension Workspace {
             return openSettings != nil
         case "client.window.new":
             return openNewWindow != nil && currentSession != nil
+        case "client.quick_terminal.toggle":
+            return toggleQuickTerminal != nil
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
              "client.debug.copy",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
@@ -197,6 +199,7 @@ extension Workspace {
             return true
         }
         switch action {
+        case "client.quick_terminal.toggle": toggleQuickTerminal?()
         case "client.notice.dismiss":
             if sshChallengeNotice {
                 dismissSSHChallengeNotice()
