@@ -290,6 +290,16 @@ enum WorkspaceAnimationStyle: String, CaseIterable {
 enum WorkspaceToolbarPlacement: String, CaseIterable {
     case above, left, right, below
 
+    var actionID: String { "client.setting.interface.toolbar.layout.\(rawValue)" }
+    var actionTitle: String {
+        switch self {
+        case .above: "Tabs Above"
+        case .left: "Tabs on the Left"
+        case .right: "Tabs on the Right"
+        case .below: "Tabs Below"
+        }
+    }
+
     var vertical: Bool { self == .left || self == .right }
     var precedesContent: Bool { self == .above || self == .left }
     var alignment: Alignment {

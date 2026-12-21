@@ -244,7 +244,15 @@ struct SpotApp: App {
                     menuAction("Move Pane Up", "pane.move.up")
                     menuAction("Move Pane Down", "pane.move.down")
                 }
-                Button("Customize View") { showSettings(.appearance) }
+                Menu("Customize View") {
+                    Menu("Toolbar Layout") {
+                        ForEach(WorkspaceToolbarPlacement.allCases, id: \.self) { placement in
+                            menuAction(placement.rawValue.capitalized, placement.actionID)
+                        }
+                    }
+                }
+                menuAction("Navigate Back", "client.navigate.back", shortcut: "alt+cmd+[")
+                menuAction("Navigate Forward", "client.navigate.forward", shortcut: "alt+cmd+]")
                 Divider()
                 menuAction("Reset Font Size", "client.font.reset", shortcut: "cmd+0")
                 menuAction("Increase Font Size", "client.font.increase", shortcut: "cmd+=")

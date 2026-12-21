@@ -72,7 +72,9 @@ enum ShortcutPreferences {
 
 enum ActionCatalog {
     private final class ResourceBundleToken {}
-    static let actions = read("actions", as: [ClientAction].self)
+    static let actions = read("actions", as: [ClientAction].self) + WorkspaceToolbarPlacement.allCases.map {
+        ClientAction(id: $0.actionID, title: $0.actionTitle, group: "View")
+    }
     static let shortcuts = read("default-shortcuts", as: [DefaultShortcut].self)
     static let byAction = Dictionary(grouping: shortcuts, by: \.action)
 
@@ -128,6 +130,7 @@ enum ActionCatalog {
 
 extension Workspace {
     func supports(_ action: String, chord: String? = nil) -> Bool {
+        if WorkspaceToolbarPlacement.allCases.contains(where: { $0.actionID == action }) { return true }
         if action == "client.setting.interface.animation.style" {
             return !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         }
@@ -150,6 +153,8 @@ extension Workspace {
             return canCloseSession
         case "session.undo_close":
             return canCloseSession
+        case "client.navigate.back", "client.navigate.forward":
+            return canNavigateTab(forward: action == "client.navigate.forward")
         case "client.tab.rename", "client.tab.mute", "client.tab.unread":
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.reset":
@@ -214,6 +219,11 @@ extension Workspace {
     func perform(_ action: String, chord: String? = nil, value: String? = nil, pasteboard: NSPasteboard = .general,
                  preferences: UserDefaults = .standard) -> Bool {
         guard supports(action, chord: chord) else { return false }
+        if let placement = WorkspaceToolbarPlacement.allCases.first(where: { $0.actionID == action }) {
+            preferences.set(placement.rawValue, forKey: WorkspacePreference.toolbarPlacement)
+            palette = false
+            return true
+        }
         if let input = PaletteInput.actions[action] {
             let argument = value ?? (action == "client.tab.goto" ? chord?.split(separator: "+").last.map(String.init) : nil)
             guard let argument, let apply = input.operation(argument, self) else { return false }
@@ -268,6 +278,8 @@ extension Workspace {
         case "session.new": newSession()
         case "session.close": closeSession()
         case "session.undo_close": undoClose()
+        case "client.navigate.back", "client.navigate.forward":
+            navigateTab(forward: action == "client.navigate.forward")
         case "session.refresh": refreshSessions()
         case "session.rename":
             if let id = currentSession {

@@ -198,6 +198,8 @@ final class Workspace: ObservableObject {
 
     @Published private(set) var tabs: [WorkspaceTab] = []
     @Published private(set) var selection: String?
+    private var tabBack: [String: [String]] = [:]
+    private var tabForward: [String: [String]] = [:]
     @Published private(set) var mutedTabs = Set<String>()
     @Published private(set) var unreadTabs = Set<String>()
     @Published var failure: String?
@@ -979,10 +981,43 @@ final class Workspace: ObservableObject {
         })
     }
 
-    func select(_ id: String) {
+    func canNavigateTab(forward: Bool) -> Bool {
+        navigationTarget(forward: forward) != nil
+    }
+
+    private func navigationTarget(forward: Bool) -> String? {
+        guard let session = currentSession else { return nil }
+        let history = (forward ? tabForward[session] : tabBack[session]) ?? []
+        return history.last { id in id != selection && tabs.contains { $0.id == id } }
+    }
+
+    func navigateTab(forward: Bool) {
+        guard let session = currentSession, let current = selection,
+              let target = navigationTarget(forward: forward) else { return }
+        var history = (forward ? tabForward[session] : tabBack[session]) ?? []
+        guard let index = history.lastIndex(of: target) else { return }
+        history.removeSubrange(index...)
+        if forward {
+            tabForward[session] = history
+            tabBack[session, default: []].append(current)
+        } else {
+            tabBack[session] = history
+            tabForward[session, default: []].append(current)
+        }
+        select(target, recordingVisit: false)
+    }
+
+    private func recordTabVisit() {
+        guard let session = currentSession, let selection else { return }
+        tabBack[session, default: []].append(selection)
+        tabForward[session] = nil
+    }
+
+    func select(_ id: String, recordingVisit: Bool = true) {
         guard tabs.contains(where: { $0.id == id }) else { return }
         unreadTabs.remove(id)
         guard selection != id else { return }
+        if recordingVisit { recordTabVisit() }
         dismissFind()
         selection = id
         zoom = false
@@ -1196,6 +1231,7 @@ final class Workspace: ObservableObject {
         dismissFind()
         let pane = TerminalPane(opened.pane.id, stream: opened.pane.stream)
         tabs.append(.init(id: opened.id, tree: .terminal(pane), focus: pane.id))
+        recordTabVisit()
         selection = opened.id
         zoom = false
     }

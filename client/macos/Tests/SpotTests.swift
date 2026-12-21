@@ -227,6 +227,39 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(ShortcutPreferences.chord(for: shortcut, defaults: defaults), shortcut.chord)
     }
 
+    func testTabNavigationActionsFollowVisitsAndToolbarActionsSetPlacement() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.selection != nil }
+        let first = try XCTUnwrap(workspace.selection)
+        XCTAssertFalse(workspace.supports("client.navigate.back"))
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        let second = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.navigate.back", chord: "alt+cmd+["))
+        XCTAssertEqual(workspace.selection, first)
+        XCTAssertTrue(workspace.perform("client.navigate.forward", chord: "alt+cmd+]"))
+        XCTAssertEqual(workspace.selection, second)
+        XCTAssertFalse(workspace.supports("client.navigate.forward"))
+
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for placement in [WorkspaceToolbarPlacement.right, .below] {
+            let action = try XCTUnwrap(ActionCatalog.actions.first { $0.id == placement.actionID })
+            XCTAssertTrue(workspace.perform(action.id, preferences: defaults))
+            XCTAssertEqual(defaults.string(forKey: WorkspacePreference.toolbarPlacement), placement.rawValue)
+        }
+    }
+
     func testPalettePagingAndShortcutRecording() throws {
         XCTAssertEqual(ActionPalette.moveSelection(from: 0, chord: "pagedown", count: 37), 15)
         XCTAssertEqual(ActionPalette.moveSelection(from: 30, chord: "pagedown", count: 37), 36)
