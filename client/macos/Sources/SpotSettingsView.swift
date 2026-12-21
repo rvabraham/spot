@@ -1066,6 +1066,7 @@ struct SpotSettingsView: View {
                         .foregroundStyle(.white)
                         .frame(width: 32, height: 32)
                         .background(iconColor(.server).gradient, in: Circle())
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Spot Server").font(.system(size: 13, weight: .semibold))
                         HStack(spacing: 6) {
@@ -1073,7 +1074,7 @@ struct SpotSettingsView: View {
                                 .font(.caption)
                             if serverStatus != nil { serverDetailsButton }
                         }
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(settingsSecondaryLabelColor)
                     }
                     Spacer()
                     if serverStartupFailure != nil, useBundledServer != nil {
@@ -1105,11 +1106,13 @@ struct SpotSettingsView: View {
                         }
                         Spacer()
                         Button(action: openTailscaleSetup) {
-                            Label("Set Up…", systemImage: "qrcode").padding(.horizontal, -2)
+                            Label("Set Up…", systemImage: "qrcode")
+                                .foregroundStyle(serverActionForeground)
+                                .padding(.horizontal, -2)
                         }
                             .buttonStyle(.borderedProminent)
                             .buttonBorderShape(.capsule)
-                            .tint(settingsControlTint)
+                            .tint(serverActionTint)
                             .accessibilityLabel("Set up Tailscale to pair a device")
                     }
                     .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
@@ -1120,7 +1123,7 @@ struct SpotSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Installed").font(.system(size: 13))
-                            Text("Bundled with Spot.").foregroundStyle(.secondary)
+                            Text("Bundled with Spot.").foregroundStyle(settingsSecondaryLabelColor)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
                             }
@@ -1131,7 +1134,7 @@ struct SpotSettingsView: View {
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
                         Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
-                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                            .font(.system(size: 13)).foregroundStyle(settingsSecondaryLabelColor)
                         if updateServerChannel != nil {
                             Button {
                                 showServerChannel = true
@@ -1164,7 +1167,7 @@ struct SpotSettingsView: View {
                                 .font(.system(size: 13, weight: .semibold))
                             Text(tailscaleStatus?.isRunning == true
                                  ? tailscaleStatus?.address ?? "This Mac is on your tailnet."
-                                 : "Connect this Mac securely to your tailnet.")
+                                 : "Access Spot securely from your other devices.")
                                 .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         .accessibilityElement(children: .combine)
@@ -1175,11 +1178,11 @@ struct SpotSettingsView: View {
                                 .disabled(tailscaleBusy)
                         } else {
                             Button(action: openTailscaleSetup) {
-                                Text("Sign In").padding(.horizontal, -2)
+                                Text("Sign In").foregroundStyle(serverActionForeground).padding(.horizontal, -2)
                             }
                                 .buttonStyle(.borderedProminent)
                                 .buttonBorderShape(.capsule)
-                                .tint(settingsControlTint)
+                                .tint(serverActionTint)
                                 .accessibilityLabel("Sign in to Tailscale")
                         }
                     }
@@ -3069,6 +3072,10 @@ struct SpotSettingsView: View {
     }
 
     private var settingsControlTint: Color { color(dark: (47, 130, 251), light: (0, 89, 233)) }
+
+    private var serverActionTint: Color { color(dark: (36, 128, 255), light: (0, 89, 233)) }
+
+    private var serverActionForeground: Color { scheme == .dark ? sidebarColor : .white }
 
     private func iconColor(_ page: SettingsDestination) -> Color {
         switch page {
