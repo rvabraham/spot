@@ -1,0 +1,32 @@
+name: Build and test
+
+on:
+  push:
+    branches: ['devin/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    if: ${{ github.event.repository.private == false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: go build ./cmd/...
+      - run: go test ./...
+      - if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s packaging
+        working-directory: .
