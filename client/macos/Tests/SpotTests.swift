@@ -143,6 +143,15 @@ final class SpotTests: XCTestCase {
         XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket(""))
     }
 
+    func testImportedThemeValidatesAndPersistsColors() throws {
+        let data = Data(#"{"name":"Studio","background":0,"foreground":16777215,"palette":[0,1,2,3,4,5,6,7]}"#.utf8)
+        let theme = try SettingsTheme.importing(data)
+        let restored = try XCTUnwrap(SettingsTheme.imported(from: JSONEncoder().encode([theme])).first)
+        XCTAssertEqual(restored.id, theme.id)
+        XCTAssertEqual(restored.palette, Array(0...7))
+        XCTAssertThrowsError(try SettingsTheme.importing(Data(#"{"name":"Invalid","background":16777216,"foreground":0,"palette":[]}"#.utf8)))
+    }
+
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let queue = try XCTUnwrap(device.makeCommandQueue())

@@ -29,6 +29,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
+    @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
     @AppStorage(WorkspacePreference.terminalBold) private var bold = true
@@ -51,6 +52,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.fontSize = workspace.fontSize
         view.darkTheme = darkTheme
         view.lightTheme = lightTheme
+        view.importedThemes = SettingsTheme.imported(from: importedThemes)
         view.darkGlassTint = glassTint
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
@@ -79,6 +81,7 @@ final class PlatformRenderView: NSView {
     var fontSize: CGFloat = 12
     var darkTheme = "merino-dark"
     var lightTheme = "merino-light"
+    var importedThemes: [SettingsTheme] = []
     var darkGlassTint: CGFloat = 0
     var characterSpacing: CGFloat = 0
     var fontOptions = TerminalFontOptions()
@@ -212,7 +215,10 @@ final class PlatformRenderView: NSView {
                 fg = TerminalColors.foreground.usingColorSpace(.sRGB) ?? fg
                 bg = TerminalColors.background.usingColorSpace(.sRGB) ?? bg
                 let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                if let theme = (dark ? SettingsTheme.dark : SettingsTheme.light).first(where: { $0.id == (dark ? darkTheme : lightTheme) }) {
+                let selected = dark ? darkTheme : lightTheme
+                let imported = importedThemes.first { $0.id == selected }
+                surface?.themePalette = imported?.palette ?? []
+                if let theme = imported ?? (dark ? SettingsTheme.dark : SettingsTheme.light).first(where: { $0.id == selected }) {
                     fg = SettingsTheme.color(theme.foreground)
                     bg = SettingsTheme.color(theme.background)
                 }

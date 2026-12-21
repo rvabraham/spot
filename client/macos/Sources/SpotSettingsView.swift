@@ -1,5 +1,6 @@
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 private struct ActivityNotificationToggle: View {
     let event: ActivityNotificationEvent
@@ -31,12 +32,36 @@ enum SpotAppearance: String, CaseIterable {
     }
 }
 
-struct SettingsTheme: Identifiable {
+struct SettingsTheme: Identifiable, Codable {
     let id: String
     let name: String
     let background: UInt32
     let foreground: UInt32
     let palette: [UInt32]
+    static let importedKey = "Workspace.importedTerminalThemes"
+
+    static func imported(from data: Data) -> [Self] {
+        ((try? JSONDecoder().decode([Self].self, from: data)) ?? []).filter(\.valid)
+    }
+
+    private var valid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (palette.count == 8 || palette.count == 16) &&
+            ([background, foreground] + palette).allSatisfy { $0 <= 0xffffff }
+    }
+
+    static func importing(_ data: Data) throws -> Self {
+        struct FileTheme: Decodable {
+            let name: String
+            let background: UInt32
+            let foreground: UInt32
+            let palette: [UInt32]
+        }
+        let file = try JSONDecoder().decode(FileTheme.self, from: data)
+        let theme = Self(UUID().uuidString, file.name, file.background, file.foreground, file.palette)
+        guard theme.valid else { throw SpotError.message("Use a theme name, RGB colors, and 8 or 16 palette colors.") }
+        return theme
+    }
 
     init(_ id: String, _ name: String, _ background: UInt32, _ foreground: UInt32, _ palette: [UInt32]) {
         self.id = id
@@ -316,6 +341,9 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
+    @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
+    @State private var importingTheme = false
+    @State private var themeImportError: String?
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
     @AppStorage("Workspace.darkUsesExtendedThemePalette") private var darkExtendedPalette = true
     @AppStorage("Workspace.lightUsesExtendedThemePalette") private var lightExtendedPalette = true
@@ -898,10 +926,23 @@ struct SpotSettingsView: View {
                 }
             }
         case .themes:
-            themeSection("Light Mode", choices: SettingsTheme.light, selection: $lightTheme,
+            let imported = SettingsTheme.imported(from: importedThemes)
+            themeSection("Light Mode", choices: SettingsTheme.light + imported, selection: $lightTheme,
                          extended: $lightExtendedPalette, active: scheme == .light)
-            themeSection("Dark Mode", choices: SettingsTheme.dark, selection: $darkTheme,
+            themeSection("Dark Mode", choices: SettingsTheme.dark + imported, selection: $darkTheme,
                          extended: $darkExtendedPalette, active: scheme == .dark)
+            section("Import Theme") {
+                card {
+                    row("Import a JSON terminal theme") {
+                        Button("Import") { importingTheme = true }.buttonBorderShape(.capsule)
+                    }
+                    if let themeImportError {
+                        Text(themeImportError).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
+                }
+            }
+            .fileImporter(isPresented: $importingTheme, allowedContentTypes: [.json], onCompletion: importTheme)
         case .fontSize:
             section("Typography") {
                 card {
@@ -1284,6 +1325,25 @@ struct SpotSettingsView: View {
         }
     }
 
+    private func importTheme(_ result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: 65_537) ?? Data()
+            guard data.count <= 65_536 else { throw SpotError.message("Theme files must be at most 64 KB.") }
+            let theme = try SettingsTheme.importing(data)
+            importedThemes = try JSONEncoder().encode(SettingsTheme.imported(from: importedThemes) + [theme])
+            if scheme == .dark { darkTheme = theme.id }
+            else { lightTheme = theme.id }
+            themeImportError = nil
+        } catch {
+            themeImportError = error.localizedDescription
+        }
+    }
+
     private func themeButton(_ theme: SettingsTheme, selection: Binding<String>) -> some View {
         let selected = selection.wrappedValue == theme.id
         return Button { selection.wrappedValue = theme.id } label: {
@@ -1297,7 +1357,7 @@ struct SpotSettingsView: View {
                             .foregroundStyle(Color(nsColor: SettingsTheme.color(theme.palette[4])))
                     }
                     HStack(spacing: -2) {
-                        ForEach(theme.palette, id: \.self) { rgb in
+                        ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 13, height: 13)
                                 .overlay { Circle().strokeBorder(Color(nsColor: SettingsTheme.color(theme.background)), lineWidth: 1) }
                         }
