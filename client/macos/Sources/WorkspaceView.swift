@@ -205,7 +205,8 @@ struct WorkspaceView: View {
                 .accessibilityHidden(true)
         }
         .sheet(item: $workspace.remoteHostEditor) { draft in
-            RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
+            RemoteHostEditor(draft: draft, hosts: workspace.remoteHosts, pairingContext: workspace.pairingJoinContext,
+                             connectPairedHost: { workspace.connectHost($0) })
         }
         .sheet(isPresented: $showReconnectDiagnostics) {
             VStack(alignment: .leading, spacing: 12) {

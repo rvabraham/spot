@@ -18,7 +18,7 @@
             <key>CFBundleURLName</key>
             <string>com.rvabraham.spot.session</string>
             <key>CFBundleURLSchemes</key>
-            <array><string>spot</string><string>pair</string><string>rex</string></array>
+            <array><string>spot</string></array>
         </dict>
     </array>
 </dict>

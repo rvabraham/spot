@@ -659,6 +659,8 @@ struct SpotSettingsView: View {
     var requestPairing: DevicePairingRequest = { _, complete in
         complete(.failure(SpotError.message("Spot Server is unavailable.")))
     }
+    var pairingContext: () -> PairingJoinContext? = { nil }
+    var connectPairedHost: (SSHRemoteHost) -> Void = { _ in }
     @State private var appUpdateAutomationVisible = false
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginItemMessage: String?
@@ -887,7 +889,7 @@ struct SpotSettingsView: View {
             if destination == .server { refreshTailscale() }
         }
         .sheet(item: $hostEditor) { draft in
-            RemoteHostEditor(draft: draft, save: remoteHosts.save)
+            RemoteHostEditor(draft: draft, hosts: remoteHosts, pairingContext: pairingContext, connectPairedHost: connectPairedHost)
         }
         .sheet(isPresented: Binding(
             get: { recordingShortcut != nil },

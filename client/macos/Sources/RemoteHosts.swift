@@ -54,6 +54,8 @@ final class RemoteHosts: ObservableObject {
             name = host?.name ?? ""
             icon = host?.displayIcon ?? .globe
         }
+
+        var pairingInvitation: String? { PairingInvitation.link(from: address) }
     }
 
     private static let storageKey = "Spot.remoteSSHHosts"
@@ -146,6 +148,12 @@ final class RemoteHosts: ObservableObject {
         return record
     }
 
+    func savePaired(_ endpoint: URL, label: String, for draft: Draft) throws -> SSHRemoteHost {
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try savePaired(endpoint, name: name.isEmpty ? label : name, id: draft.isNew ? nil : draft.id,
+                              icon: draft.icon == .globe ? nil : draft.icon)
+    }
+
     private func store(_ updated: [SSHRemoteHost]) throws {
         defaults.set(try JSONEncoder().encode(updated), forKey: Self.storageKey)
         hosts = updated
@@ -198,12 +206,20 @@ struct RemotePasswordView: View {
 }
 
 struct RemoteHostEditor: View {
+    private struct Join {
+        let invitation: String
+        let context: PairingJoinContext
+    }
+
     @State var draft: RemoteHosts.Draft
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @FocusState private var urlFocused: Bool
     @State private var error: String?
-    let save: (RemoteHosts.Draft) throws -> Void
+    @State private var join: Join?
+    let hosts: RemoteHosts
+    let pairingContext: () -> PairingJoinContext?
+    let connectPairedHost: (SSHRemoteHost) -> Void
 
     private var actionTint: Color {
         scheme == .dark ? Color(.sRGB, red: 36 / 255, green: 128 / 255, blue: 1)
@@ -216,6 +232,17 @@ struct RemoteHostEditor: View {
     }
 
     var body: some View {
+        if let join {
+            PairingJoinView(helper: join.context.helper, state: join.context.state, connect: { endpoint, label in
+                let host = try hosts.savePaired(endpoint, label: label, for: draft)
+                connectPairedHost(host)
+            }, invitation: join.invitation, goBack: { self.join = nil })
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 18) {
                 Image(systemName: draft.icon.symbol).font(.system(size: 26))
@@ -266,7 +293,7 @@ struct RemoteHostEditor: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local, or a paired-device address.")
+                Text(error ?? "Enter an SSH login, such as ssh://you@studio.local, or a pairing invitation.")
                     .font(.system(size: 11))
                     .foregroundStyle(error == nil ? footnoteColor : .red)
                     .padding(.leading, 10)
@@ -282,12 +309,7 @@ struct RemoteHostEditor: View {
                     : Color(.sRGB, red: 212 / 255, green: 226 / 255, blue: 249 / 255)))
                 .keyboardShortcut(.cancelAction)
                 Button(draft.isNew ? "Add" : "Save") {
-                    do {
-                        try save(draft)
-                        dismiss()
-                    } catch {
-                        self.error = error.localizedDescription
-                    }
+                    submit()
                 }
                 .buttonStyle(FooterButton(width: draft.isNew ? 53 : 60,
                     foreground: scheme == .dark ? Color(.sRGB, red: 13 / 255, green: 17 / 255, blue: 23 / 255) : .white,
@@ -301,6 +323,24 @@ struct RemoteHostEditor: View {
         .background(scheme == .dark ? Color(.sRGB, red: 9 / 255, green: 13 / 255, blue: 19 / 255)
                     : Color(.sRGB, white: 249 / 255))
         .onAppear { urlFocused = true }
+    }
+
+    private func submit() {
+        if let invitation = draft.pairingInvitation {
+            guard let context = pairingContext() else {
+                error = "Start Spot Server to pair with a remote host."
+                return
+            }
+            error = nil
+            join = Join(invitation: invitation, context: context)
+            return
+        }
+        do {
+            try hosts.save(draft)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private struct HostTextFieldBezel: ViewModifier {
