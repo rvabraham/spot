@@ -24,13 +24,27 @@ import (
 )
 
 type options struct {
-	User          string
-	Password      string
-	AuthorizedKey string
-	UnixTarget    string
-	TCPPort       uint16
-	ListenPort    uint16
-	HostKeyPath   string
+	User                string
+	Password            string
+	AuthorizedKey       string
+	UnixTarget          string
+	TCPPort             uint16
+	ListenPort          uint16
+	HostKeyPath         string
+	KeyboardInteractive *keyboardInteractive
+}
+
+type keyboardInteractive struct {
+	Name        string
+	Instruction string
+	Prompts     []authPrompt
+	Outcome     string
+}
+
+type authPrompt struct {
+	Text   string
+	Echo   bool
+	Answer string
 }
 
 type endpoint struct {
@@ -62,8 +76,24 @@ func run() error {
 }
 
 func serve(ctx context.Context, home string, opts options, ready func(endpoint) error) error {
-	if opts.User == "" || opts.Password == "" || (opts.UnixTarget != "" && !filepath.IsAbs(opts.UnixTarget)) {
-		return errors.New("fixture requires a user, a disposable password, and an absolute Unix target if set")
+	if opts.User == "" || (opts.Password == "" && opts.KeyboardInteractive == nil) ||
+		(opts.UnixTarget != "" && !filepath.IsAbs(opts.UnixTarget)) {
+		return errors.New("fixture requires a user, a disposable password or keyboard-interactive challenge, and an absolute Unix target if set")
+	}
+	if challenge := opts.KeyboardInteractive; challenge != nil {
+		if len(challenge.Prompts) == 0 {
+			return errors.New("keyboard-interactive challenge requires at least one prompt")
+		}
+		for _, prompt := range challenge.Prompts {
+			if prompt.Text == "" {
+				return errors.New("keyboard-interactive prompt text must not be empty")
+			}
+		}
+		switch challenge.Outcome {
+		case "", "accept", "reject", "disconnect":
+		default:
+			return errors.New("invalid keyboard-interactive outcome")
+		}
 	}
 	var authorized ssh.PublicKey
 	if opts.AuthorizedKey != "" {
@@ -78,19 +108,22 @@ func serve(ctx context.Context, home string, opts options, ready func(endpoint) 
 		return err
 	}
 	denied := errors.New("fixture authentication rejected")
-	config := &ssh.ServerConfig{
-		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+	config := &ssh.ServerConfig{}
+	if opts.Password != "" {
+		config.PasswordCallback = func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if meta.User() == opts.User && subtle.ConstantTimeCompare(password, []byte(opts.Password)) == 1 {
 				return nil, nil
 			}
 			return nil, denied
-		},
-		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if meta.User() == opts.User && authorized != nil && subtle.ConstantTimeCompare(key.Marshal(), authorized.Marshal()) == 1 {
+		}
+	}
+	if authorized != nil {
+		config.PublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if meta.User() == opts.User && subtle.ConstantTimeCompare(key.Marshal(), authorized.Marshal()) == 1 {
 				return nil, nil
 			}
 			return nil, denied
-		},
+		}
 	}
 	config.AddHostKey(host)
 	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(opts.ListenPort))))
@@ -141,7 +174,13 @@ func serveConnection(ctx context.Context, conn net.Conn, config *ssh.ServerConfi
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	server, channels, requests, err := ssh.NewServerConn(conn, config)
+	connectionConfig := *config
+	if challenge := opts.KeyboardInteractive; challenge != nil {
+		connectionConfig.KeyboardInteractiveCallback = func(meta ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			return nil, challenge.authenticate(meta.User(), opts.User, ask, func() { _ = conn.Close() })
+		}
+	}
+	server, channels, requests, err := ssh.NewServerConn(conn, &connectionConfig)
 	if err != nil {
 		return
 	}
@@ -160,6 +199,37 @@ func serveConnection(ctx context.Context, conn net.Conn, config *ssh.ServerConfi
 			_ = ch.Reject(ssh.UnknownChannelType, "unsupported fixture channel")
 		}
 	}
+}
+
+func (challenge *keyboardInteractive) authenticate(user, expectedUser string, ask ssh.KeyboardInteractiveChallenge, disconnect func()) error {
+	denied := errors.New("fixture authentication rejected")
+	if user != expectedUser {
+		return denied
+	}
+	prompts := make([]string, len(challenge.Prompts))
+	echo := make([]bool, len(prompts))
+	for i, prompt := range challenge.Prompts {
+		prompts[i], echo[i] = prompt.Text, prompt.Echo
+	}
+	answers, err := ask(challenge.Name, challenge.Instruction, prompts, echo)
+	if err != nil {
+		return err
+	}
+	if challenge.Outcome == "disconnect" {
+		disconnect()
+		return denied
+	}
+	if challenge.Outcome == "reject" || len(answers) != len(prompts) {
+		return denied
+	}
+	valid := 1
+	for i, answer := range answers {
+		valid &= subtle.ConstantTimeCompare([]byte(answer), []byte(challenge.Prompts[i].Answer))
+	}
+	if valid != 1 {
+		return denied
+	}
+	return nil
 }
 
 func session(ctx context.Context, incoming ssh.NewChannel, home string) {
