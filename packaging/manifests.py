@@ -10,6 +10,7 @@ from build import HOST, DESCRIPTION, arch_hooks, digest, systemd_files
 BREW = '''class Spot < Formula
   desc "Spot terminal multiplexer server and CLI"
   homepage "https://github.com/rvabraham/spot"
+  license "MIT"
   version "{version}"
 {platforms}
   def install
@@ -43,7 +44,7 @@ FLAKE = '''{
               ln -s spot "$out/bin/spot-open"
             '';
             dontStrip = true;
-            meta.mainProgram = "spot";
+              meta = { mainProgram = "spot"; license = pkgs.lib.licenses.mit; };
           };
         }
       ) assets;
@@ -96,7 +97,7 @@ def manifests(release, output):
         unit_install = "".join(f'  install -Dm644 "$srcdir/{source}" "$pkgdir/{name}"\n' for source, name in units.items())
         write(aur / "PKGBUILD", (
             f"pkgname=spot-bin\npkgver={version.replace('-', '.')}\npkgrel=1\n"
-            f"pkgdesc='{DESCRIPTION}'\nurl='{HOST}'\nlicense=('custom')\n"
+            f"pkgdesc='{DESCRIPTION}'\nurl='{HOST}'\nlicense=('MIT')\n"
             "arch=('x86_64' 'aarch64')\nprovides=('spot')\nconflicts=('spot')\noptions=('!debug' '!strip')\n"
             "backup=('etc/spot/accounts.jsonc' 'etc/pam.d/spot-login-server')\n"
             f"install=spot.install\nsource=({unit_sources})\nsha256sums=({unit_checksums})\n"
@@ -118,7 +119,7 @@ def manifests(release, output):
             installers.append((winget_arch, asset))
     suffix = "" if channel == "stable" else "." + channel.capitalize()
     if scoop:
-        manifest = dict(version=version, description=DESCRIPTION, homepage=HOST, license="Unspecified",
+        manifest = dict(version=version, description=DESCRIPTION, homepage=HOST, license="MIT",
                         architecture=scoop, bin=["spot.exe", "spot-open.exe"])
         write(output / ("bucket/spot" + suffix.lower() + ".json"), json.dumps(manifest, indent=2) + "\n")
     if installers:
@@ -131,7 +132,7 @@ def manifests(release, output):
         locale = (
             header + "PackageLocale: en-US\nPublisher: Spot\n"
             f"PackageName: Spot Server{(' ' + channel.capitalize()) if suffix else ''}\n"
-            f"License: Unspecified\nShortDescription: {DESCRIPTION}\n"
+            f"License: MIT\nShortDescription: {DESCRIPTION}\n"
         )
         write(output / f"{package}.locale.en-US.yaml", locale + "ManifestType: defaultLocale\n" + manifest_version)
         data = header + "InstallerType: wix\nScope: machine\nInstallers:\n"

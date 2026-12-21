@@ -9,13 +9,20 @@ import (
 	"strings"
 )
 
-const defaultReleaseBase = "https://github.com/rvabraham/spot/releases/download"
+const defaultPagesBase = "https://rvabraham.github.io/spot"
 
 func ReleaseBaseOverride() string {
 	return os.Getenv("SPOT_RELEASE_BASE_URL")
 }
 
+func PagesBaseOverride() string {
+	return os.Getenv("SPOT_PAGES_BASE_URL")
+}
+
 func DefaultScriptURL() string {
+	if site := PagesBaseOverride(); site != "" {
+		return strings.TrimRight(site, "/") + "/install.sh"
+	}
 	if base := ReleaseBaseOverride(); base != "" {
 		return strings.TrimRight(base, "/") + "/channel-stable/install.sh"
 	}
@@ -23,7 +30,7 @@ func DefaultScriptURL() string {
 	if host != "" {
 		return "https://" + host + "/spot/install.sh"
 	}
-	return defaultReleaseBase + "/channel-stable/install.sh"
+	return defaultPagesBase + "/install.sh"
 }
 
 func FetchScript(ctx context.Context, client *http.Client, url string) ([]byte, error) {

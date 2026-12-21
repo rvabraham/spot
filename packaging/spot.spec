@@ -2,7 +2,7 @@ Name: spot
 Version: %{spot_version}
 Release: %{spot_release}
 Summary: Spot terminal multiplexer server and CLI
-License: LicenseRef-Spot
+License: MIT
 URL: https://github.com/rvabraham/spot
 AutoReqProv: no
 %global debug_package %{nil}

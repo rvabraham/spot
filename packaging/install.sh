@@ -3,6 +3,8 @@ set -eu
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 base=${SPOT_RELEASE_BASE_URL:-https://github.com/rvabraham/spot/releases/download}
+site=${SPOT_PAGES_BASE_URL:-https://rvabraham.github.io/spot}
+if [ -n "${SPOT_RELEASE_BASE_URL:-}" ] && [ -z "${SPOT_PAGES_BASE_URL:-}" ]; then site=$base; fi
 channel=stable
 mode=auto
 version=
@@ -12,12 +14,13 @@ while [ "$#" -gt 0 ]; do
             [ "$mode" = auto ] || die "choose only one install mode"
             mode=${1#--}
             shift ;;
-        --channel|--version|--release-base)
+        --channel|--version|--release-base|--pages-base)
             [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
             case "$1" in
                 --channel) channel=$2 ;;
                 --version) version=$2 ;;
-                --release-base) base=$2 ;;
+                --release-base) base=$2; if [ -z "${SPOT_PAGES_BASE_URL:-}" ]; then site=$base; fi ;;
+                --pages-base) site=$2; SPOT_PAGES_BASE_URL=$site ;;
             esac
             shift 2 ;;
         --help)
@@ -29,6 +32,7 @@ done
 
 case "$channel" in stable|preview|snapshot) ;; *) die "unknown release channel: $channel";; esac
 case "$base" in https://*|http://*) ;; *) die "invalid release base URL";; esac
+case "$site" in https://*|http://*) ;; *) die "invalid Pages base URL";; esac
 case "$(uname -s)" in
     Linux) os=linux ;;
     Darwin) os=darwin ;;
@@ -77,7 +81,7 @@ trap 'exit 1' HUP INT TERM
 selection=pinned
 if [ -z "$version" ]; then
     selection=$channel
-    get "${base%/}/channel-$channel/version.txt" "$stage/version" || die "cannot resolve $channel"
+    get "${site%/}/channel-$channel/version.txt" "$stage/version" || die "cannot resolve $channel"
     version=$(cat "$stage/version")
 fi
 version=${version#v}

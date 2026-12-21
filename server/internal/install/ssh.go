@@ -21,6 +21,7 @@ type SSHRunner struct {
 	SSHPath        string
 	Options        []string
 	ReleaseBaseURL string
+	PagesBaseURL   string
 	Verify         func(context.Context, string, string, bool) (*RemoteServer, error)
 }
 
@@ -145,6 +146,9 @@ func (r SSHRunner) removeStaged(ctx context.Context, host, staged string) error 
 func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method, channel string, input io.Reader, log io.Writer, args []string) (string, json.RawMessage, error) {
 	if r.ReleaseBaseURL != "" {
 		args = append(args, "--release-base", r.ReleaseBaseURL)
+	}
+	if r.PagesBaseURL != "" {
+		args = append(args, "--pages-base", r.PagesBaseURL)
 	}
 	if channel != "" {
 		args = append(args, "--channel", channel)
