@@ -551,7 +551,7 @@ struct WorkspaceView: View {
             workspace.beginTabRename(tab, inline: inline)
         })
         .accessibilityAddTraits(tab.id == workspace.selection ? .isSelected : [])
-        .background(TabHoverCard(title: tab.title))
+        .background(TabHoverCard(id: tab.id, title: tab.title, load: { workspace.loadTabHover(tab, completion: $0) }))
         .contextMenu {
             Button("Rename Tab…", systemImage: "pencil") {
                 workspace.beginTabRename(tab, inline: inline)
@@ -802,22 +802,29 @@ struct WorkspaceView: View {
 }
 
 private struct TabHoverCard: NSViewRepresentable {
+    let id: String
     let title: String
+    let load: (@escaping ([TabHoverPane]) -> Void) -> Void
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
     func updateNSView(_ view: Anchor, context: Context) {
-        if view.title != title {
+        if view.title != title || view.id != id {
             view.dismiss()
             view.title = title
+            view.id = id
         }
+        view.load = load
     }
 
     final class Anchor: NSView {
         var title = ""
+        var id = ""
+        var load: ((@escaping ([TabHoverPane]) -> Void) -> Void)?
         private var tracking: NSTrackingArea?
         private var pending: DispatchWorkItem?
         private var panel: NSPanel?
+        private var hoverID: UUID?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -847,6 +854,7 @@ private struct TabHoverCard: NSViewRepresentable {
         func dismiss() {
             pending?.cancel()
             pending = nil
+            hoverID = nil
             if let panel {
                 panel.parent?.removeChildWindow(panel)
                 panel.orderOut(nil)
@@ -855,10 +863,44 @@ private struct TabHoverCard: NSViewRepresentable {
         }
 
         private func show() {
+            let hoverID = UUID()
+            self.hoverID = hoverID
+            load? { [weak self] rows in
+                guard let self, self.hoverID == hoverID else { return }
+                self.show(rows)
+            }
+        }
+
+        private func show(_ rows: [TabHoverPane]) {
             guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor,
                   visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
             let anchor = window.convertToScreen(convert(bounds, to: nil))
-            let frame = CGRect(x: anchor.minX, y: anchor.minY - 26, width: anchor.width, height: 22)
+            let screen = window.screen?.visibleFrame ?? window.frame
+            let width = max(anchor.width, 190)
+            let content = NSHostingView(rootView: VStack(alignment: .leading, spacing: 4) {
+                Text(title).fontWeight(.semibold)
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(row.title, systemImage: "terminal")
+                        if let directory = row.directory { Text(directory).foregroundStyle(.secondary) }
+                        ForEach(row.activity) { item in
+                            Text(item.tabStatus)
+                            if let message = item.message { Text(message).foregroundStyle(.secondary) }
+                        }
+                        if let child = row.child { Label(child, systemImage: "terminal").foregroundStyle(.secondary) }
+                    }
+                    .padding(.leading, 6)
+                }
+            }
+            .font(.system(size: 11))
+            .lineLimit(1)
+            .padding(8)
+            .frame(width: width, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9)))
+            let height = content.fittingSize.height
+            let x = min(max(screen.minX, anchor.minX), screen.maxX - width)
+            let y = anchor.minY - height - 4
+            let frame = CGRect(x: x, y: y >= screen.minY ? y : anchor.maxY + 4, width: width, height: height)
             let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
             panel.isOpaque = false
@@ -867,14 +909,7 @@ private struct TabHoverCard: NSViewRepresentable {
             panel.hidesOnDeactivate = true
             panel.setAccessibilitySubrole(.systemDialog)
             panel.appearance = window.effectiveAppearance
-            panel.contentView = NSHostingView(rootView:
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .frame(width: frame.width, height: frame.height, alignment: .leading)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
-            )
+            panel.contentView = content
             window.addChildWindow(panel, ordered: .above)
             self.panel = panel
         }

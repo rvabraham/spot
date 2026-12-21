@@ -2360,6 +2360,15 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.activity.first?.block, pane)
         XCTAssertTrue(try XCTUnwrap(workspace.activity.first).matches("WORKING"))
         XCTAssertEqual(workspace.activity.first?.tabStatus, "S23 Working · 41%")
+        let tab = try XCTUnwrap(workspace.tab)
+        let hoverReady = expectation(description: "Tab hover process details")
+        workspace.loadTabHover(tab) { rows in
+            XCTAssertEqual(rows.map(\.id), tab.panes.map(\.id))
+            XCTAssertTrue(rows.allSatisfy { $0.directory != nil })
+            XCTAssertEqual(rows.first { $0.id == pane }?.activity.first?.progress, 41)
+            hoverReady.fulfill()
+        }
+        wait(for: [hoverReady], timeout: 8)
         XCTAssertFalse(try XCTUnwrap(workspace.activity.first).matches("working missing"))
         XCTAssertTrue(workspace.perform("client.sidebar.activity.by_priority"))
         XCTAssertEqual(workspace.activityGrouping, .priority)
