@@ -200,6 +200,20 @@ func TestMacOSDefaultServerEndpoint(t *testing.T) {
 	if err != nil || log != wantLog || state != strings.TrimSuffix(wantLog, ".log") {
 		t.Fatalf("macOS state %q and log %q: %v", state, log, err)
 	}
+	if err := os.MkdirAll(socket, 0700); err != nil {
+		t.Fatal(err)
+	}
+	err = app.Run(context.Background(), "spot", []string{"server", "start"})
+	if err == nil || err.Error() != "Error: refusing to replace non-socket path "+socket {
+		t.Fatalf("blocked macOS start error: %v", err)
+	}
+	err = app.Run(context.Background(), "spot", []string{"server", "status", "--json"})
+	if err == nil || !strings.HasPrefix(err.Error(), "Error: spot server is not running\n") {
+		t.Fatalf("blocked macOS status error: %v", err)
+	}
+	if info, err := os.Lstat(socket); err != nil || !info.IsDir() {
+		t.Fatalf("socket conflict was not preserved: %v, %v", info, err)
+	}
 }
 
 func TestTerminfoRemoveAccountGuard(t *testing.T) {
