@@ -20,14 +20,22 @@ jobs:
       - name: Build the distribution site from published releases
         env:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_FEED_SIGNING_KEY: ${{ secrets.SPARKLE_FEED_SIGNING_KEY }}
           SPOT_REPO_SIGNING_KEY: ${{ secrets.SPOT_REPO_SIGNING_KEY }}
         run: |
+          umask 077
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
           args=()
           if [[ -n "$SPARKLE_PUBLIC_KEY" ]]; then args+=(--sparkle-public-key "$SPARKLE_PUBLIC_KEY"); fi
+          if [[ -n "$SPARKLE_FEED_SIGNING_KEY" ]]; then
+            printf '%s\n' "$SPARKLE_FEED_SIGNING_KEY" > "$scratch/sparkle.pem"
+            args+=(--sparkle-signing-key "$scratch/sparkle.pem")
+          fi
           if [[ -n "$SPOT_REPO_SIGNING_KEY" ]]; then
             export GNUPGHOME
-            GNUPGHOME=$(mktemp -d)
-            trap 'rm -rf "$GNUPGHOME"' EXIT
+            GNUPGHOME="$scratch/gnupg"
+            mkdir "$GNUPGHOME"
             printf '%s' "$SPOT_REPO_SIGNING_KEY" | gpg --batch --quiet --import
             key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" && !found++ {print $10}')
             test -n "$key"

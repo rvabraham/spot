@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -12,6 +13,12 @@ from build import run
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 ET.register_namespace("sparkle", SPARKLE)
+SIGNING_PREFIX = b"<!-- sparkle-signatures:\n"
+SIGNING_WARNING = (
+    b"<!-- sparkle-sign-warning:\n"
+    b"IMPORTANT: This file was signed for Sparkle; modifications require re-signing.\n"
+    b"-->\n"
+)
 
 
 def verify(archive, signature, public_key):
@@ -25,6 +32,40 @@ def verify(archive, signature, public_key):
         sig.write_bytes(raw_sig)
         run("openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
             "-inkey", key, "-sigfile", sig, "-in", archive)
+
+
+def verify_feed(path, public_key):
+    content, marker, block = path.read_bytes().rpartition(SIGNING_PREFIX)
+    if not marker or not block.endswith(b"-->\n"):
+        raise ValueError("missing Sparkle feed signature")
+    fields = dict(line.split(b": ", 1) for line in block[:-4].splitlines())
+    if int(fields[b"length"]) != len(content):
+        raise ValueError("invalid Sparkle feed content length")
+    with tempfile.TemporaryDirectory() as stage:
+        unsigned = Path(stage) / "appcast.xml"
+        unsigned.write_bytes(content)
+        verify(unsigned, fields[b"edSignature"], public_key)
+
+
+def write_feed(feed, path, signing_key=None, public_key=None):
+    xml = ET.tostring(feed.getroot(), encoding="utf-8", xml_declaration=True)
+    if not signing_key:
+        path.write_bytes(xml)
+        return
+    if not public_key:
+        raise ValueError("Sparkle feed signing requires the application's public key")
+    declaration, body = xml.split(b"\n", 1)
+    content = declaration + b"\n" + SIGNING_WARNING + body + b"\n"
+    with tempfile.TemporaryDirectory() as stage:
+        unsigned = Path(stage) / "appcast.xml"
+        unsigned.write_bytes(content)
+        signature = subprocess.check_output([
+            "openssl", "pkeyutl", "-sign", "-rawin", "-inkey", signing_key, "-in", unsigned,
+        ])
+        encoded = base64.b64encode(signature)
+        verify(unsigned, encoded, public_key)
+    path.write_bytes(content + SIGNING_PREFIX + b"edSignature: " + encoded +
+                     f"\nlength: {len(content)}\n-->\n".encode())
 
 
 def appcast(archive, url, version, build, channel, signature, notes=None, minimum=None):
@@ -71,10 +112,12 @@ if __name__ == "__main__":
     parser.add_argument("--public-key", required=True, help="the application's SUPublicEDKey")
     parser.add_argument("--notes")
     parser.add_argument("--minimum")
-    parser.add_argument("--sign-update", help="path to Sparkle's sign_update tool; signs the generated XML")
+    signer = parser.add_mutually_exclusive_group()
+    signer.add_argument("--sign-update", help="path to Sparkle's sign_update tool; signs the generated XML")
+    signer.add_argument("--signing-key", type=Path, help="Ed25519 private key in PEM format")
     args = parser.parse_args()
     verify(args.archive, args.signature, args.public_key)
-    appcast(args.archive, args.url, args.version, args.build, args.channel, args.signature,
-            args.notes, args.minimum).write(args.output, encoding="utf-8", xml_declaration=True)
+    feed = appcast(args.archive, args.url, args.version, args.build, args.channel, args.signature, args.notes, args.minimum)
+    write_feed(feed, args.output, args.signing_key, args.public_key)
     if args.sign_update:
         run(args.sign_update, args.output)

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from appcast import SPARKLE, appcast, verify
+from appcast import SPARKLE, appcast, verify, verify_feed, write_feed
 from build import arch_hooks, freebsd, index, msi_version, systemd_files
 from manifests import manifests
 from pages import PACKAGE_ASSETS, pages, select
@@ -153,6 +153,13 @@ class ReleaseTest(unittest.TestCase):
             enclosure = feed.find("./channel/item/enclosure")
             self.assertEqual(enclosure.attrib[f"{{{SPARKLE}}}edSignature"], signature)
             self.assertEqual(enclosure.attrib["length"], "7")
+            output = root / "appcast.xml"
+            write_feed(feed, output, key, public)
+            verify_feed(output, public)
+            self.assertIn(b"<!-- sparkle-signatures:\nedSignature: ", output.read_bytes())
+            output.write_bytes(output.read_bytes().replace(b"Spot for Mac", b"Spot for PC!"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                verify_feed(output, public)
 
 
 if __name__ == "__main__":

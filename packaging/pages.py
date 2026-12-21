@@ -9,7 +9,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from appcast import appcast, verify
+from appcast import appcast, verify, write_feed
 from build import HOST, RELEASE, VERSION, channel_for, digest
 from manifests import manifests
 from repositories import repositories
@@ -72,7 +72,7 @@ def load_release(version, base):
     return url, release
 
 
-def pages(versions, output, base, key=None, sparkle_key=None):
+def pages(versions, output, base, key=None, sparkle_key=None, sparkle_signing_key=None):
     if not versions:
         raise ValueError("no published versioned releases to mirror")
     output.mkdir(parents=True, exist_ok=True)
@@ -108,8 +108,8 @@ def pages(versions, output, base, key=None, sparkle_key=None):
                 if err.code != 404:
                     raise
                 continue
-            if not sparkle_key:
-                raise ValueError("set SPARKLE_PUBLIC_KEY to publish signed Sparkle archives")
+            if not sparkle_key or not sparkle_signing_key:
+                raise ValueError("configure Sparkle public and signing keys to publish app updates")
             name = sparkle["filename"]
             if Path(name).name != name or Path(name).suffix not in {".dmg", ".zip"}:
                 raise ValueError("invalid Sparkle archive filename")
@@ -119,11 +119,11 @@ def pages(versions, output, base, key=None, sparkle_key=None):
             verify(archive, sparkle["signature"], sparkle_key)
             feed = appcast(archive, archive_url, version, sparkle["build"], channel,
                            sparkle["signature"], minimum=sparkle.get("minimumSystemVersion"))
-            feed.write(pointer / "appcast.xml", encoding="utf-8", xml_declaration=True)
+            write_feed(feed, pointer / "appcast.xml", sparkle_signing_key, sparkle_key)
             feed_channel.append(feed.find("./channel/item"))
 
     ET.indent(combined)
-    ET.ElementTree(combined).write(output / "appcast.xml", encoding="utf-8", xml_declaration=True)
+    write_feed(ET.ElementTree(combined), output / "appcast.xml", sparkle_signing_key, sparkle_key)
 
 
 if __name__ == "__main__":
@@ -133,6 +133,7 @@ if __name__ == "__main__":
     parser.add_argument("--tag", action="append", help="published release tag (repeatable); defaults to discovery on GitHub")
     parser.add_argument("--gpg-key", help="optional signing key already in the local GPG keyring")
     parser.add_argument("--sparkle-public-key")
+    parser.add_argument("--sparkle-signing-key", type=Path)
     args = parser.parse_args()
     pages(select(args.tag if args.tag is not None else published_tags()), args.output.resolve(),
-          args.release_base.rstrip("/"), args.gpg_key, args.sparkle_public_key)
+          args.release_base.rstrip("/"), args.gpg_key, args.sparkle_public_key, args.sparkle_signing_key)
