@@ -9,12 +9,6 @@ import (
 	"path/filepath"
 )
 
-// ? The fixture owns an ephemeral directory instead of a persistent process lock.
-type localEndpoint struct {
-	addr *net.UnixAddr
-	dir  string
-}
-
 func openLocal(spec Spec) (*localEndpoint, error) {
 	dir, err := privateDir(spec.RuntimeDir, "rexssh-"+spec.key()+"-")
 	if err != nil {
@@ -49,5 +43,3 @@ var unixSocketPathLimit int
 func init() { unixSocketPathLimit = 103 }
 
 func privateDir(root, prefix string) (string, error) { return os.MkdirTemp(root, prefix) }
-
-func (l *localEndpoint) close() { _ = os.RemoveAll(l.dir) }
