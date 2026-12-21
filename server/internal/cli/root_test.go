@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -2285,6 +2286,14 @@ func TestDoLuaScriptOverFixture(t *testing.T) {
 	`, "--for", "1s")
 	if want := "running: 1 timer; Ctrl-C to stop\nINFO: tick 1\nINFO: tick 2\nINFO: tick 3\nINFO: tick 4\nINFO: after fired, cancelled at 4\n"; scriptLog.String() != want {
 		t.Fatalf("Lua timers: %q", scriptLog.String())
+	}
+	for _, timer := range []string{"after", "every"} {
+		for _, seconds := range []string{"100ms", "0.1"} {
+			run("", "-e", fmt.Sprintf(`
+				local ok, err = pcall(rex.%s, %q, function() end)
+				assert(not ok and string.find(err, %q, 1, true))
+			`, timer, seconds, "rex."+timer+": seconds must be a number, got string"))
+		}
 	}
 	file := "result.lua"
 	if err := os.WriteFile(file, []byte(`return {count=2}`), 0600); err != nil {

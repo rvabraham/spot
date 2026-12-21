@@ -86,8 +86,18 @@ func (r *scriptRuntime) register(spot *lua.LTable) {
 }
 
 func (r *scriptRuntime) timerFunction(repeat bool) *lua.LFunction {
+	name := "rex.after"
+	if repeat {
+		name = "rex.every"
+	}
 	return r.state.NewFunction(func(l *lua.LState) int {
-		seconds := float64(l.CheckNumber(1))
+		value := l.Get(1)
+		number, ok := value.(lua.LNumber)
+		if !ok {
+			l.RaiseError("%s: seconds must be a number, got %s", name, value.Type())
+			return 0
+		}
+		seconds := float64(number)
 		if seconds < 0 || repeat && seconds == 0 || math.IsNaN(seconds) || seconds >= float64(math.MaxInt64)/float64(time.Second) {
 			l.ArgError(1, "invalid timer interval")
 			return 0

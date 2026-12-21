@@ -110,11 +110,22 @@ final class TerminalSurface {
                     if let terminal {
                         var storageLimit: UInt64 = 64 * 1024 * 1024
                         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &storageLimit)
+                        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_USERDATA, Unmanaged.passUnretained(self).toOpaque())
+                        let renderHold: GhosttyTerminalRenderHoldFn = { _, context, held in
+                            guard let context else { return }
+                            Unmanaged<TerminalSurface>.fromOpaque(context).takeUnretainedValue().setSynchronizedOutput(held)
+                        }
+                        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
+                                             unsafeBitCast(renderHold, to: UnsafeRawPointer.self))
+                        var mode = GhosttyTerminalModeConfig()
+                        mode.mode = ghostty_mode_new(2026, false)
+                        if ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &mode) == GHOSTTY_SUCCESS {
+                            setSynchronizedOutput(mode.value)
+                        }
                     }
                 }
                 applyDefaultCursorShape()
                 applyThemePalette()
-                updateSynchronizedOutput(wasEnabled: false)
                 discard(end)
                 return true
             }
@@ -124,27 +135,18 @@ final class TerminalSurface {
 
     private func write(_ bytes: Data) {
         guard let terminal, !bytes.isEmpty else { return }
-        let wasEnabled = synchronizedOutputEnabled
         bytes.withUnsafeBytes {
             ghostty_terminal_vt_write(terminal, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
         }
-        updateSynchronizedOutput(wasEnabled: wasEnabled)
     }
 
-    private var synchronizedOutputEnabled: Bool {
-        guard let terminal else { return false }
-        var mode = GhosttyTerminalModeConfig()
-        mode.mode = ghostty_mode_new(2026, false)
-        return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &mode) == GHOSTTY_SUCCESS && mode.value
-    }
-
-    private func updateSynchronizedOutput(wasEnabled: Bool) {
-        guard synchronizedOutputEnabled else {
+    private func setSynchronizedOutput(_ held: Bool) {
+        guard held else {
             synchronizedOutputTimeout?.cancel()
             synchronizedOutputTimeout = nil
             return
         }
-        guard !wasEnabled else { return }
+        guard synchronizedOutputTimeout == nil else { return }
         let timeout = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.synchronizedOutputTimeout = nil

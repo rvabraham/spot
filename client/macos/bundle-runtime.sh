@@ -31,8 +31,9 @@ case "$arch" in
 esac
 export CGO_CFLAGS="-arch $arch"
 export CGO_LDFLAGS="-arch $arch"
+server_version="${SPOT_SERVER_VERSION:-$MARKETING_VERSION}"
 "$GO_BINARY" build -buildvcs=false -tags ghostty \
-    -ldflags '-linkmode external -extldflags -Wl,-rpath,@executable_path/../../Frameworks' \
+    -ldflags "-X github.com/rvabraham/spot/server/internal/buildversion.version=$server_version -linkmode external -extldflags -Wl,-rpath,@executable_path/../../Frameworks" \
     -o "$resources/bin/spot" ./cmd/spot
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$resources/bin/spot"
 
@@ -47,7 +48,7 @@ install_name_tool -rpath '@executable_path/../../Frameworks' '@executable_path/.
 /usr/bin/plutil -insert CFBundleExecutable -string spot "$helper/Contents/Info.plist"
 /usr/bin/plutil -insert CFBundlePackageType -string APPL "$helper/Contents/Info.plist"
 /usr/bin/plutil -insert CFBundleVersion -string "$CURRENT_PROJECT_VERSION" "$helper/Contents/Info.plist"
-/usr/bin/plutil -insert CFBundleShortVersionString -string "${SPOT_SERVER_VERSION:-$MARKETING_VERSION}" "$helper/Contents/Info.plist"
+/usr/bin/plutil -insert CFBundleShortVersionString -string "$server_version" "$helper/Contents/Info.plist"
 /usr/bin/plutil -insert SpotServerMinAPIRevision -integer 31 "$helper/Contents/Info.plist"
 /usr/bin/plutil -insert SpotServerAPIRevision -integer 57 "$helper/Contents/Info.plist"
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$helper"
