@@ -136,6 +136,13 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(ShortcutPreferences.chord(for: shortcut, defaults: defaults), shortcut.chord)
     }
 
+    func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {
+        XCTAssertNil(try SSHAgentChoice.system.customSocket("/unused/agent.sock"))
+        XCTAssertEqual(try SSHAgentChoice.custom.customSocket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
+        XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket("relative/agent.sock"))
+        XCTAssertThrowsError(try SSHAgentChoice.custom.customSocket(""))
+    }
+
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let queue = try XCTUnwrap(device.makeCommandQueue())

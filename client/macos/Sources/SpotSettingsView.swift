@@ -257,6 +257,8 @@ struct SpotSettingsView: View {
     @State private var recordingShortcut: DefaultShortcut?
     @State private var shortcutMonitor: Any?
     @State private var shortcutConflict = false
+    @AppStorage(SSHAgentChoice.preferenceKey) private var sshAgent = SSHAgentChoice.system
+    @AppStorage(SSHAgentChoice.socketPreferenceKey) private var sshAgentSocket = ""
     @State private var history: [SettingsDestination] = []
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
@@ -679,13 +681,53 @@ struct SpotSettingsView: View {
                     row("") { Button("Add Remote Host…") { hostEditor = .init() } }
                 }
             }
+            section("Install Spot on Other Devices") {
+                card {
+                    HStack(spacing: 0) {
+                        VStack(spacing: 10) {
+                            Image(systemName: "ipad.and.iphone").font(.system(size: 24)).foregroundStyle(.secondary)
+                            Text("Use on iOS and iPadOS").font(.system(size: 13, weight: .semibold))
+                            Button("Set Up…") {}.buttonBorderShape(.capsule).disabled(true)
+                            Text("Device pairing is unavailable.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        Divider().frame(height: 98)
+                        VStack(spacing: 10) {
+                            Image(systemName: "server.rack").font(.system(size: 24)).foregroundStyle(.secondary)
+                            Text("Set up a new server").font(.system(size: 13, weight: .semibold))
+                            Link("Installation Guide",
+                                 destination: URL(string: "https://github.com/rvabraham/spot/blob/main/docs/releases.md")!)
+                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .frame(minHeight: 130)
+                }
+            }
             section("SSH") {
                 card {
-                    row("SSH agent") { Text("System").foregroundStyle(.secondary) }
-                    Text("SSH uses the keys available to your system agent.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 8)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("SSH agent").font(.system(size: 13))
+                            Text("Where ssh finds keys for ssh:// hosts.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("SSH agent", selection: $sshAgent) {
+                            ForEach(SSHAgentChoice.allCases, id: \.self) { choice in
+                                Text(choice.rawValue.capitalized).tag(choice)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 93)
+                    }
+                    .frame(minHeight: 45)
+                    if sshAgent == .custom {
+                        rule
+                        row("Socket path") {
+                            TextField("Socket path", text: $sshAgentSocket, prompt: Text("/path/to/agent.sock"))
+                                .labelsHidden().frame(width: 230)
+                        }
+                    }
                 }
             }
         case .appearance:

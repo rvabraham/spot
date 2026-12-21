@@ -404,10 +404,14 @@ final class Workspace: ObservableObject {
         modifying = true
         connectingHost = host.id
         remoteSignIn = nil
+        let preferences = UserDefaults.standard
+        let agent = preferences.string(forKey: SSHAgentChoice.preferenceKey).flatMap(SSHAgentChoice.init(rawValue:)) ?? .system
+        let agentSocket = preferences.string(forKey: SSHAgentChoice.socketPreferenceKey) ?? ""
         worker.async { [weak self, runtime, sshKnownHosts] in
             let result = Result {
                 let endpoint = try SSHEndpoint(host.address)
-                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password)
+                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password,
+                                                       agentSocket: agent.customSocket(agentSocket))
                 return try runtime.openRemote(transport, resuming: resuming ? currentSession : nil,
                                               onDisconnect: { [weak self] in
                     DispatchQueue.main.async {
