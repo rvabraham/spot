@@ -520,6 +520,7 @@ enum WorkspacePreference {
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
+    static let prefersGeneratedTitles = "Workspace.prefersGeneratedTitles"
     static let darkTheme = "Workspace.darkThemeID"
     static let lightTheme = "Workspace.lightThemeID"
     static let terminalDisplayP3 = "Workspace.terminalDisplayP3"
@@ -732,6 +733,7 @@ struct SpotSettingsView: View {
     @AppStorage(NotificationPreference.volume) private var notificationVolume = NotificationPreference.defaultVolume
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
+    @AppStorage(WorkspacePreference.prefersGeneratedTitles) private var prefersGeneratedTitles = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
@@ -1761,6 +1763,12 @@ struct SpotSettingsView: View {
                         }
                         .labelsHidden().frame(width: 150)
                     }
+                }
+            }
+            section("Titles") {
+                card {
+                    toggleRow("Prefer generated titles", value: $prefersGeneratedTitles,
+                              subtitle: "Show the running program and its directory instead of titles that shells set. Titles that programs set for themselves, and names you give tabs, still appear.")
                 }
             }
             section("Shell") {

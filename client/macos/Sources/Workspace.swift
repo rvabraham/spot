@@ -70,7 +70,7 @@ final class TerminalPane: ObservableObject, Identifiable {
         refreshTitle()
     }
 
-    private func refreshTitle() {
+    func refreshTitle() {
         if let owner = reportedTitle?["owner"] as? ControlConnection.Object,
            let ownerPID = owner["pid"] as? Int, let foregroundPID = foreground?["pid"] as? Int,
            ownerPID != foregroundPID || owner["name"] as? String != foreground?["name"] as? String {
@@ -91,8 +91,14 @@ final class TerminalPane: ObservableObject, Identifiable {
         } else {
             directory = cwd
         }
-        let title = report?["title"] as? String ?? ""
+        let owner = report?["owner"] as? ControlConnection.Object ?? foreground
+        let isShellTitle = (owner?["pid"] as? Int).map { $0 == child?["pid"] as? Int } ?? false
+        let title = isShellTitle && prefersGeneratedTitles ? "" : report?["title"] as? String ?? ""
         return (title.isEmpty ? "\(name == "vim" ? "Vim" : name) \(directory)" : title, name)
+    }
+
+    static var prefersGeneratedTitles: Bool {
+        UserDefaults.standard.object(forKey: WorkspacePreference.prefersGeneratedTitles) as? Bool ?? true
     }
 
     deinit { stream?.shutdown() }
@@ -408,6 +414,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var modifying = false
     private var tabRefreshTask: DispatchWorkItem?
     private var sidebarRefreshTask: DispatchWorkItem?
+    private var titlePreferencesObserver: NSObjectProtocol?
+    private var prefersGeneratedTitles = TerminalPane.prefersGeneratedTitles
     private var dirtySidebarSessions = Set<String>()
     private var toolbarRevealTask: DispatchWorkItem?
     private var paneHeaderRevealTask: DispatchWorkItem?
@@ -503,6 +511,19 @@ final class Workspace: ObservableObject {
                                                queue: nil) { [weak self] _ in
             self?.shutdown()
         }
+        titlePreferencesObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.prefersGeneratedTitles != TerminalPane.prefersGeneratedTitles else { return }
+            self.prefersGeneratedTitles = TerminalPane.prefersGeneratedTitles
+            self.tabs.flatMap(\.panes).forEach { $0.refreshTitle() }
+            self.objectWillChange.send()
+            self.scheduleSidebarRefresh(Set(self.backgroundTabs.keys))
+        }
+    }
+
+    deinit {
+        if let titlePreferencesObserver { NotificationCenter.default.removeObserver(titlePreferencesObserver) }
     }
 
     func shutdown() {

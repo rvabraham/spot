@@ -3751,6 +3751,14 @@ final class SpotTests: HelperOwningTestCase {
 
     @MainActor
     func testTerminalTitlesFollowForegroundAndRespectTabRename() throws {
+        let preferences = UserDefaults.standard
+        let key = WorkspacePreference.prefersGeneratedTitles
+        let previousPreference = preferences.object(forKey: key)
+        preferences.removeObject(forKey: key)
+        defer {
+            if let previousPreference { preferences.set(previousPreference, forKey: key) }
+            else { preferences.removeObject(forKey: key) }
+        }
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
@@ -3769,6 +3777,15 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { pane.title == "sleep /private/tmp" && workspace.tab?.title == pane.title }
         XCTAssertEqual(pane.programName, "sleep")
         waitFor { pane.title == "zsh /private/tmp" }
+        XCTAssertTrue(workspace.perform("client.setting.terminal.titles.prefer_generated", value: "false"))
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]0;Spot shell title\\007'\r"])
+        waitFor { pane.title == "Spot shell title" && workspace.tab?.title == pane.title }
+        XCTAssertTrue(workspace.perform("client.setting.terminal.titles.prefer_generated"))
+        waitFor { pane.title == "zsh /private/tmp" && workspace.tab?.title == pane.title }
+        XCTAssertTrue(workspace.perform("client.setting.terminal.titles.prefer_generated", value: "false"))
+        waitFor { pane.title == "Spot shell title" && workspace.tab?.title == pane.title }
+        preferences.removeObject(forKey: key)
+        waitFor { pane.title == "zsh /private/tmp" && workspace.tab?.title == pane.title }
         let command = #" /usr/bin/perl -e '$|=1; select(undef,undef,undef,0.5); print qq(\033]0;Spot OSC title\007); select(undef,undef,undef,10)' "#
         workspace.terminal("write", pane: pane.id, args: ["data": command + "\r"])
         defer { workspace.terminal("write", pane: pane.id, args: ["data": "\u{3}"]) }

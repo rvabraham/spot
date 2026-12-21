@@ -878,6 +878,8 @@ private struct PalettePreference {
                       ($0.rawValue.replacingOccurrences(of: "-", with: "_"), $0.rawValue)
                   })),
         "client.setting.terminal.cursor.force": toggle(TerminalCursorShape.forcePreferenceKey, initial: false),
+        "client.setting.terminal.titles.prefer_generated":
+            toggle(WorkspacePreference.prefersGeneratedTitles, initial: true, acceptsValue: true),
         "client.setting.terminal.cursor.shaders": Self { defaults in
             let enabled = !defaults.bool(forKey: WorkspacePreference.cursorShadersEnabled)
             if enabled, (defaults.string(forKey: WorkspacePreference.cursorShader) ?? "").isEmpty {
