@@ -686,6 +686,9 @@ private struct PalettePreference {
         "client.setting.interface.splits_focus.autobalance": toggle("Workspace.balancesSplitsOnCreation", initial: true),
         "client.setting.themes.light.extended_palette": toggle("Workspace.lightUsesExtendedThemePalette", initial: true),
         "client.setting.themes.dark.extended_palette": toggle("Workspace.darkUsesExtendedThemePalette", initial: true),
+        "client.setting.terminal.colors.display_p3": toggle(WorkspacePreference.terminalDisplayP3, initial: false),
+        "client.setting.terminal.colors.contrast": toggle(WorkspacePreference.terminalMinimumContrast, initial: true),
+        "client.setting.terminal.colors.palette": toggle(WorkspacePreference.terminalForceThemePalette, initial: false),
         "client.setting.interface.splits_focus.focus_follows_mouse":
             toggle(WorkspacePreference.focusFollowsMouse, initial: false),
         "client.setting.terminal.advanced_fonts.ligatures": toggle(WorkspacePreference.terminalLigatures, initial: true),

@@ -248,6 +248,12 @@ final class TerminalSurface {
     }
 
     func forEachCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int) -> Void) {
+        forEachRenderCell { x, y, text, fg, bg, flags, width, _, _ in
+            draw(x, y, text, fg, bg, flags, width)
+        }
+    }
+
+    func forEachRenderCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int, Bool, Int?) -> Void) {
         guard let terminal, let render, let iterator, let cells,
               ghostty_render_state_update(render, terminal) == GHOSTTY_SUCCESS else { return }
         var iteratorRef: GhosttyRenderStateRowIterator? = iterator
@@ -297,7 +303,10 @@ final class TerminalSurface {
                            ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide) == GHOSTTY_SUCCESS,
                            wide == GHOSTTY_CELL_WIDE_WIDE { width = 2 }
                     }
-                    draw(x, y, text, foreground, background, style.flags, width)
+                    let textColor = style.flags & 16 != 0 ? style.bg_color : style.fg_color
+                    let index = textColor.tag == UInt8(GHOSTTY_STYLE_COLOR_PALETTE.rawValue)
+                        ? Int(textColor.value.palette) : nil
+                    draw(x, y, text, foreground, background, style.flags, width, selected, index)
                 }
                 x += 1
             }

@@ -344,6 +344,9 @@ enum WorkspacePreference {
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
     static let darkTheme = "Workspace.darkThemeID"
     static let lightTheme = "Workspace.lightThemeID"
+    static let terminalDisplayP3 = "Workspace.terminalDisplayP3"
+    static let terminalMinimumContrast = "Workspace.terminalMinimumContrast"
+    static let terminalForceThemePalette = "Workspace.terminalForceThemePalette"
     static let characterSpacing = "Workspace.terminalCharacterSpacing"
     static let terminalLigatures = "Workspace.terminalAllowsLigatures"
     static let terminalBold = "Workspace.terminalUsesBoldFace"
@@ -562,6 +565,9 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
     @AppStorage("Workspace.darkUsesExtendedThemePalette") private var darkExtendedPalette = true
     @AppStorage("Workspace.lightUsesExtendedThemePalette") private var lightExtendedPalette = true
+    @AppStorage(WorkspacePreference.terminalDisplayP3) private var terminalDisplayP3 = false
+    @AppStorage(WorkspacePreference.terminalMinimumContrast) private var terminalMinimumContrast = true
+    @AppStorage(WorkspacePreference.terminalForceThemePalette) private var terminalForceThemePalette = false
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
     @AppStorage(WorkspacePreference.terminalBold) private var bold = true
@@ -1444,36 +1450,14 @@ struct SpotSettingsView: View {
                 card { settingsLink("Advanced font settings", to: .advancedFont) }
             }
             section("Colors") {
-                let themeID = scheme == .dark ? darkTheme : lightTheme
-                let builtIn = scheme == .dark ? SettingsTheme.dark : SettingsTheme.light
-                let available = builtIn + SettingsTheme.imported(from: importedThemes)
-                let theme = available.first { $0.id == themeID } ?? builtIn[0]
                 card {
-                    row("Active theme") {
-                        Picker("Active theme", selection: scheme == .dark ? $darkTheme : $lightTheme) {
-                            ForEach(available) { Text($0.name).tag($0.id) }
-                        }
-                        .labelsHidden()
-                        .frame(width: 152)
-                    }
+                    toggleRow("Use Display P3 color space", value: $terminalDisplayP3, controlSize: .mini)
                     rule
-                    toggleRow("Use extended theme palette",
-                              value: scheme == .dark ? $darkExtendedPalette : $lightExtendedPalette, controlSize: .mini)
+                    toggleRow("Improve text contrast", value: $terminalMinimumContrast,
+                              subtitle: "Adjust unreadable text against its background.", controlSize: .mini)
                     rule
-                    HStack(spacing: 8) {
-                        ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color(nsColor: SettingsTheme.color(rgb)))
-                                .frame(width: 18, height: 18)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 37)
-                    .background(Color(nsColor: SettingsTheme.color(theme.background)),
-                                in: RoundedRectangle(cornerRadius: 8))
-                    .padding(.vertical, 8)
-                    .accessibilityLabel("Terminal theme palette")
-                    rule
-                    settingsLink("Customize terminal themes", to: .themes)
+                    toggleRow("Force theme palette for text", value: $terminalForceThemePalette,
+                              subtitle: "Map text colors to the nearest theme color.", controlSize: .mini)
                 }
             }
             section("Cursor") {
