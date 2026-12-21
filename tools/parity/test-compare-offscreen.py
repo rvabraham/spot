@@ -1,0 +1,84 @@
+import pathlib
+import struct
+import subprocess
+import tempfile
+import unittest
+import zlib
+
+
+def write_png(path, *pixels):
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", len(pixels), 1, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"\0" + b"".join(pixels)))
+        + chunk(b"IEND", b"")
+    )
+
+
+class PixelComparisonTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.executable = pathlib.Path(directory.name) / "compare"
+        source = pathlib.Path(__file__).with_name("compare-offscreen.swift")
+        subprocess.run(["swiftc", str(source), "-o", str(cls.executable)], check=True)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.golden = pathlib.Path(directory.name) / "golden.png"
+        self.actual = self.golden.with_name("actual.png")
+        self.diff = self.golden.with_name("diff.png")
+        self.black = b"\0\0\0\xff"
+        self.white = b"\xff" * 4
+        write_png(self.golden, self.white, self.white)
+
+    def compare(self, *arguments, output=None):
+        return subprocess.run(
+            [self.executable, self.golden, self.actual, output or self.diff, *arguments],
+            capture_output=True, text=True,
+        )
+
+    def test_exact_match(self):
+        write_png(self.actual, self.white, self.white)
+        result = self.compare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0/2 pixels differ (limit 0)", result.stdout)
+        self.assertTrue(self.diff.is_file())
+
+    def test_one_changed_pixel_fails_by_default(self):
+        write_png(self.actual, self.black, self.white)
+        result = self.compare()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("1/2 pixels differ (limit 0)", result.stdout)
+        self.assertTrue(self.diff.is_file())
+
+    def test_limit_and_image_size(self):
+        write_png(self.actual, self.black, self.white)
+        result = self.compare("1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1/2 pixels differ (limit 1)", result.stdout)
+        write_png(self.actual, self.white)
+        result = self.compare()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Size mismatch", result.stderr)
+
+    def test_missing_golden_and_existing_output(self):
+        write_png(self.actual, self.white, self.white)
+        original = self.golden.read_bytes()
+        result = self.compare(output=self.golden)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.golden.read_bytes(), original)
+        self.golden.unlink()
+        result = self.compare()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Cannot decode image", result.stderr)
+        self.assertFalse(self.diff.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,6 +33,27 @@ xcodebuild -project Spot.xcodeproj -scheme Spot \
 The hostless tests do not open the app and attach an offscreen terminal image
 to the Xcode test result.
 
+Export an offscreen image from the Xcode test result and compare it to the
+corresponding build 2429 capture when available:
+
+```sh
+xcrun xcresulttool export attachments --path "$RESULT" --output-path "$ARTIFACTS"
+swift ../../tools/parity/compare-offscreen.swift \
+  "$HOME/repos/rex-map/captures/golden-2429/$GOLDEN" "$ACTUAL" "$ARTIFACTS/diff.png"
+```
+
+Use the same surface, theme, state, crop, and physical pixel dimensions for
+both inputs. The tool does not crop, scale, or align; it compares decoded
+sRGB pixels and marks differences in magenta. Exact equality is the default;
+the optional fourth argument is the maximum number of changed pixels.
+
+The terminal currently uses pinned libghostty-vt for snapshot decoding, VT
+state, and cell data; AppKit still draws its pixels. The pinned upstream
+Ghostty Metal surface API uses its own local PTY and provides no API to attach
+the Spot stream or restore its Ghostty snapshot into that surface. Replacing
+AppKit drawing requires a remote-stream and snapshot bridge to the native
+renderer, not a switch to a different libghostty-vt function.
+
 Preview 2429 is the visual reference when available. The action, shortcut and
 Swift type maps available in the reconstruction spec are older evidence; see
 `rex-map/spec/client/README.md` and `rex-map/spec/source/ghostty-boundary.md`
