@@ -39,13 +39,14 @@ func (s *SessionControl) addPlacementMethods(methods map[string]Method) {
 		blockTarget
 		WindowID apitypes.WindowID `json:"window_id"`
 		KeepLast bool              `json:"keep_last"`
-		Undoable bool              `json:"undoable"`
+		closeUndoOptions
 	}) (any, error) {
 		if args.BlockID.IsZero() == args.WindowID.IsZero() {
 			return nil, errors.New("bad_request: select exactly one block or window")
 		}
-		if scope := closeUndoOwner(ctx, sess, args.Undoable); scope != nil {
-			id, rev, err := holdClose(scope, sess, args.BlockID, args.WindowID, args.KeepLast, false)
+		ttl := args.duration()
+		if scope := closeUndoOwner(ctx, sess, args.Undoable && ttl > 0); scope != nil {
+			id, rev, err := holdClose(scope, sess, args.BlockID, args.WindowID, args.KeepLast, false, ttl)
 			return struct {
 				revisionResult
 				BlockID apitypes.BlockID `json:"block_id"`

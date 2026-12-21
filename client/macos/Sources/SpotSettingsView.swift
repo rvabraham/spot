@@ -238,6 +238,15 @@ enum WorkspacePreference {
     static let showsTabActivityDefault = true
     static let interfaceStyle = "Workspace.interfaceStyle"
     static let animationStyle = "Workspace.animationStyle"
+    static let undoCloseSeconds = "Workspace.undoCloseSeconds"
+    static let vimListMotions = "Workspace.vimListMotions"
+    static let trackpadGestures = "Workspace.trackpadGestures"
+    static let undoCloseTimes = [0, 15, 30, 60, 120, 300, 600]
+
+    static func undoCloseArguments(_ defaults: UserDefaults) -> [String: Any] {
+        let seconds = defaults.object(forKey: undoCloseSeconds) as? Int ?? 60
+        return ["undoable": seconds > 0, "undo_hold_seconds": seconds]
+    }
     static let toolbarBehavior = "Workspace.toolbarBehavior"
     static let toolbarPlacement = "Workspace.toolbarPlacement"
     static let terminalPaddingColor = "Workspace.terminalPaddingColor"
@@ -422,6 +431,9 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
+    @AppStorage(WorkspacePreference.undoCloseSeconds) private var undoCloseSeconds = 60
+    @AppStorage(WorkspacePreference.vimListMotions) private var vimListMotions = false
+    @AppStorage(WorkspacePreference.trackpadGestures) private var trackpadGestures = true
     @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
     @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
@@ -1102,6 +1114,35 @@ struct SpotSettingsView: View {
                     }
                     rule
                     settingsLink("Customize panes", to: .customizePanes)
+                }
+            }
+            section("Undo Close") {
+                card {
+                    row("Undo Close time limit", subtitle: "Closed programs keep running until the time is up, so Undo Close can bring them back. Off ends them at once.") {
+                        let times = WorkspacePreference.undoCloseTimes
+                        Slider(value: Binding(
+                            get: { Double(times.firstIndex(of: undoCloseSeconds) ?? 3) },
+                            set: { undoCloseSeconds = times[Int($0)] }
+                        ), in: 0...Double(times.count - 1), step: 1) {
+                            Text("Undo Close time limit")
+                        }
+                        .labelsHidden()
+                        .accessibilityLabel("Undo Close time limit")
+                        .frame(width: 160)
+                        Text(undoCloseSeconds == 0 ? "Off" : undoCloseSeconds < 60
+                             ? "\(undoCloseSeconds) sec" : "\(undoCloseSeconds / 60) min")
+                            .monospacedDigit()
+                            .frame(width: 43, alignment: .trailing)
+                    }
+                }
+            }
+            section("Keyboard and Trackpad") {
+                card {
+                    toggleRow("Vim motions in list search fields", value: $vimListMotions,
+                              subtitle: "Use Control-J and Control-K to move through search results.")
+                    rule
+                    toggleRow("Use trackpad gestures", value: $trackpadGestures,
+                              subtitle: "Swipe horizontally to switch tabs.")
                 }
             }
             section("Animation") {

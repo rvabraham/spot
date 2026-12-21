@@ -354,7 +354,7 @@ func (s *SessionControl) list(_ context.Context, _ struct{}) (any, error) {
 
 type destroySessionArgs struct {
 	sessionTarget
-	Undoable bool `json:"undoable"`
+	closeUndoOptions
 }
 
 func (s *SessionControl) destroy(ctx context.Context, args destroySessionArgs) (any, error) {
@@ -368,9 +368,11 @@ func (s *SessionControl) destroy(ctx context.Context, args destroySessionArgs) (
 			s.transitioning++
 			s.mu.Unlock()
 			defer s.endSessionTransition()
-			if scope := closeUndoOwner(ctx, sess, args.Undoable); scope != nil && !sess.FocusedPlace().WindowID.IsZero() {
-				s.holdSession(scope, sess, i)
-				return struct{}{}, nil
+			if ttl := args.duration(); ttl > 0 && !sess.FocusedPlace().WindowID.IsZero() {
+				if scope := closeUndoOwner(ctx, sess, args.Undoable); scope != nil {
+					s.holdSession(scope, sess, i, ttl)
+					return struct{}{}, nil
+				}
 			}
 			sess.Close()
 			s.fixture.removeSession(args.SessionID)
@@ -469,11 +471,13 @@ func (s *SessionControl) methods() map[string]Method {
 		"session.close_window": inSession(s, func(ctx context.Context, sess *session.Session, args struct {
 			sessionTarget
 			sessionapi.CloseWindowInput
+			UndoHoldSeconds *int `json:"undo_hold_seconds"`
 		}) (any, error) {
 			var hold func(apitypes.WindowID) (uint64, error)
-			if scope := closeUndoOwner(ctx, sess, args.Undoable); scope != nil {
+			ttl := (closeUndoOptions{UndoHoldSeconds: args.UndoHoldSeconds}).duration()
+			if scope := closeUndoOwner(ctx, sess, args.Undoable && ttl > 0); scope != nil {
 				hold = func(window apitypes.WindowID) (uint64, error) {
-					_, rev, err := holdClose(scope, sess, apitypes.BlockID{}, window, false, true)
+					_, rev, err := holdClose(scope, sess, apitypes.BlockID{}, window, false, true, ttl)
 					return rev, err
 				}
 			}

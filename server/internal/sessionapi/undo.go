@@ -27,11 +27,11 @@ type CloseHistory struct {
 	entries []*closeEntry
 }
 
-func (h *CloseHistory) Add(id apitypes.SessionID, release func(), restore func() (ClosePlace, error)) {
+func (h *CloseHistory) Add(id apitypes.SessionID, ttl time.Duration, release func(), restore func() (ClosePlace, error)) {
 	e := &closeEntry{id: id, release: release, restore: restore}
 	h.mu.Lock()
 	h.entries = append(h.entries, e)
-	e.timer = time.AfterFunc(time.Minute, func() {
+	e.timer = time.AfterFunc(ttl, func() {
 		h.mu.Lock()
 		i := slices.Index(h.entries, e)
 		if i >= 0 {

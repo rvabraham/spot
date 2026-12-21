@@ -490,9 +490,10 @@ final class Workspace: ObservableObject {
 
     func closeSession(id: String) {
         guard canCloseSession else { return }
+        let args = WorkspacePreference.undoCloseArguments(.standard)
         modifying = true
         update(taking: { runtime in
-            _ = try runtime.request("session.destroy", ["undoable": true], sessionID: id)
+            _ = try runtime.request("session.destroy", args, sessionID: id)
         }, finish: { [weak self] _ in
             guard let self else { return }
             guard self.currentSession == id else {
@@ -1238,7 +1239,9 @@ final class Workspace: ObservableObject {
             closeTab(preferences: preferences)
             return
         }
-        send("block.close", ["block_id": tab.focus, "undoable": true])
+        var args = WorkspacePreference.undoCloseArguments(preferences)
+        args["block_id"] = tab.focus
+        send("block.close", args)
         tabs[index].removePane(tab.focus)
         tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
     }
@@ -1272,7 +1275,9 @@ final class Workspace: ObservableObject {
             window?.performClose(nil)
             return
         }
-        send("session.close_window", ["window_id": id, "undoable": true])
+        var args = WorkspacePreference.undoCloseArguments(preferences)
+        args["window_id"] = id
+        send("session.close_window", args)
         tabs.remove(at: index)
         mutedTabs.remove(id)
         unreadTabs.remove(id)
