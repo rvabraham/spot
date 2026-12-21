@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Darwin
 import Metal
+import QuartzCore
 import SwiftUI
 import XCTest
 
@@ -86,6 +87,35 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(window.title, "Settings - Shortcuts")
         titleView.destination = .fontSize
         XCTAssertEqual(window.title, "Settings - Terminal")
+    }
+
+    @MainActor
+    func testLiveTerminalSchedulesMetalFramesOnAttachAndResize() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.orderOut(nil) }
+        let view = PlatformRenderView(frame: window.contentView!.bounds)
+        window.contentView?.addSubview(view)
+        let layer = try XCTUnwrap(view.layer as? CAMetalLayer)
+        _ = try XCTUnwrap(layer.device)
+        layer.drawableSize = .zero
+        window.orderFront(nil)
+
+        func checkFrameSize() {
+            let scale = window.backingScaleFactor
+            let expected = CGSize(width: ceil(view.bounds.width * scale),
+                                  height: ceil(view.bounds.height * scale))
+            let deadline = Date().addingTimeInterval(2)
+            while layer.drawableSize != expected, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertEqual(layer.drawableSize, expected)
+        }
+
+        checkFrameSize()
+        view.setFrameSize(CGSize(width: 240, height: 120))
+        checkFrameSize()
     }
 
     @MainActor

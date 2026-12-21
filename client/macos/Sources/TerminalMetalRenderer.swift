@@ -159,6 +159,12 @@ final class TerminalMetalRenderer {
                                 scene: scene, target: target, command: command, clearColor: Self.components(background))
         }
         command.present(drawable)
+        if TerminalRenderDiagnostics.enabled {
+            command.addCompletedHandler { buffer in
+                if let error = buffer.error { TerminalRenderDiagnostics.log("presentation failed: \(error)") }
+                else { TerminalRenderDiagnostics.log("presentation completed: \(buffer.status.rawValue)") }
+            }
+        }
         command.commit()
         return previousWeight > 0 || !segments.isEmpty
     }
@@ -210,6 +216,11 @@ final class TerminalMetalRenderer {
         }
         let cursor = surface?.cursor.flatMap { cursor in
             focused && cursor.blinking && !blinkVisible ? nil : cursor
+        }
+        if TerminalRenderDiagnostics.enabled {
+            let rows = Dictionary(grouping: glyphCells, by: \.row)
+            let probe = rows.first { $0.value.map(\.string).joined().contains(TerminalRenderDiagnostics.probe) }
+            TerminalRenderDiagnostics.log("size=\(target.width)x\(target.height) rows=\(rows.count) glyphs=\(glyphCells.count) probe=\(probe.map { "\($0.key):\(TerminalRenderDiagnostics.probe)" } ?? "absent")")
         }
         let cursorStyle = focused ? cursor?.visual_style : GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW
         if let cursor {
@@ -312,6 +323,7 @@ final class TerminalMetalRenderer {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: cells.count)
         }
         drawImages(layer: GHOSTTY_IMAGE_LAYER_BELOW_TEXT)
+        TerminalRenderDiagnostics.log("atlas instances=\(text.values.reduce(0) { $0 + $1.count }), foreground=\(Self.components(foreground))")
         if !text.isEmpty {
             var uniforms = TextUniforms(screen: SIMD2(Float(target.width), Float(target.height)),
                                         cell: SIMD2(Float(cellSize.width), Float(cellSize.height)),
