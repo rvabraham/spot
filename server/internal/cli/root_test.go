@@ -63,7 +63,7 @@ func TestTailscaleCommands(t *testing.T) {
 				if err := json.Unmarshal(raw, &input); err != nil {
 					return nil, err
 				}
-				if input.Hostname != request.Hostname || input.AuthKey != request.AuthKey || input.AllowTailnetMembers != request.AllowTailnetMembers {
+				if input.Hostname != request.Hostname || input.AuthKey != request.AuthKey || input.AllowTailnetMembers != request.AllowTailnetMembers || input.Outbound != request.Outbound {
 					return nil, errors.New("unexpected enable options")
 				}
 				return json.RawMessage(`{"tailscale":{"state":"starting"}}`), nil
@@ -81,7 +81,8 @@ func TestTailscaleCommands(t *testing.T) {
 		return out.String(), err
 	}
 	request = tailscaleEnableOptions{Hostname: "test-rex", AuthKey: "fixture-value", AllowTailnetMembers: true}
-	if out, err := run("fixture-value\n", "on", "--hostname", "test-rex", "--auth-key-file", "-", "--allow-tailnet-members", "--json"); err != nil || !strings.Contains(out, `"starting"`) || strings.Contains(out, request.AuthKey) {
+	request.Outbound = true
+	if out, err := run("fixture-value\n", "on", "--hostname", "test-rex", "--auth-key-file", "-", "--allow-tailnet-members", "--outbound", "--json"); err != nil || !strings.Contains(out, `"starting"`) || strings.Contains(out, request.AuthKey) {
 		t.Fatalf("enable: output did not contain expected status or exposed its input; error: %v", err)
 	}
 	if out, err := run("", "off", "--json"); err != nil || out != "{\n  \"state\": \"disabled\"\n}\n" {

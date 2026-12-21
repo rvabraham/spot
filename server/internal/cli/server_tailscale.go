@@ -18,6 +18,7 @@ type tailscaleEnableOptions struct {
 	AuthKey             string   `json:"auth_key,omitempty"`
 	AdvertiseTags       []string `json:"advertise_tags,omitempty"`
 	ControlURL          string   `json:"control_url,omitempty"`
+	Outbound            bool     `json:"outbound,omitempty"`
 }
 
 type tailscaleStatus struct {
@@ -27,6 +28,7 @@ type tailscaleStatus struct {
 	Error      string   `json:"error"`
 	Tags       []string `json:"tags"`
 	ControlURL string   `json:"control_url"`
+	Outbound   bool     `json:"outbound"`
 	HTTPS      struct {
 		State string `json:"state"`
 		URL   string `json:"url"`
@@ -54,6 +56,7 @@ func (t *endpoint) newServerTailscaleOnCommand() *cobra.Command {
 	flags.StringVar(&keyFile, "auth-key-file", "", "read an enrollment key from FILE or '-' for stdin")
 	flags.StringArrayVar(&options.AdvertiseTags, "advertise-tag", nil, "advertise an ACL tag")
 	flags.StringVar(&options.ControlURL, "control-url", "", "use a custom control server")
+	flags.BoolVar(&options.Outbound, "outbound", false, "also let commands and apps on this machine reach tailnet hosts through the node")
 	flags.BoolVar(&asJSON, "json", false, "output the resulting state as JSON")
 	return cmd
 }
@@ -180,6 +183,7 @@ func writeTailscaleStatus(out io.Writer, status tailscaleStatus) error {
 		{"error", status.Error},
 		{"tags", strings.Join(status.Tags, ", ")},
 		{"control server", status.ControlURL},
+		{"outbound", outboundDescription(status.Outbound)},
 		{"https", status.HTTPS.State},
 	} {
 		if field.value == "" {
@@ -190,4 +194,11 @@ func writeTailscaleStatus(out io.Writer, status tailscaleStatus) error {
 		}
 	}
 	return nil
+}
+
+func outboundDescription(enabled bool) string {
+	if enabled {
+		return "on, so this machine reaches tailnet hosts through it"
+	}
+	return ""
 }

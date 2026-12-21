@@ -57,6 +57,8 @@ Options:
                                (repeatable)
       --control-url URL        register a node this call starts with the control server at URL, such
                                as Headscale
+      --outbound               also let commands and apps on this machine reach tailnet hosts
+                               through the node
       --json                   output the resulting state as JSON
   -h, --help                   help for on
 

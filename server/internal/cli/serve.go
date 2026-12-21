@@ -408,6 +408,10 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			handlers.Add(1)
 			mu.Unlock()
 			defer handlers.Done()
+			if r.URL.Path == "/api/tailnet/dial" {
+				store.TailnetDial(w, r)
+				return
+			}
 			handler.ServeHTTP(w, r)
 		}),
 		ReadHeaderTimeout: 5 * time.Second,

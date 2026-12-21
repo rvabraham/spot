@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -40,6 +41,7 @@ type node struct {
 	ready, done chan struct{}
 	client      *local.Client
 	initErr     error
+	dial        func(context.Context, string, string) (net.Conn, error)
 }
 
 func New(root string, defaults server.ServerTailscaleEnableInput, handler http.Handler, logger *slog.Logger, allowed func() error) *Controller {
@@ -75,7 +77,7 @@ func (c *Controller) publishLocked(status server.ServerTailscaleStatus) {
 }
 
 func sameStatus(a, b server.ServerTailscaleStatus) bool {
-	return a.State == b.State && a.Error == b.Error && a.DNSName == b.DNSName && a.AuthURL == b.AuthURL && a.Account == b.Account && a.TailnetName == b.TailnetName && a.AllowTailnetMembers == b.AllowTailnetMembers && a.HTTPS == b.HTTPS && a.ControlURL == b.ControlURL
+	return a.State == b.State && a.Error == b.Error && a.DNSName == b.DNSName && a.AuthURL == b.AuthURL && a.Account == b.Account && a.TailnetName == b.TailnetName && a.AllowTailnetMembers == b.AllowTailnetMembers && a.HTTPS == b.HTTPS && a.ControlURL == b.ControlURL && a.Outbound == b.Outbound
 }
 
 func (c *Controller) TailscaleEnable(_ context.Context, input server.ServerTailscaleEnableInput) (server.ServerTailscaleStatus, error) {
@@ -89,6 +91,9 @@ func (c *Controller) TailscaleEnable(_ context.Context, input server.ServerTails
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active != nil {
+		status := c.status
+		status.Outbound = input.Outbound
+		c.publishLocked(status)
 		return c.status, nil
 	}
 	config, err := resolveConfig(c.defaults, input)
@@ -102,7 +107,7 @@ func (c *Controller) TailscaleEnable(_ context.Context, input server.ServerTails
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &node{cancel: cancel, ready: make(chan struct{}), done: make(chan struct{})}
 	c.active = n
-	c.publishLocked(server.ServerTailscaleStatus{State: "starting", AllowTailnetMembers: config.AllowTailnetMembers, ControlURL: config.ControlURL})
+	c.publishLocked(server.ServerTailscaleStatus{State: "starting", AllowTailnetMembers: config.AllowTailnetMembers, ControlURL: config.ControlURL, Outbound: config.Outbound})
 	go c.run(ctx, n, dir, config)
 	return c.status, nil
 }
@@ -189,6 +194,7 @@ func (c *Controller) run(ctx context.Context, n *node, dir string, config server
 	}()
 	ts := &tsnet.Server{Dir: dir, Hostname: config.Hostname, ControlURL: config.ControlURL, AuthKey: config.AuthKey, AdvertiseTags: config.AdvertiseTags, UserLogf: func(string, ...any) {}}
 	n.client, n.initErr = ts.LocalClient()
+	n.dial = ts.Dial
 	close(n.ready)
 	if n.initErr != nil {
 		reason = "Tailscale failed to start"
@@ -235,6 +241,7 @@ func (c *Controller) run(ctx context.Context, n *node, dir string, config server
 				serving = nil
 			}
 			c.mu.Lock()
+			status.Outbound = c.status.Outbound
 			c.publishLocked(status)
 			c.mu.Unlock()
 		}
@@ -244,6 +251,21 @@ func (c *Controller) run(ctx context.Context, n *node, dir string, config server
 		case <-tick.C:
 		}
 	}
+}
+
+func (c *Controller) DialOutbound(ctx context.Context, address string) (net.Conn, error) {
+	c.mu.RLock()
+	n, status := c.active, c.status
+	c.mu.RUnlock()
+	if n == nil || status.State != "running" || !status.Outbound {
+		return nil, &server.TailscaleError{Code: "conflict", Err: errors.New("Tailscale outbound is not running")}
+	}
+	if c.allowed != nil {
+		if err := c.allowed(); err != nil {
+			return nil, &server.TailscaleError{Code: "forbidden", Err: err}
+		}
+	}
+	return n.dial(ctx, "tcp", address)
 }
 
 func projectStatus(st *ipnstate.Status, config server.ServerTailscaleEnableInput) server.ServerTailscaleStatus {

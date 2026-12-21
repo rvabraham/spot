@@ -68,7 +68,12 @@ func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payloa
 	if err != nil {
 		return nil, err
 	}
-	return control.CallAttached(ctx, endpoint.String(), session, method, payload, t.controlOptions())
+	client, err := t.openRemoteControl(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	return client.CallAttached(ctx, session, method, payload)
 }
 
 // ? The fixture does not set native identity headers.
@@ -96,7 +101,7 @@ func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, err
 	if err != nil {
 		return nil, err
 	}
-	return control.OpenControl(ctx, address.String(), t.controlOptions())
+	return t.openRemoteControl(ctx, address)
 }
 
 func (t *endpoint) isHostLabel() bool {
