@@ -1198,6 +1198,16 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(theme.previewCursorAccent, theme.palette[1])
     }
 
+    func testTabHoverOmitsDuplicateSinglePaneDetails() {
+        let home = TabHoverPane(id: "home", title: "zsh ~", directory: "~", child: nil, activity: [])
+        XCTAssertFalse(home.hasHoverDetails(tabTitle: "zsh ~", multiplePanes: false))
+        XCTAssertTrue(home.hasHoverDetails(tabTitle: "zsh ~", multiplePanes: true))
+        XCTAssertEqual(home.hoverDirectory(tabTitle: "Shell"), "~")
+        let project = TabHoverPane(id: "project", title: "Shell", directory: "~/project", child: nil, activity: [])
+        XCTAssertTrue(project.hasHoverDetails(tabTitle: "Shell", multiplePanes: false))
+        XCTAssertEqual(project.hoverDirectory(tabTitle: "Shell"), "~/project")
+    }
+
     func testToolbarPlacementSelectsAxisAndOrder() {
         XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.vertical), [.left, .right])
         XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.precedesContent), [.above, .left])

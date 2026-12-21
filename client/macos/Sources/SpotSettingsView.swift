@@ -2477,15 +2477,19 @@ struct SpotSettingsView: View {
                         .background(cardColor, in: RoundedRectangle(cornerRadius: 10))
                         .padding(20)
                         Spacer(minLength: 0)
-                        Divider()
+                        Divider().overlay(color(dark: (37, 41, 46), light: (229, 230, 231)))
                         Button("Done") { appUpdateAutomationVisible = false }
                             .buttonStyle(.borderedProminent)
                             .buttonBorderShape(.capsule)
+                            .controlSize(.large)
+                            .tint(serverActionTint)
+                            .foregroundStyle(serverActionForeground)
                             .keyboardShortcut(.defaultAction)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .padding(16)
                     }
                     .frame(width: 480, height: 247)
+                    .background(background)
                 }
         }
     }
@@ -2566,6 +2570,8 @@ struct SpotSettingsView: View {
                 RoundedRectangle(cornerRadius: 2).fill(detail)
                     .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(divider, lineWidth: 0.7) }
                     .frame(height: scheme == .light ? 16 : 14)
+                    .shadow(color: dark && glass && scheme == .dark ? .black.opacity(0.65) : .clear,
+                            radius: 4, y: 2)
                 HStack(spacing: 2) {
                     ForEach(0..<2) { _ in
                         RoundedRectangle(cornerRadius: 2).fill(detail)

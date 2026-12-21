@@ -244,6 +244,14 @@ struct TabHoverPane: Identifiable {
     let directory: String?
     let child: String?
     let activity: [TerminalActivity]
+
+    func hoverDirectory(tabTitle: String) -> String? {
+        directory == "~" && tabTitle.hasSuffix(" ~") ? nil : directory
+    }
+
+    func hasHoverDetails(tabTitle: String, multiplePanes: Bool) -> Bool {
+        multiplePanes || title != tabTitle || hoverDirectory(tabTitle: tabTitle) != nil || child != nil || !activity.isEmpty
+    }
 }
 
 enum WorkspaceSessionLink {

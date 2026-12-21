@@ -811,18 +811,24 @@ struct WorkspaceView: View {
             Button("Mark as Unread", systemImage: "circle.fill") {
                 workspace.markTabUnread(tab.id)
             }
+            .keyboardShortcut(ShortcutPreferences.primaryChord(for: "client.tab.unread",
+                overrides: ShortcutPreferences.overrides(from: workspaceShortcutOverrides)).flatMap(Self.keyboardShortcut))
             Divider()
-            Button("Move Tab Left", systemImage: "arrow.left") {
+            Button("Move Tab Left", systemImage: "arrow.left.square") {
                 workspace.select(tab.id)
                 workspace.moveTab(-1)
             }
+            .keyboardShortcut(ShortcutPreferences.primaryChord(for: "client.tab.move.backward",
+                overrides: ShortcutPreferences.overrides(from: workspaceShortcutOverrides)).flatMap(Self.keyboardShortcut))
             .disabled(workspace.tabs.first?.id == tab.id)
-            Button("Move Tab Right", systemImage: "arrow.right") {
+            Button("Move Tab Right", systemImage: "arrow.right.square") {
                 workspace.select(tab.id)
                 workspace.moveTab(1)
             }
+            .keyboardShortcut(ShortcutPreferences.primaryChord(for: "client.tab.move.forward",
+                overrides: ShortcutPreferences.overrides(from: workspaceShortcutOverrides)).flatMap(Self.keyboardShortcut))
             .disabled(workspace.tabs.last?.id == tab.id)
-            Button("Move into Current Tab") {
+            Button("Move into Current Tab", systemImage: "rectangle.split.2x1") {
                 workspace.mergeTabIntoCurrent(tab.id)
             }
             .disabled(!workspace.canMergeTab(tab.id))
@@ -834,6 +840,8 @@ struct WorkspaceView: View {
             .disabled(workspace.tabDestinations.isEmpty)
             Divider()
             Button("Close Tab", systemImage: "xmark") { workspace.closeTab(tab.id) }
+                .keyboardShortcut(ShortcutPreferences.primaryChord(for: "client.tab.close",
+                    overrides: ShortcutPreferences.overrides(from: workspaceShortcutOverrides)).flatMap(Self.keyboardShortcut))
         }
     }
 
@@ -1141,7 +1149,6 @@ struct WorkspaceView: View {
                         Button("Rename Pane…", systemImage: "pencil") {
                             workspace.beginPaneRename(pane)
                         }
-                        Divider()
                         Button("Reset Terminal", systemImage: "arrow.counterclockwise") {
                             workspace.terminal("reset", pane: pane.id, args: [:])
                         }
@@ -1154,6 +1161,7 @@ struct WorkspaceView: View {
                             workspace.focus(pane.id)
                             workspace.split(.down)
                         }
+                        Divider()
                         Button("Float Pane", systemImage: "macwindow") { workspace.floatPane(pane) }
                             .disabled(workspace.tab?.floatingIndex(containing: pane.id) != nil)
                         if let tab = workspace.tab, let index = tab.floatingIndex(containing: pane.id) {
@@ -1161,7 +1169,6 @@ struct WorkspaceView: View {
                                 workspace.setFloatingLayers([tab.floating[index].id], minimized: true)
                             }
                         }
-                        Divider()
                         Button(workspace.zoom ? "Unzoom Pane" : "Zoom Pane", systemImage: "arrow.up.left.and.arrow.down.right") {
                             workspace.focus(pane.id)
                             workspace.zoom.toggle()
@@ -1392,12 +1399,19 @@ private struct TabHoverCard: NSViewRepresentable {
             let anchor = window.convertToScreen(convert(bounds, to: nil))
             let screen = window.screen?.visibleFrame ?? window.frame
             let width = max(anchor.width, 190)
+            let title = self.title
             let content = NSHostingView(rootView: VStack(alignment: .leading, spacing: 4) {
                 Text(title).fontWeight(.semibold)
-                ForEach(rows) { row in
+                ForEach(rows.filter {
+                    $0.hasHoverDetails(tabTitle: title, multiplePanes: rows.count > 1)
+                }) { row in
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(row.title, systemImage: "terminal")
-                        if let directory = row.directory { Text(directory).foregroundStyle(.secondary) }
+                        if rows.count > 1 || row.title != title {
+                            Label(row.title, systemImage: "terminal")
+                        }
+                        if let directory = row.hoverDirectory(tabTitle: title) {
+                            Text(directory).foregroundStyle(.secondary)
+                        }
                         ForEach(row.activity) { item in
                             Text(item.tabStatus)
                             if let message = item.message { Text(message).foregroundStyle(.secondary) }
@@ -1409,7 +1423,8 @@ private struct TabHoverCard: NSViewRepresentable {
             }
             .font(.system(size: 11))
             .lineLimit(1)
-            .padding(8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
             .frame(width: width, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9)))
             let height = content.fittingSize.height
@@ -1671,22 +1686,22 @@ struct SessionPickerView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("New Tab in Session") { workspace.newTab(in: session.id) }
+            Button("New Tab in Session", systemImage: "plus") { workspace.newTab(in: session.id) }
             Divider()
             Button("Rename Session…", systemImage: "pencil") { workspace.renameSession(session) }
-            Button("Copy Session Link") {
+            Button("Copy Session Link", systemImage: "link") {
                 guard let url = WorkspaceSessionLink.url(for: session.id) else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(url.absoluteString, forType: .string)
             }
             .disabled(workspace.currentRemoteHost != nil || WorkspaceSessionLink.url(for: session.id) == nil)
             Divider()
-            Button("Move Session Up") { workspace.moveSession(session.id, by: -1) }
+            Button("Move Session Up", systemImage: "arrow.up.square") { workspace.moveSession(session.id, by: -1) }
                 .disabled(workspace.sessions.first?.id == session.id)
-            Button("Move Session Down") { workspace.moveSession(session.id, by: 1) }
+            Button("Move Session Down", systemImage: "arrow.down.square") { workspace.moveSession(session.id, by: 1) }
                 .disabled(workspace.sessions.last?.id == session.id)
             Divider()
-            Button("Close Session") { workspace.closeSession(id: session.id) }
+            Button("Close Session", systemImage: "rectangle.badge.minus") { workspace.closeSession(id: session.id) }
                 .disabled(!workspace.canCloseSession)
         }
         .accessibilityAddTraits(highlighted ? .isSelected : [])
