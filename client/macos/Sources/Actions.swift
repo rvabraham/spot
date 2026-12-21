@@ -51,11 +51,15 @@ enum ActionCatalog {
 
 extension Workspace {
     func supports(_ action: String, chord: String? = nil) -> Bool {
+        if PalettePreference.actions[action] != nil { return true }
+        if let input = PaletteInput.actions[action] { return input.available(self) }
+        if let direction = Self.movePaneDirection(action) { return neighbor(in: direction) != nil }
         switch action {
         case "client.notice.dismiss":
             if case .failed = remoteSignIn { return true }
             return false
-        case "client.sidebar.activity.toggle", "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority":
+        case "client.sidebar.activity.toggle", "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority",
+             "client.sidebar.filter.focus":
             return true
         case "pane.view_activity":
             return activePane != nil
@@ -65,25 +69,33 @@ extension Workspace {
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.reset":
             return activePane != nil
+        case "pane.copy":
+            return activePane?.surface?.hasSelection == true
+        case "pane.select_all":
+            return activePane?.surface != nil
+        case "client.find.open":
+            return activePane?.surface != nil
+        case "client.find.next", "client.find.previous":
+            return showFind && (activePane?.surface?.findResult.total ?? 0) > 0
         case "client.tab.close_others":
             return tabs.count > 1
         case "pane.close_others":
             return (tab?.tree.panes.count ?? 0) > 1
         case "session.next", "session.previous":
             return sessions.count > 1
-        case "client.settings", "client.setting.interface.appearance.scheme", "client.setting.terminal.typography.size",
-             "client.setting.interface.pane_padding.horizontal", "client.setting.interface.pane_padding.vertical",
-             "client.setting.interface.splits_focus.focus_follows_mouse",
-             "client.setting.notifications.activity.tab_activity", "client.setting.notifications.activity.idle_in_activity":
+        case "session.collapse", "session.expand", "session.collapse_others":
+            return currentSession != nil
+        case "client.settings":
             return openSettings != nil
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
+             "client.debug.copy",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
              "client.window.fullscreen.toggle":
             return true
-        case "client.tab.goto", "pane.send_key":
+        case "pane.send_key":
             return tab != nil && chord != nil
         case "client.tab.next", "client.tab.previous", "client.tab.move.backward", "client.tab.move.forward",
-             "client.tab.new", "client.tab.close", "pane.close", "client.close", "pane.split",
+             "client.tab.new", "client.tab.close", "pane.close", "client.close",
              "pane.split.left", "pane.split.right", "pane.split.up", "pane.split.down", "pane.split.auto",
              "pane.zoom", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down",
              "pane.focus_next", "pane.focus_previous", "client.scroll.top", "client.scroll.bottom",
@@ -95,8 +107,26 @@ extension Workspace {
     }
 
     @discardableResult
-    func perform(_ action: String, chord: String? = nil, pasteboard: NSPasteboard = .general) -> Bool {
+    func perform(_ action: String, chord: String? = nil, value: String? = nil, pasteboard: NSPasteboard = .general,
+                 preferences: UserDefaults = .standard) -> Bool {
         guard supports(action, chord: chord) else { return false }
+        if let input = PaletteInput.actions[action] {
+            let argument = value ?? (action == "client.tab.goto" ? chord?.split(separator: "+").last.map(String.init) : nil)
+            guard let argument, let apply = input.operation(argument, self) else { return false }
+            apply(preferences)
+            palette = false
+            return true
+        }
+        if let preference = PalettePreference.actions[action] {
+            preference.apply(preferences)
+            palette = false
+            return true
+        }
+        if let direction = Self.movePaneDirection(action) {
+            movePane(direction)
+            palette = false
+            return true
+        }
         switch action {
         case "client.notice.dismiss":
             remoteSignIn = nil
@@ -107,6 +137,7 @@ extension Workspace {
             activityPane = nil
             activityGrouping = action == "client.sidebar.activity.by_session" ? .session : .priority
             activityVisible = true
+        case "client.sidebar.filter.focus": focusTabFilter()
         case "pane.view_activity":
             activityPane = activePane?.id
             activityVisible = true
@@ -130,22 +161,32 @@ extension Workspace {
         case "com.superlogical.terminal.reset":
             guard let id = activePane?.id else { return false }
             terminal("reset", pane: id, args: [:])
+        case "pane.copy":
+            guard let text = activePane?.surface?.selectedText(), copyActionText(text, to: pasteboard) else { return false }
+        case "pane.select_all":
+            guard activePane?.surface?.selectAll() == true else { return false }
+        case "client.find.open": openFind()
+        case "client.find.next", "client.find.previous":
+            guard stepFind(forward: action == "client.find.next") else { return false }
         case "client.version.copy":
             let info = Bundle.main.infoDictionary ?? [:]
             let version = info["CFBundleShortVersionString"] as? String ?? "development"
             let build = info["CFBundleVersion"] as? String
             return copyActionText(build.map { "Spot \(version) (\($0))" } ?? "Spot \(version)", to: pasteboard)
+        case "client.debug.copy":
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"
+            let server = localServerStatus.map { "PID \($0.pid), API \($0.apiRevision)" } ?? "unavailable"
+            let location = currentRemoteHost == nil ? "Local" : "SSH"
+            let text = "Spot \(version)\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString)\nServer: \(server)\nHost: \(location)\nTabs: \(tabs.count)"
+            return copyActionText(text, to: pasteboard)
         case "session.next": cycleSession(1)
         case "session.previous": cycleSession(-1)
+        case "session.collapse": setSessionCollapsed(true)
+        case "session.expand": setSessionCollapsed(false)
+        case "session.collapse_others": collapseOtherSessions()
         case "client.palette.toggle": palette.toggle(); return true
         case "client.host.add": remoteHostEditor = RemoteHosts.Draft()
         case "client.settings": openSettings?(.general)
-        case "client.setting.interface.appearance.scheme": openSettings?(.appearance)
-        case "client.setting.terminal.typography.size": openSettings?(.fontSize)
-        case "client.setting.interface.pane_padding.horizontal", "client.setting.interface.pane_padding.vertical",
-             "client.setting.interface.splits_focus.focus_follows_mouse": openSettings?(.appearance)
-        case "client.setting.notifications.activity.tab_activity",
-             "client.setting.notifications.activity.idle_in_activity": openSettings?(.notifications)
         case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
         case "client.window.close": NSApp.keyWindow?.performClose(nil)
         case "client.window.fullscreen.toggle": NSApp.keyWindow?.toggleFullScreen(nil)
@@ -158,11 +199,8 @@ extension Workspace {
         case "client.tab.previous": cycleTab(-1)
         case "client.tab.move.backward": moveTab(-1)
         case "client.tab.move.forward": moveTab(1)
-        case "client.tab.goto":
-            if let last = chord?.last, let index = last.wholeNumberValue, index > 0, index <= tabs.count {
-                select(tabs[index - 1].id)
-            }
-        case "pane.split", "pane.split.right", "pane.split.auto": split(.right)
+        case "pane.split.right": split(.right)
+        case "pane.split.auto": split(activePane?.preferredSplit ?? .right)
         case "pane.split.down": split(.down)
         case "pane.split.left": split(.left)
         case "pane.split.up": split(.up)
@@ -178,8 +216,8 @@ extension Workspace {
         case "client.font.reset": fontSize = 12
         case "client.scroll.top": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP)
         case "client.scroll.bottom": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM)
-        case "client.scroll.page_up": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, delta: -20)
-        case "client.scroll.page_down": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, delta: 20)
+        case "client.scroll.page_up": activePane?.surface?.scrollPages(-1)
+        case "client.scroll.page_down": activePane?.surface?.scrollPages(1)
         case "client.prompt.previous": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, delta: -1)
         case "client.prompt.next": activePane?.surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, delta: 1)
         case "pane.send_key":
@@ -191,6 +229,189 @@ extension Workspace {
         if palette { palette = false }
         return true
     }
+
+    private static func movePaneDirection(_ action: String) -> SplitDirection? {
+        let prefix = "pane.move."
+        guard action.hasPrefix(prefix) else { return nil }
+        return SplitDirection(rawValue: String(action.dropFirst(prefix.count)))
+    }
+}
+
+struct PaletteInput {
+    let prompt: String
+    var available: (Workspace) -> Bool = { _ in true }
+    let operation: (String, Workspace) -> ((UserDefaults) -> Void)?
+
+    private static func setting(_ key: String, prompt: String, parse: @escaping (String) -> Any?) -> Self {
+        Self(prompt: prompt) { text, _ in
+            guard let value = parse(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+            return { $0.set(value, forKey: key) }
+        }
+    }
+
+    private static func number(_ key: String, _ range: ClosedRange<Double>, whole: Bool = false) -> Self {
+        setting(key, prompt: "Enter a number") { text in
+            guard let value = Double(text), value.isFinite else { return nil }
+            let bounded = min(range.upperBound, max(range.lowerBound, value))
+            return whole ? String(Int(bounded.rounded())) : bounded
+        }
+    }
+
+    private static func theme(_ key: String, _ themes: [SettingsTheme]) -> Self {
+        setting(key, prompt: themes.map(\.name).joined(separator: ", ")) { value in
+            return themes.first {
+                $0.name.caseInsensitiveCompare(value) == .orderedSame || $0.id.caseInsensitiveCompare(value) == .orderedSame
+            }?.id
+        }
+    }
+
+    private static func command<T>(prompt: String, available: @escaping (Workspace) -> Bool,
+                                   parse: @escaping (String, Workspace) -> T?,
+                                   run: @escaping (Workspace, T) -> Void) -> Self {
+        Self(prompt: prompt, available: available) { text, workspace in
+            guard let value = parse(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), workspace) else { return nil }
+            return { _ in run(workspace, value) }
+        }
+    }
+
+    private static func host(named value: String, in hosts: [SSHRemoteHost]) -> SSHRemoteHost? {
+        let matches = hosts.filter {
+            $0.id.uuidString.caseInsensitiveCompare(value) == .orderedSame || $0.title.caseInsensitiveCompare(value) == .orderedSame
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    static let actions: [String: Self] = [
+        "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),
+        "client.setting.interface.pane_padding.vertical": number(WorkspacePreference.paddingY, 0...40),
+        "client.setting.terminal.typography.size": number("Workspace.terminalFontPointSize", 7...32),
+        "client.setting.terminal.advanced_fonts.character_spacing": number(WorkspacePreference.characterSpacing, -3...16, whole: true),
+        "client.setting.themes.light.palette": theme(WorkspacePreference.lightTheme, SettingsTheme.light),
+        "client.setting.themes.dark.palette": theme(WorkspacePreference.darkTheme, SettingsTheme.dark),
+        "client.appearance.switch_mode": Self(prompt: "light, dark, or toggle") { text, _ in
+            let mode = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard ["light", "dark", "toggle"].contains(mode) else { return nil }
+            return { defaults in
+                let key = "Workspace.appearance"
+                let current = defaults.string(forKey: key).flatMap(SpotAppearance.init(rawValue:)) ?? .system
+                let dark = current == .dark || (current == .system && NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+                defaults.set(mode == "toggle" ? (dark ? "light" : "dark") : mode, forKey: key)
+            }
+        },
+        "client.tab.move": command(prompt: "backward or forward", available: { $0.tabs.count > 1 }, parse: { text, _ in
+            text == "backward" ? -1 : text == "forward" ? 1 : nil
+        }, run: { $0.moveTab($1) }),
+        "pane.split": command(prompt: "left, right, up, down, or auto", available: { $0.activePane != nil }, parse: {
+            $0 == "auto" ? $1.activePane?.preferredSplit : SplitDirection(rawValue: $0)
+        }, run: { $0.split($1) }),
+        "pane.focus": command(prompt: "left, right, up, or down", available: { ($0.tab?.tree.panes.count ?? 0) > 1 },
+                              parse: { text, _ in SplitDirection(rawValue: text) }, run: { $0.focus($1, wrap: true) }),
+        "pane.move": command(prompt: "left, right, up, or down", available: { ($0.tab?.tree.panes.count ?? 0) > 1 }, parse: {
+            guard let direction = SplitDirection(rawValue: $0), $1.neighbor(in: direction) != nil else { return nil }
+            return direction
+        }, run: { $0.movePane($1) }),
+        "client.tab.goto": Self(prompt: "Enter a tab number, or -1 for the last tab", available: { !$0.tabs.isEmpty }) {
+            text, workspace in
+            guard let index = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  index == -1 || (index > 0 && index <= workspace.tabs.count),
+                  let tab = index == -1 ? workspace.tabs.last : workspace.tabs[index - 1] else { return nil }
+            return { _ in workspace.select(tab.id) }
+        },
+        "client.scroll.lines": Self(prompt: "Enter the number of lines (negative to scroll back)",
+                                    available: { $0.activePane?.surface != nil }) { text, workspace in
+            guard let count = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  let surface = workspace.activePane?.surface else { return nil }
+            return { _ in surface.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, delta: count) }
+        },
+        "client.scroll.pages": Self(prompt: "Enter the number of pages (negative to scroll back)",
+                                    available: { $0.activePane?.surface != nil }) { text, workspace in
+            guard let count = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), count.isFinite,
+                  let surface = workspace.activePane?.surface else { return nil }
+            return { _ in surface.scrollPages(count) }
+        },
+        "client.host.connect": command(prompt: "Enter a saved host name or ID",
+                                      available: { workspace in
+            workspace.currentSession != nil && workspace.remoteHosts.hosts.contains { $0.id != workspace.currentRemoteHost }
+        }, parse: { text, workspace in
+            host(named: text, in: workspace.remoteHosts.hosts.filter { $0.id != workspace.currentRemoteHost })
+        }, run: { $0.connectHost($1) }),
+        "client.host.disconnect": command(prompt: "Enter the connected host name or ID",
+                                         available: { $0.currentRemoteHost != nil }, parse: { text, workspace in
+            host(named: text, in: workspace.remoteHosts.hosts.filter { $0.id == workspace.currentRemoteHost })
+        }, run: { workspace, _ in workspace.returnToLocalSession() }),
+        "client.host.remove": command(prompt: "Enter the name or ID of the saved host to remove",
+                                     available: { workspace in
+            workspace.remoteHosts.hosts.contains { $0.id != workspace.currentRemoteHost && $0.id != workspace.connectingHost }
+        }, parse: { text, workspace in
+            host(named: text, in: workspace.remoteHosts.hosts.filter {
+                $0.id != workspace.currentRemoteHost && $0.id != workspace.connectingHost
+            })
+        }, run: { workspace, host in
+            do { try workspace.remoteHosts.remove(host) }
+            catch { workspace.failure = error.localizedDescription }
+        })
+    ]
+}
+
+private struct PalettePreference {
+    let apply: (UserDefaults) -> Void
+
+    private static func toggle(_ key: String, initial: Bool) -> Self {
+        Self { defaults in defaults.set(!((defaults.object(forKey: key) as? Bool) ?? initial), forKey: key) }
+    }
+
+    private static func cycle(_ key: String, _ choices: [String]) -> Self {
+        Self { defaults in
+            let current = defaults.string(forKey: key) ?? choices[0]
+            let index = choices.firstIndex(of: current) ?? -1
+            defaults.set(choices[(index + 1) % choices.count], forKey: key)
+        }
+    }
+
+    static let actions: [String: Self] = [
+        "client.setting.notifications.activity.tab_activity":
+            toggle(WorkspacePreference.showsTabActivity, initial: WorkspacePreference.showsTabActivityDefault),
+        "client.setting.notifications.activity.idle_in_activity":
+            toggle(WorkspacePreference.showsIdleActivity, initial: WorkspacePreference.showsIdleActivityDefault),
+        "client.setting.interface.appearance.scheme": cycle("Workspace.appearance", SpotAppearance.allCases.map(\.rawValue)),
+        "client.setting.interface.appearance.style": Self { defaults in
+            let style = defaults.string(forKey: WorkspacePreference.interfaceStyle)
+                .flatMap(SettingsInterfaceStyle.init(rawValue:)) ?? .classic
+            defaults.set((style.isGlass ? SettingsInterfaceStyle.classic : .glass).rawValue,
+                         forKey: WorkspacePreference.interfaceStyle)
+        },
+        "client.setting.interface.appearance.tint": Self { defaults in
+            let style = defaults.string(forKey: WorkspacePreference.interfaceStyle)
+                .flatMap(SettingsInterfaceStyle.init(rawValue:)) ?? .classic
+            defaults.set(SettingsInterfaceStyle.glassStyle(tinted: !style.tintsWithTheme).rawValue,
+                         forKey: WorkspacePreference.interfaceStyle)
+        },
+        "client.setting.interface.pane_padding.program_background":
+            toggle(WorkspacePreference.tintsPanesWithProgramBackground, initial: true),
+        "client.setting.interface.splits_focus.focus_follows_mouse":
+            toggle(WorkspacePreference.focusFollowsMouse, initial: false),
+        "client.setting.terminal.advanced_fonts.ligatures": toggle(WorkspacePreference.terminalLigatures, initial: true),
+        "client.setting.terminal.advanced_fonts.smoothing": toggle(WorkspacePreference.terminalSmoothing, initial: false),
+        "client.setting.terminal.advanced_fonts.bold_italic": Self { defaults in
+            let bold = defaults.object(forKey: WorkspacePreference.terminalBold) as? Bool ?? true
+            let italic = defaults.object(forKey: WorkspacePreference.terminalItalic) as? Bool ?? true
+            let modes = [(true, true), (true, false), (false, true), (false, false)]
+            let index = modes.firstIndex { $0 == (bold, italic) } ?? 0
+            let next = modes[(index + 1) % modes.count]
+            defaults.set(next.0, forKey: WorkspacePreference.terminalBold)
+            defaults.set(next.1, forKey: WorkspacePreference.terminalItalic)
+        },
+        "client.setting.terminal.cursor.style": cycle(TerminalCursorShape.preferenceKey, TerminalCursorShape.allCases.map(\.rawValue)),
+        "client.setting.terminal.cursor.force": toggle(TerminalCursorShape.forcePreferenceKey, initial: false),
+        "client.setting.terminal.cursor.shaders": Self { defaults in
+            let enabled = !defaults.bool(forKey: WorkspacePreference.cursorShadersEnabled)
+            if enabled, (defaults.string(forKey: WorkspacePreference.cursorShader) ?? "").isEmpty {
+                defaults.set("comet", forKey: WorkspacePreference.cursorShader)
+            }
+            defaults.set(enabled, forKey: WorkspacePreference.cursorShadersEnabled)
+        },
+        "client.setting.developer.mode.enabled": toggle("rex.developer-mode-enabled", initial: false)
+    ]
 }
 
 private func copyActionText(_ text: String, to pasteboard: NSPasteboard) -> Bool {

@@ -5,14 +5,18 @@ final class ControlConnection {
     static let apiRevision = 31
     typealias Object = [String: Any]
     let path: String
+    let expectedPeerPID: pid_t?
     private let socket: UnixWebSocket
     private let lock = NSLock()
     private var pending: [String: (Result<Object, Error>) -> Void] = [:]
     private var disconnect: Error?
 
-    init(path: String, onDisconnect: @escaping () -> Void = {}, onEvent: @escaping (Object) -> Void) throws {
+    init(path: String, expectedPeerPID: pid_t? = nil, onDisconnect: @escaping () -> Void = {},
+         onEvent: @escaping (Object) -> Void) throws {
         self.path = path
-        socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1")
+        self.expectedPeerPID = expectedPeerPID
+        socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1",
+                                   expectedPeerPID: expectedPeerPID)
         try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": Self.apiRevision]))
         let (opcode, bytes) = try socket.receive()
         guard opcode == 1, let welcome = try JSONSerialization.jsonObject(with: bytes) as? Object,
@@ -111,7 +115,7 @@ final class LocalSpotServer {
         try self.init(executable: binary)
     }
 
-    init(executable binary: URL, runtimeDirectory: URL? = nil) throws {
+    init(executable binary: URL, runtimeDirectory: URL? = nil, referenceRex: Bool = false) throws {
         let directory: URL
         if let runtimeDirectory {
             directory = runtimeDirectory
@@ -130,18 +134,19 @@ final class LocalSpotServer {
         process.arguments = ["server", "run", "--listen", "unix://\(path)", "--state-dir", state.path,
                              "--restore=\(!ephemeral)"]
         process.currentDirectoryURL = home
-        process.environment = [
+        var environment = [
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "SHELL": "/bin/zsh",
             "TMPDIR": directory.path,
-            "REX_RUNTIME_DIR": directory.path,
             "SPOT_RUNTIME_DIR": directory.path,
             "XDG_CONFIG_HOME": home.appendingPathComponent(".config").path,
             "XDG_DATA_HOME": home.appendingPathComponent(".local/share").path,
             "XDG_STATE_HOME": home.appendingPathComponent(".local/state").path,
             "XDG_CACHE_HOME": home.appendingPathComponent(".cache").path
         ]
+        if referenceRex { environment["REX_RUNTIME_DIR"] = directory.path }
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.standardError
         self.process = process
@@ -169,7 +174,7 @@ final class LocalSpotServer {
             }
             Thread.sleep(forTimeInterval: 0.025)
         }
-        return try ControlConnection(path: path, onEvent: onEvent)
+        return try ControlConnection(path: path, expectedPeerPID: process.processIdentifier, onEvent: onEvent)
     }
 
     func stop() {
@@ -199,7 +204,8 @@ final class TerminalStream {
                   .replacingOccurrences(of: "_", with: "/") + "=="), ticket.count == 16 else {
             throw SpotError.message("Invalid terminal ticket")
         }
-        socket = try UnixWebSocket(path: control.path, route: "/api/data", subprotocol: Self.protocolName)
+        socket = try UnixWebSocket(path: control.path, route: "/api/data", subprotocol: Self.protocolName,
+                                   expectedPeerPID: control.expectedPeerPID)
         try socket.send(opcode: 2, Data([1]) + ticket)
         let (opcode, bytes) = try socket.receive()
         if opcode == 2, bytes.count == 2, bytes.first == 0x82, let reason = bytes.last {

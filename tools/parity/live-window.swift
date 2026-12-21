@@ -100,22 +100,6 @@ case "ax", "frame", "press", "isolate", "restore":
             let description: String? = attribute(node, kAXDescriptionAttribute)
             if title == args[2] || description == args[2] {
                 if AXUIElementPerformAction(node, kAXPressAction as CFString) == .success { return true }
-                let role: String? = attribute(node, kAXRoleAttribute)
-                if role == kAXCellRole as String,
-                   let origin: AXValue = attribute(node, kAXPositionAttribute),
-                   let extent: AXValue = attribute(node, kAXSizeAttribute) {
-                    var position = CGPoint.zero
-                    var size = CGSize.zero
-                    if AXValueGetValue(origin, .cgPoint, &position), AXValueGetValue(extent, .cgSize, &size),
-                       size.width > 0, size.height > 0 {
-                        let center = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
-                        CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: center,
-                                mouseButton: .left)?.post(tap: .cghidEventTap)
-                        CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: center,
-                                mouseButton: .left)?.post(tap: .cghidEventTap)
-                        return true
-                    }
-                }
             }
             guard depth < 24 else { return false }
             let children: [AXUIElement] = attribute(node, kAXChildrenAttribute) ?? []

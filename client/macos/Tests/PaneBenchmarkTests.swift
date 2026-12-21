@@ -17,6 +17,17 @@ final class PaneBenchmarkTests: XCTestCase {
         var total: Double = 0
     }
 
+    func testPrivateSocketRejectsUnexpectedPeerBeforeUpgrade() throws {
+        let (_, server) = try startServer()
+        let control = try server.connect()
+        defer { control.close() }
+        XCTAssertNotEqual(server.pid, Int(getpid()))
+        XCTAssertEqual(control.expectedPeerPID, pid_t(server.pid))
+        XCTAssertThrowsError(try ControlConnection(path: control.path, expectedPeerPID: getpid(), onEvent: { _ in })) {
+            XCTAssertEqual($0.localizedDescription, "Unix socket peer is not the launched Spot server")
+        }
+    }
+
     func testTerminalAdmission() throws {
         let (_, server) = try startServer()
         let first = try server.connect()
@@ -48,7 +59,7 @@ final class PaneBenchmarkTests: XCTestCase {
         let paneCount = try XCTUnwrap(Int(env["SPOT_BENCHMARK_PANES"] ?? env["TEST_RUNNER_SPOT_BENCHMARK_PANES"] ?? "50"))
         XCTAssertTrue((1...50).contains(paneCount))
         guard (1...50).contains(paneCount) else { return }
-        let (backend, server) = try startServer()
+        let (backend, server) = try startServer(allowReference: true)
         let control = try server.connect()
         defer { control.close() }
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
@@ -143,10 +154,10 @@ final class PaneBenchmarkTests: XCTestCase {
         try measure()
     }
 
-    private func startServer() throws -> (String, LocalSpotServer) {
+    private func startServer(allowReference: Bool = false) throws -> (String, LocalSpotServer) {
         let env = ProcessInfo.processInfo.environment
-        if let copy = env["TEST_RUNNER_SPOT_BENCHMARK_REX_COPY"] ?? env["SPOT_BENCHMARK_REX_COPY"] {
-            return ("Rex", try LocalSpotServer(executable: URL(fileURLWithPath: copy)))
+        if allowReference, let copy = env["TEST_RUNNER_SPOT_BENCHMARK_REX_COPY"] ?? env["SPOT_BENCHMARK_REX_COPY"] {
+            return ("Rex", try LocalSpotServer(executable: URL(fileURLWithPath: copy), referenceRex: true))
         }
         let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
         let bundle = try XCTUnwrap(Bundle(url: products.appendingPathComponent("Spot.app")))
