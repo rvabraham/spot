@@ -13,7 +13,8 @@ with [the reconstruction spec](../../rex-map/spec/REX-RECREATION-SPEC.md),
 | Environment | `SPOT_*` (e.g. `SPOT_SERVER`, `SPOT_CONFIG`, `SPOT_RUNTIME_DIR`) | The harness also sets `REX_*` for the copied Rex clients. |
 | Configuration | `~/.config/spot/init.lua` on Unix, or under `XDG_CONFIG_HOME` | `spot` is the Lua global; `rex` remains an alias. |
 | Server state | `~/Library/Application Support/spot/` on macOS; `~/.local/state/spot/` on Linux | `XDG_STATE_HOME` or `--state-dir` overrides the default. |
-| Linux service sockets | `/run/spot/server.sock`, `/run/spot/login-server.sock` | The replays pass private Unix endpoints explicitly. |
+| Linux personal server socket | `$XDG_RUNTIME_DIR/spot/server.sock` | `SPOT_RUNTIME_DIR` overrides the directory; without either, the socket is below the Spot state directory. |
+| Linux machine service sockets | `/run/spot/server.sock`, `/run/spot/login-server.sock` | Reserved for machine-wide services. The replays pass private Unix endpoints explicitly. |
 | Wire protocol | Existing method names, field names (including `rex_version`), and `rex.*.v1` subprotocols | These are protocol identifiers, not branding. |
 | Terminal capabilities | Existing `xterm-rex` terminfo entry | Kept so Rex clients and installed terminfo entries agree on terminal capabilities. |
 
@@ -49,3 +50,25 @@ accessibility, performance, or runtime parity on Linux or Windows. The Windows
 build is blocked by Unix-specific Kitty transfers and SSH tunnel helpers. No
 Spot package distribution is included. Remote installation requires a
 `SPOT_PACKAGE_HOST` serving `/spot/install.sh`.
+
+## Linux verification
+
+On Linux with a running systemd user manager, `spot server install` enables
+`spot.socket` and attempts to enable lingering. Use `--user` to skip enabling
+lingering. The socket starts the persistent server on demand. Uninstall stops
+both units, removes the generated unit files, and leaves lingering alone.
+
+The standalone Linux smoke checks use the real Rex CLI and a raw control peer
+against private real Rex and Spot servers. They do not require the sibling
+`rex-map` checkout and do not replace the full shell and wire replays.
+
+```sh
+python3.12 -B tools/parity/run-linux-smoke.py bin/spot "$STABLE" "$PREVIEW" --trace-dir "$TRACE"
+python3.12 -B tools/parity/bench-linux.py "$STABLE" "$STABLE" "$PREVIEW" bin/spot --trace-dir "$TRACE"
+```
+
+The benchmark uses the same Stable Rex CLI for every backend. It records setup
+time for 51 real panes, server-only PSS delta per idle pane, CLI-to-terminal
+input acknowledgement latency, and the rate at which a terminal child can write
+a 32 MiB text file to its PTY. These are headless measurements: no renderer,
+GUI, or streaming client is part of the test.
