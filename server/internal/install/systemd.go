@@ -35,6 +35,7 @@ OOMPolicy=continue
 OOMScoreAdjust=0
 Delegate=yes
 DelegateSubgroup=server
+Environment=SPOT_CGROUP_DELEGATED=1
 
 [Install]
 WantedBy=default.target

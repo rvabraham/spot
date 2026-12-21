@@ -285,7 +285,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			return err
 		}
 		if runtime.GOOS == "linux" {
-			manager, err := cgroup.Open(root)
+			manager, err := cgroup.OpenDelegated(root)
 			if err != nil {
 				logger.Warn("terminal cgroup setup failed", "error", err)
 			} else {
