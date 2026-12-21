@@ -52,7 +52,7 @@ struct WorkspaceView: View {
         let showsToolbar = showsToolbarWithoutHover
         return VStack(spacing: 0) {
             if showsToolbar && toolbarPlacement == .above { toolbar }
-            workspaceBody.padding(.top, Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen))
+            workspaceBody
             if showsToolbar && toolbarPlacement == .below { toolbar }
         }
         .frame(minWidth: isQuickTerminal ? 180 : 640, minHeight: isQuickTerminal ? 100 : 420)
@@ -315,7 +315,7 @@ struct WorkspaceView: View {
     }
 
     static func trafficLightInset(placement: WorkspaceToolbarPlacement) -> CGPoint {
-        placement == .left ? CGPoint(x: 18, y: 18) : CGPoint(x: 16, y: 16)
+        placement.vertical ? CGPoint(x: 18, y: 18) : CGPoint(x: 16, y: 16)
     }
 
     private var showsToolbarWithoutHover: Bool {
@@ -379,6 +379,7 @@ struct WorkspaceView: View {
                 .disabled(!toolbarPlacement.vertical && !workspace.sidebar)
                 .accessibilityHidden(!toolbarPlacement.vertical && !workspace.sidebar)
             content.padding(.horizontal, 5).padding(.bottom, 5)
+                .padding(.top, Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen))
         }
         .clipped()
         .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
@@ -386,13 +387,14 @@ struct WorkspaceView: View {
 
     private var toolbar: some View {
         HStack(spacing: 9) {
-            if toolbarPlacement == .above && !fullScreen { Color.clear.frame(width: 88) }
+            if toolbarPlacement == .above && !fullScreen { Color.clear.frame(width: 95) }
             Button { workspace.showSessionPicker() } label: {
                 Label(workspace.sessions.first { $0.id == workspace.currentSession }?.title ?? "Sessions",
                       systemImage: "macwindow")
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .frame(maxWidth: 180)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Change Session")
@@ -420,12 +422,18 @@ struct WorkspaceView: View {
 
     private var workspaceControls: some View {
         HStack(spacing: 10) {
-            chromeButton("eye", label: "Activity", unread: !workspace.unreadTabs.isEmpty) {
-                if workspace.sessionPicker && workspace.sessionPickerPage == .activity { workspace.sessionPicker = false }
-                else { workspace.showSessionPicker(page: .activity) }
-            }
+            if toolbarPlacement == .right { chromeButton("plus", label: "New Tab") { workspace.newTab() } }
+            if toolbarPlacement != .right { activityButton }
             chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
-            chromeButton("plus", label: "New Tab") { workspace.newTab() }
+            if toolbarPlacement == .right { activityButton }
+            else { chromeButton("plus", label: "New Tab") { workspace.newTab() } }
+        }
+    }
+
+    private var activityButton: some View {
+        chromeButton("eye", label: "Activity", unread: !workspace.unreadTabs.isEmpty) {
+            if workspace.sessionPicker && workspace.sessionPickerPage == .activity { workspace.sessionPicker = false }
+            else { workspace.showSessionPicker(page: .activity) }
         }
     }
 
@@ -436,9 +444,15 @@ struct WorkspaceView: View {
                     if showsToolbarWithoutHover || (effectiveToolbarBehavior == "onHover" && (hoveringToolbar || workspace.toolbarRevealed)) {
                         HStack(spacing: 10) {
                             if toolbarPlacement == .left && !fullScreen { Color.clear.frame(width: 80) }
-                            chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
-                            Spacer(minLength: 0)
-                            workspaceControls
+                            if toolbarPlacement == .left {
+                                chromeButton("sidebar.leading", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
+                                Spacer(minLength: 0)
+                                workspaceControls
+                            } else {
+                                workspaceControls
+                                Spacer(minLength: 0)
+                                chromeButton("sidebar.trailing", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
+                            }
                         }
                         .padding(.horizontal, 12)
                     } else {
@@ -836,6 +850,8 @@ struct WorkspaceView: View {
         let paneBackground = glassTint > 0
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
+        let titleInset: CGFloat = toolbarPlacement == .right && !fullScreen && workspace.tab?.tree.panes.first?.id == pane.id
+            ? 94 : 9
         return VStack(alignment: .leading, spacing: 0) {
             if showsPaneHeaders || workspace.revealedPaneHeader == pane.id
                 || (paneHeaderVisibility == "onHover" && hoveredPane == pane.id) {
@@ -858,7 +874,8 @@ struct WorkspaceView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 9)
+                    .padding(.leading, titleInset)
+                    .padding(.trailing, 9)
                     .frame(height: (customQuickTerminalStyle ? quickTerminalPaneDensity : paneDensity) == "compact" ? 18 : 24)
                     .contentShape(Rectangle())
                     .onTapGesture { workspace.focus(pane.id) }
