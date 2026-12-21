@@ -1406,16 +1406,27 @@ struct SpotSettingsView: View {
             section("In-App Notifications") {
                 card {
                     HStack {
-                        Text("Notification position").font(.system(size: 13))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Notification position").font(.system(size: 13))
+                            Text("Displayed \(noticePosition.rawValue.lowercased())")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(0..<2) { row in
                                 GridRow {
                                     ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
                                         Button { noticePosition = position } label: {
-                                            Rectangle()
-                                                .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.23))
-                                                .frame(width: 17, height: 7)
+                                            RoundedRectangle(cornerRadius: 5)
+                                                .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.12))
+                                                .overlay {
+                                                    if noticePosition == position {
+                                                        Image(systemName: "checkmark")
+                                                            .font(.system(size: 7, weight: .semibold))
+                                                            .foregroundStyle(.white)
+                                                    }
+                                                }
+                                                .frame(width: 27, height: 12)
                                                 .frame(width: 34, height: 27)
                                                 .contentShape(Rectangle())
                                         }
@@ -1429,22 +1440,22 @@ struct SpotSettingsView: View {
                         .padding(5)
                         .frame(width: 112)
                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Notification position")
-                        .padding(.bottom, 8)
                     }
                     .frame(minHeight: 82)
                 }
             }
             section("Program Activity", subtitle: "How status from processes and agents is handled") {
                 card {
-                    toggleRow("Show activity in tabs", value: $showsInTabs)
+                    toggleRow("Show activity in tabs", value: $showsInTabs, controlSize: .mini)
                     rule
-                    toggleRow("Show system notifications", value: $activityAlerts)
+                    toggleRow("Show system notifications", value: $activityAlerts, controlSize: .mini)
                     rule
-                    toggleRow("Badge Dock icon", value: $notificationBadge)
+                    toggleRow("Badge Dock icon", value: $notificationBadge, controlSize: .mini)
                     rule
-                    toggleRow("Play sounds", value: $notificationSound)
+                    toggleRow("Play sounds", value: $notificationSound, controlSize: .mini)
                     rule
                     row("Sound volume") {
                         HStack(spacing: 6) {
