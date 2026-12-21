@@ -42,7 +42,7 @@ func unloadServerJob(ctx context.Context, socket string) error {
 
 func launchServer(ctx context.Context, socket string, opts serverStartOptions, stdin io.Reader) (startedServer, error) {
 	if _, err := launchctl(ctx, "print", serverJobDomain()); err != nil {
-		return launchDetachedServer(socket, opts, stdin)
+		return startedServer{}, err
 	}
 	logPath := serverLogPath(opts.stateDir, socket)
 	log, err := prepareServerLog(logPath)

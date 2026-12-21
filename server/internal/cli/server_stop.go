@@ -50,7 +50,16 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	}
 	_, err := control.CallUnix(ctx, socket, "server.stop", payload)
 	if discard && (err == nil || missingServerSocket(err)) {
-		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, socket, stateDir, err == nil))
+		stopped := err == nil
+		if stopped {
+			if err := waitServerStopped(ctx, socket); err != nil {
+				return withExitStatus(1, err)
+			}
+			if err := unloadServerJob(ctx, socket); err != nil {
+				return withExitStatus(1, err)
+			}
+		}
+		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, socket, stateDir, stopped))
 	}
 	if err == nil {
 		if err = waitServerStopped(ctx, socket); err == nil {
@@ -101,11 +110,6 @@ func (t *endpoint) serverStateDir(dir string) (string, error) {
 func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, socket, stateDir string, stopped bool) error {
 	// ? The fixture uses the persistence lock and removes its JSON record,
 	// not the native snapshot directory guarded by the launcher.
-	if stopped {
-		if err := waitServerStopped(ctx, socket); err != nil {
-			return err
-		}
-	}
 	var state *persist.FixtureStore
 	for {
 		var err error
