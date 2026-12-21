@@ -102,6 +102,23 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceAnimationStyle.snappy.settingsWindowAnimation, .default)
     }
 
+    func testUndoCloseArgumentsUseConfiguredSecondsAndDisableZero() {
+        let domain = "SpotTests.undoClose.\(UUID())"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        XCTAssertEqual(WorkspacePreference.undoCloseArguments(defaults)["undo_hold_seconds"] as? Int, 60)
+        defaults.set(120, forKey: WorkspacePreference.undoCloseSeconds)
+        XCTAssertEqual(WorkspacePreference.undoCloseArguments(defaults)["undo_hold_seconds"] as? Int, 120)
+        defaults.set(0, forKey: WorkspacePreference.undoCloseSeconds)
+        XCTAssertEqual(WorkspacePreference.undoCloseArguments(defaults)["undoable"] as? Bool, false)
+    }
+
+    func testHorizontalTrackpadSwipesNavigateTabs() {
+        XCTAssertEqual(WorkspaceView.tabSwipeDelta(1, 0), -1)
+        XCTAssertEqual(WorkspaceView.tabSwipeDelta(-1, 0), 1)
+        XCTAssertEqual(WorkspaceView.tabSwipeDelta(0, 1), 0)
+    }
+
     @MainActor
     func testSettingsWindowTitleFollowsDestination() {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
@@ -271,6 +288,9 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(ActionPalette.moveSelection(from: 30, chord: "pagedown", count: 37), 36)
         XCTAssertEqual(ActionPalette.moveSelection(from: 15, chord: "pageup", count: 37), 0)
         XCTAssertEqual(ActionPalette.moveSelection(from: 15, chord: "cmd+down", count: 37), 36)
+        XCTAssertNil(ActionPalette.moveSelection(from: 1, chord: "ctrl+j", count: 4))
+        XCTAssertEqual(ActionPalette.moveSelection(from: 1, chord: "ctrl+j", count: 4, vim: true), 2)
+        XCTAssertEqual(ActionPalette.moveSelection(from: 1, chord: "ctrl+k", count: 4, vim: true), 0)
         XCTAssertEqual(ActionCatalog.chord(keyCode: 36, flags: .command, characters: "\r", shiftedCharacters: nil), "cmd+enter")
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

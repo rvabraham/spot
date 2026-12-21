@@ -26,6 +26,7 @@ struct WorkspaceView: View {
     @AppStorage(ActivityNotificationEvent.done.key(.tabs)) private var showsDone = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
+    @AppStorage(WorkspacePreference.trackpadGestures) private var trackpadGestures = true
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
     @AppStorage(QuickTerminal.toolbarKey) private var quickTerminalToolbar = ""
     @AppStorage(QuickTerminal.styleKey) private var quickTerminalStyle = ""
@@ -251,8 +252,14 @@ struct WorkspaceView: View {
         .onAppear {
             workspace.start(sharingLocalServerWith: primary)
             if keyboardMonitor == nil {
-                keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .swipe]) { event in
                     guard let window = workspace.window, event.window === window else { return event }
+                    if event.type == .swipe {
+                        guard trackpadGestures, !workspace.palette, !workspace.sessionPicker, workspace.rename == nil,
+                              workspace.tabs.count > 1, Self.tabSwipeDelta(event.deltaX, event.deltaY) != 0 else { return event }
+                        workspace.cycleTab(Self.tabSwipeDelta(event.deltaX, event.deltaY), acrossSessions: false)
+                        return nil
+                    }
                     (window.firstResponder as? PlatformRenderView)?.resetCursorBlink()
                     if workspace.rename?.isSession == true {
                         if event.keyCode == 53 { workspace.rename = nil; return nil }
@@ -280,6 +287,11 @@ struct WorkspaceView: View {
             keyboardMonitor = nil
         }
         .onChange(of: workspace.tabFilterFocus) { _, _ in sidebarFilterFocused = true }
+    }
+
+    static func tabSwipeDelta(_ x: CGFloat, _ y: CGFloat) -> Int {
+        guard abs(x) > abs(y) else { return 0 }
+        return x > 0 ? -1 : 1
     }
 
     private var activityRecords: [TerminalActivity] {
@@ -1021,6 +1033,8 @@ enum SessionPickerPage: String, CaseIterable {
 }
 
 struct SessionPickerView: View {
+    @AppStorage(WorkspacePreference.vimListMotions) private var vimListMotions = false
+    @State private var resultIndex: Int?
     @ObservedObject var workspace: Workspace
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
@@ -1087,8 +1101,19 @@ struct SessionPickerView: View {
                     }
                     .accessibilityLabel("Session Filter")
                     .focused($searchFocused)
+                    .onKeyPress(phases: .down) { press in
+                        guard vimListMotions, press.modifiers == .control, !matches.isEmpty else { return .ignored }
+                        let chord: String
+                        switch press.characters.lowercased() {
+                        case "j", "\u{a}": chord = "ctrl+j"
+                        case "k", "\u{b}": chord = "ctrl+k"
+                        default: return .ignored
+                        }
+                        resultIndex = ActionPalette.moveSelection(from: resultIndex ?? 0, chord: chord, count: matches.count, vim: true)
+                        return .handled
+                    }
                     .onKeyPress(.return) {
-                        if let session = matches.first { workspace.switchSession(session.id) }
+                        if !matches.isEmpty { workspace.switchSession(matches[min(matches.count - 1, resultIndex ?? 0)].id) }
                         else if !query.isEmpty { workspace.createSessionFromPicker() }
                         return .handled
                     }
@@ -1107,6 +1132,9 @@ struct SessionPickerView: View {
                 .onAppear {
                     if let current = workspace.currentSession { scroll.scrollTo(current) }
                 }
+                .onChange(of: resultIndex) { _, index in
+                    if let index, matches.indices.contains(index) { scroll.scrollTo(matches[index].id) }
+                }
             }
             Divider()
             Button("New Session", systemImage: "rectangle.on.rectangle.badge.plus", action: workspace.createSessionFromPicker)
@@ -1123,6 +1151,7 @@ struct SessionPickerView: View {
             .frame(height: 26)
         }
         .defaultFocus($searchFocused, true)
+        .onChange(of: query) { _, _ in resultIndex = nil }
         .onAppear {
             DispatchQueue.main.async { searchFocused = true }
         }
@@ -1130,6 +1159,8 @@ struct SessionPickerView: View {
 
     private func sessionRow(_ session: WorkspaceSession) -> some View {
         let selected = workspace.currentSession == session.id
+        let highlighted = resultIndex.flatMap { matches.indices.contains($0) ? matches[$0].id : nil }
+            .map { $0 == session.id } ?? selected
         return Button { workspace.switchSession(session.id) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark")
@@ -1139,10 +1170,10 @@ struct SessionPickerView: View {
                 Text(session.title).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(selected ? Color.white : Color.primary)
+            .foregroundStyle(highlighted ? Color.white : Color.primary)
             .padding(.horizontal, 9)
             .frame(height: 28)
-            .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(highlighted ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1165,7 +1196,7 @@ struct SessionPickerView: View {
             Button("Close Session") { workspace.closeSession(id: session.id) }
                 .disabled(!workspace.canCloseSession)
         }
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 }
 
@@ -1289,6 +1320,7 @@ struct ActionPalette: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
+    @AppStorage(WorkspacePreference.vimListMotions) private var vimListMotions = false
 
     private static let suggested = [
         "session.switch", "session.rename", "client.tab.rename", "client.host.add",
@@ -1386,7 +1418,7 @@ struct ActionPalette: View {
                     openShortcutEditor(rows[index])
                     return nil
                 }
-                if let next = Self.moveSelection(from: index, chord: chord, count: rows.count) {
+                if let next = Self.moveSelection(from: index, chord: chord, count: rows.count, vim: vimListMotions) {
                     index = next
                     return nil
                 }
@@ -1477,9 +1509,11 @@ struct ActionPalette: View {
         searchFocused = true
     }
 
-    static func moveSelection(from index: Int, chord: String?, count: Int) -> Int? {
+    static func moveSelection(from index: Int, chord: String?, count: Int, vim: Bool = false) -> Int? {
         let last = max(0, count - 1)
         switch chord {
+        case "ctrl+k" where vim: return max(0, index - 1)
+        case "ctrl+j" where vim: return min(last, index + 1)
         case "up": return max(0, index - 1)
         case "down": return min(last, index + 1)
         case "pageup", "alt+up": return max(0, index - 15)

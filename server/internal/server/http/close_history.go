@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
@@ -33,7 +34,19 @@ func closeUndoOwner(ctx context.Context, sess *session.Session, undoable bool) *
 	return scope
 }
 
-func holdClose(scope *connectionScope, sess *session.Session, block apitypes.BlockID, window apitypes.WindowID, keepLast, wholeWindow bool) (apitypes.BlockID, uint64, error) {
+type closeUndoOptions struct {
+	Undoable        bool `json:"undoable"`
+	UndoHoldSeconds *int `json:"undo_hold_seconds"`
+}
+
+func (opts closeUndoOptions) duration() time.Duration {
+	if opts.UndoHoldSeconds == nil {
+		return time.Minute
+	}
+	return time.Duration(min(3600, max(0, *opts.UndoHoldSeconds))) * time.Second
+}
+
+func holdClose(scope *connectionScope, sess *session.Session, block apitypes.BlockID, window apitypes.WindowID, keepLast, wholeWindow bool, ttl time.Duration) (apitypes.BlockID, uint64, error) {
 	id, rev, held, err := sess.HoldClose(block, window, keepLast, wholeWindow)
 	if err != nil || held == nil {
 		return id, rev, err
@@ -41,7 +54,7 @@ func holdClose(scope *connectionScope, sess *session.Session, block apitypes.Blo
 	for _, id := range held.IDs() {
 		cancelHeldTerminalStreams(sess, id)
 	}
-	scope.undo.Add(sess.ID(), held.Release, func() (closePlace, error) {
+	scope.undo.Add(sess.ID(), ttl, held.Release, func() (closePlace, error) {
 		place, err := held.Restore()
 		if err != nil {
 			return closePlace{}, err
@@ -65,7 +78,7 @@ func cancelHeldTerminalStreams(sess *session.Session, id apitypes.BlockID) {
 	})
 }
 
-func (s *SessionControl) holdSession(scope *connectionScope, sess *session.Session, index int) {
+func (s *SessionControl) holdSession(scope *connectionScope, sess *session.Session, index int, ttl time.Duration) {
 	id := sess.ID()
 	for block := range sess.Blocks() {
 		cancelHeldTerminalStreams(sess, block.ID())
@@ -76,7 +89,7 @@ func (s *SessionControl) holdSession(scope *connectionScope, sess *session.Sessi
 	s.fixture.removeSession(id)
 	delete(scope.attached, id)
 	_, _ = s.events.Publish("session_destroyed", sessionTarget{id})
-	scope.undo.Add(id, sess.Close, func() (closePlace, error) {
+	scope.undo.Add(id, ttl, sess.Close, func() (closePlace, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.closed {

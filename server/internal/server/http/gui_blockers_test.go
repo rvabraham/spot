@@ -86,6 +86,10 @@ func TestClientUndoClose(t *testing.T) {
 	if _, err := a.Call(ctx, "client.undo_close", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("undo replay succeeded")
 	}
+	call("block.close", fmt.Sprintf(`{"session_id":%q,"block_id":%q,"undoable":true,"undo_hold_seconds":0}`, sid, bid))
+	if _, err := a.Call(ctx, "client.undo_close", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("undo succeeded with hold disabled")
+	}
 }
 
 func TestSessionAdmissionLimit(t *testing.T) {
