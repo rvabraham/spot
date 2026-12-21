@@ -211,6 +211,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var serverUpdateMessage: String?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
+    var openNewWindow: (() -> Void)?
+    weak var window: NSWindow?
     private var starting = false
     private var modifying = false
     private var toolbarRevealTask: DispatchWorkItem?
@@ -290,13 +292,19 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func start() {
+    func start(sharingLocalServerWith primary: Workspace? = nil) {
         guard !starting else { return }
         starting = true
         update(taking: { runtime in
-            try runtime.newSession(onEvent: { [weak self] event in
+            let onEvent: (ControlConnection.Object) -> Void = { [weak self] event in
                 DispatchQueue.main.async { self?.receiveActivity(event) }
-            })
+            }
+            if let primary {
+                let server = primary.worker.sync { primary.runtime.server }
+                guard let server else { throw SpotError.message("The local bundled server is not available") }
+                return try runtime.startAdditionalWindow(on: server, onEvent: onEvent)
+            }
+            return try runtime.newSession(onEvent: onEvent)
         }, finish: { [weak self] opened in self?.show(opened) })
     }
 
@@ -731,7 +739,7 @@ final class Workspace: ObservableObject {
     func closeTab() {
         guard let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
         dismissFind()
-        guard tabs.count > 1 else { NSApp.keyWindow?.performClose(nil); return }
+        guard tabs.count > 1 else { window?.performClose(nil); return }
         let id = tabs[index].id
         send("session.close_window", ["window_id": id])
         tabs.remove(at: index)
@@ -892,6 +900,15 @@ final class Workspace: ObservableObject {
                     self.server = server
                 }
             }
+            return try createSession()
+        }
+
+        func startAdditionalWindow(on server: LocalSpotServer,
+                                   onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
+            let connection = try server.connect(onEvent: onEvent)
+            control = connection
+            localControl = connection
+            self.server = server
             return try createSession()
         }
 

@@ -96,6 +96,8 @@ extension Workspace {
             return currentSession != nil
         case "client.settings", "client.theme.change":
             return openSettings != nil
+        case "client.window.new":
+            return openNewWindow != nil && currentSession != nil
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
              "client.debug.copy",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
@@ -205,8 +207,9 @@ extension Workspace {
         case "client.settings": openSettings?(.general)
         case "client.theme.change": openSettings?(.themes)
         case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
-        case "client.window.close": NSApp.keyWindow?.performClose(nil)
-        case "client.window.fullscreen.toggle": NSApp.keyWindow?.toggleFullScreen(nil)
+        case "client.window.new": openNewWindow?()
+        case "client.window.close": window?.performClose(nil)
+        case "client.window.fullscreen.toggle": window?.toggleFullScreen(nil)
         case "client.tab.new": newTab()
         case "client.tab.close": closeTab()
         case "client.tab.close_others": closeOtherTabs()
