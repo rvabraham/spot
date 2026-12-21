@@ -398,8 +398,8 @@ final class SettingsWindowTitleView: NSView {
         let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         for (index, type) in buttons.enumerated() {
             guard let button = window.standardWindowButton(type), let parent = button.superview else { continue }
-            let x = 18 + 23 * CGFloat(index)
-            let top = window.frame.height - 18
+            let x = 19 + 23 * CGFloat(index)
+            let top = window.frame.height - 19
             let y = parent.isFlipped ? top : top - button.frame.height
             let origin = parent.convert(NSPoint(x: x, y: y), from: nil)
             if button.frame.origin != origin { button.setFrameOrigin(origin) }
@@ -1382,6 +1382,7 @@ struct SpotSettingsView: View {
                     Image(nsImage: NSApplication.shared.applicationIconImage)
                         .resizable().frame(width: 32, height: 32)
                         .accessibilityHidden(true)
+                        .padding(.leading, 2)
                     VStack(alignment: .leading, spacing: 3) {
                         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
                         Text(version.map { "Spot \($0)" } ?? "Spot").font(.system(size: 13, weight: .semibold))
@@ -1786,14 +1787,16 @@ struct SpotSettingsView: View {
                                 Text("Regular").tag(false)
                                 Text("Italic").tag(true)
                             }
-                            .labelsHidden().frame(width: 113)
+                            .labelsHidden().frame(width: 113, alignment: .leading)
                         }
+                        .frame(width: 117)
                         Divider()
                         typographyControl("Font size") {
                             typographyNumber("Font size", value: Binding(
                                 get: { Int(fontSize) }, set: { fontSize = Double($0) }
                             ), range: 7...32, symbol: "textformat.size", unit: "pt", fieldWidth: 32)
                         }
+                        .frame(width: 104)
                         Divider()
                         typographyControl("Weight") {
                             Picker("Font weight", selection: $fontWeight) {
@@ -1801,6 +1804,7 @@ struct SpotSettingsView: View {
                             }
                             .labelsHidden()
                         }
+                        .frame(width: 85)
                         Divider()
                         typographyControl("Line height") {
                             typographyNumber("Line height adjustment in percent", value: Binding(
@@ -2449,16 +2453,17 @@ struct SpotSettingsView: View {
                         }
                         facet([.init(x: 0, y: 0.32), .init(x: 0.25, y: 0.69), .init(x: 0.06, y: 1),
                                .init(x: 0, y: 1)], gradient([.clear, highlight.opacity(0.82), .clear]))
-                        facet([.init(x: 0.07, y: 1), .init(x: 0.64, y: 0), .init(x: 0.81, y: 0),
-                               .init(x: 0.24, y: 1)], gradient([.clear, shadow.opacity(0.37), shadow.opacity(0.54)]))
-                        facet([.init(x: 0.36, y: 1), .init(x: 1, y: 0.28), .init(x: 1, y: 0.54),
-                               .init(x: 0.63, y: 1)], gradient([.clear, highlight.opacity(0.17), highlight.opacity(0.44)]))
+                        facet([.init(x: 0.04, y: 1), .init(x: 0.46, y: 0), .init(x: 0.62, y: 0),
+                               .init(x: 0.19, y: 1)], gradient([.clear, shadow.opacity(0.37), shadow.opacity(0.54)]))
+                        facet([.init(x: 0.32, y: 1), .init(x: 1, y: 0.25), .init(x: 1, y: 0.51),
+                               .init(x: 0.56, y: 1)], gradient([.clear, highlight.opacity(0.17), highlight.opacity(0.44)]))
                     } else {
-                        facet([.init(x: 0, y: 0.38), .init(x: 0.33, y: 1), .init(x: 0, y: 1)], .color(shadow.opacity(0.55)))
-                        facet([.init(x: 0, y: 0.80), .init(x: 0.42, y: 0), .init(x: 0.65, y: 0),
-                               .init(x: 0.03, y: 1)], .color(highlight.opacity(0.45)))
-                        facet([.init(x: 0.42, y: 1), .init(x: 1, y: 0.37), .init(x: 1, y: 0.66),
-                               .init(x: 0.70, y: 1)], .color(highlight.opacity(0.35)))
+                        facet([.init(x: 0, y: 0.38), .init(x: 0.23, y: 0.76), .init(x: 0.05, y: 1),
+                               .init(x: 0, y: 1)], .color(shadow.opacity(0.55)))
+                        facet([.init(x: 0, y: 0.68), .init(x: 0.43, y: 0), .init(x: 0.59, y: 0),
+                               .init(x: 0.15, y: 1), .init(x: 0, y: 1)], .color(highlight.opacity(0.45)))
+                        facet([.init(x: 0.37, y: 1), .init(x: 1, y: 0.35), .init(x: 1, y: 0.63),
+                               .init(x: 0.61, y: 1)], .color(highlight.opacity(0.35)))
                     }
                 }
                 .clipShape(shape)
@@ -2738,7 +2743,10 @@ struct SpotSettingsView: View {
         let selected = selection.wrappedValue == theme.id
         let foreground = Color(nsColor: SettingsTheme.color(theme.foreground))
         let background = Color(nsColor: SettingsTheme.color(theme.background))
-        let accent = Color(nsColor: SettingsTheme.color(theme.palette[4]))
+        let promptTint = Color(nsColor: SettingsTheme.color(theme.palette[4]))
+        let accentIndex = theme.id == "buttercream-diner" ? 1 : theme.id == "cathode-amber" ? 3
+            : ["coastal-linen", "abyssal-trench", "basalt-shore"].contains(theme.id) ? 6 : 4
+        let accent = Color(nsColor: SettingsTheme.color(theme.palette[accentIndex]))
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 13) {
@@ -2749,7 +2757,7 @@ struct SpotSettingsView: View {
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
-                            .background(selected ? foreground : accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
+                            .background(selected ? foreground : promptTint.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
                         RoundedRectangle(cornerRadius: 3)
                             .fill(accent)
                             .frame(width: 12, height: 22)
@@ -2819,17 +2827,17 @@ struct SpotSettingsView: View {
                                   step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false,
                                   fieldWidth: CGFloat = 26) -> some View {
         let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
-        return HStack(spacing: 4) {
-            HStack(spacing: compact ? 5 : 4) {
+        return HStack(spacing: unit == nil ? 4 : 6) {
+            HStack(spacing: 5) {
                 Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    .frame(width: compact ? 14 : nil)
+                    .frame(width: compact ? 14 : 16)
                 TextField(title, value: bounded, format: .number)
                     .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : fieldWidth)
                     .accessibilityLabel(title)
                 Stepper(title, value: bounded, in: range, step: step)
                     .labelsHidden().controlSize(.mini)
             }
-            .padding(.leading, 6)
+            .padding(.leading, compact ? 6 : 9)
             .frame(width: compact ? 64 : nil, height: 23, alignment: .leading)
             .background(unit != nil || compact
                         ? color(dark: (30, 32, 35), light: (250, 251, 252))
@@ -3406,6 +3414,7 @@ struct SpotSettingsView: View {
                 }
                 .font(.system(size: 11))
             }
+            .offset(y: 0.5)
             Spacer(minLength: 5)
             if failure != nil, let retryRemoteHost {
                 Button { retryRemoteHost(host) } label: {

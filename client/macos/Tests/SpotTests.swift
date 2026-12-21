@@ -205,8 +205,8 @@ final class SpotTests: HelperOwningTestCase {
         for (index, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             let button = try XCTUnwrap(window.standardWindowButton(type))
             let frame = button.convert(button.bounds, to: nil)
-            XCTAssertEqual(frame.minX, 18 + 23 * CGFloat(index), accuracy: 0.01)
-            XCTAssertEqual(window.frame.height - frame.maxY, 18, accuracy: 0.01)
+            XCTAssertEqual(frame.minX, 19 + 23 * CGFloat(index), accuracy: 0.01)
+            XCTAssertEqual(window.frame.height - frame.maxY, 19, accuracy: 0.01)
         }
     }
 
