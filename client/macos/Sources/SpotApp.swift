@@ -267,7 +267,8 @@ struct SpotApp: App {
                 Button("What’s new") {
                     NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
                 Button("Copy Version Info", systemImage: "document.on.clipboard") {
                     workspace.perform("client.version.copy")
                 }
