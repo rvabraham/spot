@@ -1,5 +1,3 @@
-# spot
-Spot: native terminal multiplexer — macOS client, cross-platform server, CLI
+# Spot
 
-This import contains the Go server and CLI. The macOS client directory is a placeholder.
-See [the reconstruction notes](docs/README.md) for build instructions and the parity gates.
+A terminal multiplexer with a macOS [client](client/macos/) and a Go [server and CLI](docs/).
