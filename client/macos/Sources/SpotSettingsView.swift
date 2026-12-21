@@ -231,17 +231,18 @@ private struct NotificationDisclosureStyle: DisclosureGroupStyle {
     }
 }
 
-private struct SettingsPopUpPicker: NSViewRepresentable {
+struct SettingsPopUpPicker: NSViewRepresentable {
     let title: String
     let choices: [(String, String)]
     @Binding var selection: String
+    var symbols: [String: String] = [:]
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = SettingsPopUpButton(frame: .zero, pullsDown: false)
         button.isBordered = false
         button.font = .systemFont(ofSize: 13)
-        button.addItems(withTitles: choices.map(\.0))
+        setItems(on: button)
         button.setAccessibilityLabel(title)
         button.target = context.coordinator
         button.action = #selector(Coordinator.select(_:))
@@ -253,11 +254,20 @@ private struct SettingsPopUpPicker: NSViewRepresentable {
         context.coordinator.values = choices.map(\.1)
         let titles = choices.map(\.0)
         if button.itemTitles != titles {
-            button.removeAllItems()
-            button.addItems(withTitles: titles)
+            setItems(on: button)
         }
         button.selectItem(at: choices.firstIndex(where: { $0.1 == selection }) ?? 0)
         button.isEnabled = isEnabled
+    }
+
+    private func setItems(on button: NSPopUpButton) {
+        button.removeAllItems()
+        button.addItems(withTitles: choices.map(\.0))
+        for (item, choice) in zip(button.itemArray, choices) {
+            if let symbol = symbols[choice.1] {
+                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator {

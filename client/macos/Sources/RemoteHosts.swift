@@ -272,6 +272,13 @@ struct RemoteHostEditor: View {
             .accessibilityHidden(true)
     }
 
+    private var fieldDivider: some View {
+        Rectangle()
+            .fill(Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x292d32 : 0xe1e2e4)))
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+
     var body: some View {
         if let join {
             PairingJoinView(helper: join.context.helper, state: join.context.state, connect: { endpoint, label in
@@ -319,7 +326,7 @@ struct RemoteHostEditor: View {
                             .focused($urlFocused)
                             .modifier(HostTextFieldBezel(focused: urlFocused))
                     }
-                    Divider()
+                    fieldDivider
                     field("Name") {
                         TextField("Host name", text: $draft.name, prompt: Text(""))
                             .textFieldStyle(.plain)
@@ -328,21 +335,21 @@ struct RemoteHostEditor: View {
                             .accessibilityLabel("Host name")
                             .modifier(HostTextFieldBezel(focused: false))
                     }
-                    Divider()
+                    fieldDivider
                     field("Icon", spacing: 13, height: 36, labelOffset: 1) {
-                        Picker("Host icon", selection: $draft.icon) {
-                            ForEach(SSHRemoteHost.Icon.allCases, id: \.self) { icon in
-                                Label(icon.rawValue, systemImage: icon.symbol).tag(icon)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .buttonStyle(.borderless)
+                        SettingsPopUpPicker(
+                            title: "Host icon",
+                            choices: SSHRemoteHost.Icon.allCases.map { ($0.rawValue, $0.rawValue) },
+                            selection: Binding(get: { draft.icon.rawValue }, set: { value in
+                                if let icon = SSHRemoteHost.Icon(rawValue: value) { draft.icon = icon }
+                            }),
+                            symbols: Dictionary(uniqueKeysWithValues: SSHRemoteHost.Icon.allCases.map { ($0.rawValue, $0.symbol) })
+                        )
                         .frame(width: 101, height: 24)
                         .background(alignment: .trailing) {
                             Circle().fill(.primary.opacity(0.08))
                                 .frame(width: 20, height: 20)
-                                .padding(.trailing, 10)
+                                .padding(.trailing, 1)
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
