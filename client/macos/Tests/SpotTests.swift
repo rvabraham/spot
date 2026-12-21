@@ -181,6 +181,19 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(window.title, "Settings - Terminal")
     }
 
+    func testLocalServerStatusReadsISOUTCTimestampAndOptionalVersion() throws {
+        for timestamp in ["2026-10-17T09:00:00Z", "2026-10-17T09:00:00.000000000Z"] {
+            let status = LocalServerStatus(pid: 123, apiRevision: 57, version: "1.0.1", startedAt: timestamp)
+            let start = try XCTUnwrap(status.startedAt)
+            XCTAssertEqual(start.timeIntervalSince1970, 1792227600)
+            XCTAssertEqual(status.version, "1.0.1")
+            XCTAssertNotNil(status.uptime(at: start.addingTimeInterval(3900)))
+        }
+        let status = LocalServerStatus(pid: 123, apiRevision: 57, version: "fixture", startedAt: "invalid")
+        XCTAssertNil(status.version)
+        XCTAssertNil(status.uptime(at: Date()))
+    }
+
     @MainActor
     func testLiveTerminalSchedulesMetalFramesOnAttachAndResize() throws {
         _ = NSApplication.shared
@@ -1257,6 +1270,7 @@ final class SpotTests: XCTestCase {
         let status = try XCTUnwrap(workspace.localServerStatus)
         XCTAssertGreaterThan(status.pid, 0)
         XCTAssertEqual(status.apiRevision, 57)
+        XCTAssertNotNil(status.startedAt)
         XCTAssertEqual(SettingsInterfaceStyle.classic.rawValue, "")
         XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: true).rawValue, "blendTheme")
         XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: false).rawValue, "modern")

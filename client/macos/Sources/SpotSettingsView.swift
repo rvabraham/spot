@@ -430,6 +430,28 @@ enum SettingsDestination: String, CaseIterable {
 struct LocalServerStatus {
     let pid: Int
     let apiRevision: Int
+    let version: String?
+    let startedAt: Date?
+
+    init(pid: Int, apiRevision: Int, version: String?, startedAt: String?) {
+        self.pid = pid
+        self.apiRevision = apiRevision
+        self.version = version.flatMap { $0.isEmpty || $0 == "fixture" ? nil : $0 }
+        self.startedAt = startedAt.flatMap {
+            (try? Date($0, strategy: .iso8601)) ??
+            (try? Date($0, strategy: .iso8601.time(includingFractionalSeconds: true)))
+        }
+    }
+
+    func uptime(at now: Date) -> String? {
+        guard let startedAt else { return nil }
+        let elapsed = max(0, now.timeIntervalSince(startedAt))
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = elapsed < 60 ? [.second] : [.day, .hour, .minute]
+        formatter.maximumUnitCount = 2
+        return formatter.string(from: elapsed.rounded(.down))
+    }
 }
 
 enum WorkspacePreference {
@@ -1069,9 +1091,24 @@ struct SpotSettingsView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Spot Server").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(serverTitleColor)
                         HStack(spacing: 6) {
-                            Text(startServer != nil ? "Stopped" : serverStatus == nil ? "Not connected" : "Running")
-                                .font(.caption)
+                            Group {
+                                if startServer != nil {
+                                    Text("Stopped")
+                                } else if let serverStatus {
+                                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                                        if let uptime = serverStatus.uptime(at: context.date) {
+                                            Text("Running for \(uptime)")
+                                        } else {
+                                            Text("Running")
+                                        }
+                                    }
+                                } else {
+                                    Text("Not connected")
+                                }
+                            }
+                            .font(.caption)
                             if serverStatus != nil { serverDetailsButton }
                         }
                         .foregroundStyle(settingsSecondaryLabelColor)
@@ -1099,6 +1136,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(tailscaleStatus?.isRunning == true ? "Tailscale Connected" : "Set Up Required")
                                 .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(serverTitleColor)
                             Text(tailscaleStatus?.isRunning == true
                                  ? "This doesn’t publish Spot Server to your tailnet."
                                  : "Sign in to Tailscale to get a remote address.")
@@ -1122,7 +1160,7 @@ struct SpotSettingsView: View {
                 card {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Installed").font(.system(size: 13))
+                            Text("Installed").font(.system(size: 13)).foregroundStyle(serverTitleColor)
                             Text("Bundled with Spot.").foregroundStyle(settingsSecondaryLabelColor)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
@@ -1133,7 +1171,7 @@ struct SpotSettingsView: View {
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
-                        Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
+                        Text(serverStatus.map { $0.version ?? "API revision \($0.apiRevision)" } ?? "Not connected")
                             .font(.system(size: 13)).foregroundStyle(settingsSecondaryLabelColor)
                         if updateServerChannel != nil {
                             Button {
@@ -1165,6 +1203,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(tailscaleStatus?.isRunning == true ? "Tailscale is connected" : "Sign in to Tailscale")
                                 .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(serverTitleColor)
                             Text(tailscaleStatus?.isRunning == true
                                  ? tailscaleStatus?.address ?? "This Mac is on your tailnet."
                                  : "Access Spot securely from your other devices.")
@@ -3085,6 +3124,10 @@ struct SpotSettingsView: View {
     private var serverActionTint: Color { color(dark: (36, 128, 255), light: (0, 89, 233)) }
 
     private var serverActionForeground: Color { scheme == .dark ? sidebarColor : .white }
+
+    private var serverTitleColor: Color {
+        scheme == .dark ? Color(red: 230/255, green: 237/255, blue: 243/255) : .primary
+    }
 
     private func iconColor(_ page: SettingsDestination) -> Color {
         switch page {

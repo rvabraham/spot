@@ -1772,7 +1772,8 @@ final class Workspace: ObservableObject {
         func readLocalServerStatus() -> LocalServerStatus? {
             guard let result = try? localControl?.request("server.status"),
                   let pid = result["pid"] as? Int, let revision = result["api_revision"] as? Int else { return nil }
-            return LocalServerStatus(pid: pid, apiRevision: revision)
+            return LocalServerStatus(pid: pid, apiRevision: revision, version: result["rex_version"] as? String,
+                                     startedAt: result["started_at"] as? String)
         }
 
         func newSession(retrySelected: Bool = false, label: String? = nil,
