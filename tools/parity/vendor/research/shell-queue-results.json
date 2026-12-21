@@ -1,0 +1,2068 @@
+{
+  "results": {
+    "1da8737ce927": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex new [LABEL] [-- COMMAND...]",
+      "variant": "-c, --cwd DIR"
+    },
+    "8dea8ec2c50d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex new [LABEL] [-- COMMAND...]",
+      "variant": "--keep-open"
+    },
+    "2078e6e58c73": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex new [LABEL] [-- COMMAND...]",
+      "variant": "--shell SHELL"
+    },
+    "bc6722a939ca": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex new [LABEL] [-- COMMAND...]",
+      "variant": "--interactive"
+    },
+    "4c4392dc677f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex new [LABEL] [-- COMMAND...]",
+      "variant": "--env NAME"
+    },
+    "6ef69894948b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex new [LABEL] [-- COMMAND...]",
+      "variant": "--window LABEL"
+    },
+    "b536b8ef8d03": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex new [LABEL] [-- COMMAND...]",
+      "variant": "--json"
+    },
+    "4b3996c129e9": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex ls",
+      "variant": "--json"
+    },
+    "5bc50a631cab": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex ls",
+      "variant": "-q, --quiet"
+    },
+    "6ab9ce19a473": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex ls",
+      "variant": "--short"
+    },
+    "ab8a9882c066": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--split DIRECTION"
+    },
+    "43b81627d9ef": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--ratio PCT"
+    },
+    "688cc8e4ca1b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "-b, --block BLOCK"
+    },
+    "ad72b8e0654a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "-s, --session SESSION"
+    },
+    "301527ccbb88": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "-w, --window WINDOW"
+    },
+    "31b7d8808f66": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "-c, --cwd DIR"
+    },
+    "45d5db085277": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--keep-open"
+    },
+    "e76d8c305e8c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--shell SHELL"
+    },
+    "ecff54c17d91": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--interactive"
+    },
+    "861bf74cad7c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--env NAME"
+    },
+    "90e703b17ced": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--label TEXT"
+    },
+    "555171fa6398": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--focus"
+    },
+    "35f3998bb81e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--json"
+    },
+    "2f21b9ecd667": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex run [flags] -- COMMAND...",
+      "variant": "--wait"
+    },
+    "a9e7085d8e30": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--split DIRECTION"
+    },
+    "5bfc300636cb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--ratio PCT"
+    },
+    "dfcf6c494867": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "-b, --block BLOCK"
+    },
+    "b164c02d0635": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "-s, --session SESSION"
+    },
+    "b82bbea5da75": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "-w, --window WINDOW"
+    },
+    "2c6b296b7ae1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "-c, --cwd DIR"
+    },
+    "b36285ead527": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--keep-open"
+    },
+    "58edd9a89f88": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--shell SHELL"
+    },
+    "be6a8bef533d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--interactive"
+    },
+    "087289c4a3f1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--env NAME"
+    },
+    "0524d785b1c0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--label TEXT"
+    },
+    "6db86328a9fa": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--focus"
+    },
+    "db42b7d07161": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--json"
+    },
+    "e9443b5f55af": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex split [flags] [-- COMMAND...]",
+      "variant": "--wait"
+    },
+    "2bd3441a46a0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "--args JSON"
+    },
+    "5dbff6130a35": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "-s, --session SESSION"
+    },
+    "cc4bc2e86992": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "-b, --block BLOCK"
+    },
+    "bf6388487431": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "--origin ORIGIN"
+    },
+    "01f2d9b6aa98": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "-e, --eval CODE"
+    },
+    "ff6aa50e1467": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "-a, --action NAME"
+    },
+    "f3b98d024c3d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "--all"
+    },
+    "5e1f827c454c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "--for DURATION"
+    },
+    "f5812b9deca9": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "--fail-fast"
+    },
+    "b57aa9b57d8f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
+      "variant": "--json"
+    },
+    "4e0edf2249b0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send [TEXT]",
+      "variant": null
+    },
+    "b3f0c371242a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send [TEXT]",
+      "variant": "-b, --block BLOCK"
+    },
+    "4725695ba644": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send [TEXT]",
+      "variant": "-s, --session SESSION"
+    },
+    "6a83ea4a2859": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send [TEXT]",
+      "variant": "-w, --window WINDOW"
+    },
+    "fab320432160": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send-key KEY...",
+      "variant": null
+    },
+    "56790d48af28": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send-key KEY...",
+      "variant": "-b, --block BLOCK"
+    },
+    "77f30f6de8f8": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send-key KEY...",
+      "variant": "-s, --session SESSION"
+    },
+    "7d737fea3179": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send-key KEY...",
+      "variant": "-w, --window WINDOW"
+    },
+    "a98468d54b50": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send-key KEY...",
+      "variant": "--action ACTION"
+    },
+    "a04262ec0cd6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex capture",
+      "variant": null
+    },
+    "040d69334c3d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex capture",
+      "variant": "-b, --block BLOCK"
+    },
+    "1cc851bf3de1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex capture",
+      "variant": "-s, --session SESSION"
+    },
+    "40bf14cf92ea": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex capture",
+      "variant": "-w, --window WINDOW"
+    },
+    "d52c34270556": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex capture",
+      "variant": "--format FORMAT"
+    },
+    "65fc1fad73ef": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex capture",
+      "variant": "--trim"
+    },
+    "c8e514cd9d3b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex capture",
+      "variant": "--unwrap"
+    },
+    "e099e42b1bd1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex kill SESSION...",
+      "variant": null
+    },
+    "1bee921e0ccc": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex cp [-r] SOURCE... DEST",
+      "variant": null
+    },
+    "c127e8e58f0d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex cp [-r] SOURCE... DEST",
+      "variant": "-r, --recursive"
+    },
+    "b126c47ad285": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex cp [-r] SOURCE... DEST",
+      "variant": "--progress"
+    },
+    "3a38a71f5f5b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex cp [-r] SOURCE... DEST",
+      "variant": "-s, --session SESSION"
+    },
+    "6305ceb7cd7f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward",
+      "variant": null
+    },
+    "f25f901a30a1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward new (-L|-R) ([bind_address:]port|socket):(host:hostport|socket)...",
+      "variant": null
+    },
+    "f2be041012be": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward new (-L|-R) ([bind_address:]port|socket):(host:hostport|socket)...",
+      "variant": "-L, --local stringArray"
+    },
+    "625c9d324efa": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward new (-L|-R) ([bind_address:]port|socket):(host:hostport|socket)...",
+      "variant": "-R, --remote stringArray"
+    },
+    "d26365944b1e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward new (-L|-R) ([bind_address:]port|socket):(host:hostport|socket)...",
+      "variant": "-s, --session SESSION"
+    },
+    "27cffec4b09e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward open [flags] (URL | [host:]port | BLOCK)",
+      "variant": null
+    },
+    "cf758d2b11b8": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward open [flags] (URL | [host:]port | BLOCK)",
+      "variant": "-b, --bind ADDRESS"
+    },
+    "a93006f105ad": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward open [flags] (URL | [host:]port | BLOCK)",
+      "variant": "-p, --port PORT"
+    },
+    "093220210dcc": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward open [flags] (URL | [host:]port | BLOCK)",
+      "variant": "-s, --session SESSION"
+    },
+    "770489ce850c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward open [flags] (URL | [host:]port | BLOCK)",
+      "variant": "--url-only"
+    },
+    "ba95909433cb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward share [flags] (URL | [host:]port)",
+      "variant": null
+    },
+    "8a43c4232c45": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward share [flags] (URL | [host:]port)",
+      "variant": "-b, --bind ADDRESS"
+    },
+    "3a468b6875c4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward share [flags] (URL | [host:]port)",
+      "variant": "-p, --port PORT"
+    },
+    "981899f04bcc": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward share [flags] (URL | [host:]port)",
+      "variant": "-s, --session SESSION"
+    },
+    "6bdfe2c6a26e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ssh-agent",
+      "variant": null
+    },
+    "13c2fede6871": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ssh-agent",
+      "variant": "--agent PATH"
+    },
+    "0ae63b9f5e4c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ssh-agent",
+      "variant": "-s, --session SESSION"
+    },
+    "3b626063210e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ls",
+      "variant": "-s, --session SESSION"
+    },
+    "1f1a29c26cea": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ls",
+      "variant": "-A, --all"
+    },
+    "9eb3d3c84d8a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ls",
+      "variant": "--json"
+    },
+    "657eee5ad14b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ls",
+      "variant": "-q, --quiet"
+    },
+    "91316d5c4487": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward ls",
+      "variant": "--short"
+    },
+    "9e1c2a4d7cad": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward close [FORWARD...]",
+      "variant": null
+    },
+    "90bdb31ebcbb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward close [FORWARD...]",
+      "variant": "-s, --session SESSION"
+    },
+    "2c7163934aac": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward close [FORWARD...]",
+      "variant": "--orphaned"
+    },
+    "ce9b4e1d0afd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward close [FORWARD...]",
+      "variant": "--all"
+    },
+    "928bf55b9cd5": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex focus TARGET|DIRECTION",
+      "variant": null
+    },
+    "bd8b6c272e07": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex focus TARGET|DIRECTION",
+      "variant": "-s, --session SESSION"
+    },
+    "4a94b0e31f27": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex focus TARGET|DIRECTION",
+      "variant": "-w, --window WINDOW"
+    },
+    "33fd6f10804c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex focus TARGET|DIRECTION",
+      "variant": "--wrap"
+    },
+    "3c83f2666cfa": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex zoom [BLOCK]",
+      "variant": null
+    },
+    "e3837bd5b3db": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex zoom [BLOCK]",
+      "variant": "-b, --block BLOCK"
+    },
+    "4e43acf0445f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex zoom [BLOCK]",
+      "variant": "-s, --session SESSION"
+    },
+    "d480c7e36c39": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex zoom [BLOCK]",
+      "variant": "-w, --window WINDOW"
+    },
+    "80a3737115ba": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex zoom [BLOCK]",
+      "variant": "--on"
+    },
+    "3240d2d7601d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex zoom [BLOCK]",
+      "variant": "--off"
+    },
+    "39958c14b698": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex move [BLOCK] DIRECTION ANCHOR",
+      "variant": null
+    },
+    "fbf6aa913888": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex move [BLOCK] DIRECTION ANCHOR",
+      "variant": "--ratio PCT"
+    },
+    "1778f1877307": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex move [BLOCK] DIRECTION ANCHOR",
+      "variant": "-s, --session SESSION"
+    },
+    "899affa89287": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex move [BLOCK] DIRECTION ANCHOR",
+      "variant": "-w, --window WINDOW"
+    },
+    "d039f7103c7a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex swap BLOCK OTHER",
+      "variant": null
+    },
+    "e98011e7dc38": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex swap BLOCK OTHER",
+      "variant": "-s, --session SESSION"
+    },
+    "a884d6b543a7": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex swap BLOCK OTHER",
+      "variant": "-w, --window WINDOW"
+    },
+    "ce3908705762": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session",
+      "variant": null
+    },
+    "8e0cf4a6f8b8": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": null
+    },
+    "99b158ceb850": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": "-c, --cwd DIR"
+    },
+    "0aa65a550eda": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": "--keep-open"
+    },
+    "6c8d9751430e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": "--shell SHELL"
+    },
+    "d0e5dbb7ec6b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": "--interactive"
+    },
+    "c704e473ab36": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": "--env NAME"
+    },
+    "ddf6ceece21d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": "--window LABEL"
+    },
+    "81b6dd73261e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session new [LABEL] [-- COMMAND...]",
+      "variant": "--json"
+    },
+    "ac3a7f872b73": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session ls",
+      "variant": "--json"
+    },
+    "7d8222464d73": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session ls",
+      "variant": "-q, --quiet"
+    },
+    "2c75fd7b8a16": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session ls",
+      "variant": "--short"
+    },
+    "34593ba61711": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session inspect [SESSION]",
+      "variant": "--json"
+    },
+    "4dd1e727c7e7": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session rename [SESSION] LABEL",
+      "variant": null
+    },
+    "38ad454dcca1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session move [SESSION] (--before S | --after S | --index N)",
+      "variant": null
+    },
+    "b583c735e1c5": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session move [SESSION] (--before S | --after S | --index N)",
+      "variant": "--before S"
+    },
+    "50bd2f1314e9": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session move [SESSION] (--before S | --after S | --index N)",
+      "variant": "--after S"
+    },
+    "a87810c63da7": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session move [SESSION] (--before S | --after S | --index N)",
+      "variant": "--index N"
+    },
+    "461b8cf824a0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex session kill SESSION...",
+      "variant": null
+    },
+    "baea48259dd6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window",
+      "variant": null
+    },
+    "fe961173252b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "-s, --session SESSION"
+    },
+    "c0f1da662981": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "-c, --cwd DIR"
+    },
+    "659a607a52b0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "--keep-open"
+    },
+    "a35fd3ed6342": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "--shell SHELL"
+    },
+    "a16a37d423e2": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "--interactive"
+    },
+    "f0d4429193e8": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "--env NAME"
+    },
+    "1165230c3e6f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "--focus"
+    },
+    "c40789ab3db2": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window new [-s SESSION] [LABEL] [-- COMMAND...]",
+      "variant": "--json"
+    },
+    "916d9fbb2a95": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window ls",
+      "variant": "-s, --session SESSION"
+    },
+    "7336e0d79733": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window ls",
+      "variant": "-A, --all"
+    },
+    "9d0f71a30501": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window ls",
+      "variant": "--json"
+    },
+    "8c60ff5e188c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window ls",
+      "variant": "-q, --quiet"
+    },
+    "0b03c68fac36": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window ls",
+      "variant": "--short"
+    },
+    "ab2b913c1ead": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window inspect [WINDOW]",
+      "variant": "-s, --session SESSION"
+    },
+    "b1bd642d018a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window inspect [WINDOW]",
+      "variant": "--json"
+    },
+    "f2a50f71a04d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window focus [WINDOW|next|prev]",
+      "variant": null
+    },
+    "099cfb67ddf2": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window focus [WINDOW|next|prev]",
+      "variant": "-s, --session SESSION"
+    },
+    "b0a3262bc96e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window focus [WINDOW|next|prev]",
+      "variant": "--wrap"
+    },
+    "406e1c544082": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window move [WINDOW] (--before W | --after W | --index N | --to SESSION) [-s SESSION]",
+      "variant": null
+    },
+    "22cef8ab72b3": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window move [WINDOW] (--before W | --after W | --index N | --to SESSION) [-s SESSION]",
+      "variant": "--before W"
+    },
+    "862ca0bb0a1c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window move [WINDOW] (--before W | --after W | --index N | --to SESSION) [-s SESSION]",
+      "variant": "--after W"
+    },
+    "91bd1857df51": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window move [WINDOW] (--before W | --after W | --index N | --to SESSION) [-s SESSION]",
+      "variant": "--index N"
+    },
+    "74219f30ef5d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window move [WINDOW] (--before W | --after W | --index N | --to SESSION) [-s SESSION]",
+      "variant": "--to SESSION"
+    },
+    "5dcb7814d036": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window move [WINDOW] (--before W | --after W | --index N | --to SESSION) [-s SESSION]",
+      "variant": "--focus"
+    },
+    "4ba1f944cc96": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window move [WINDOW] (--before W | --after W | --index N | --to SESSION) [-s SESSION]",
+      "variant": "-s, --session SESSION"
+    },
+    "2c2ac480eaca": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window rename [WINDOW] LABEL",
+      "variant": null
+    },
+    "ebc32beae6cf": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window rename [WINDOW] LABEL",
+      "variant": "-s, --session SESSION"
+    },
+    "14450ba3959d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window close WINDOW...",
+      "variant": null
+    },
+    "ad97d7fe1425": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex window close WINDOW...",
+      "variant": "-s, --session SESSION"
+    },
+    "91f2666d796f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block",
+      "variant": null
+    },
+    "67b6d6cd89f7": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block ls",
+      "variant": "-s, --session SESSION"
+    },
+    "e72e711eea66": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block ls",
+      "variant": "-w, --window WINDOW"
+    },
+    "20ebefde38ac": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block ls",
+      "variant": "-A, --all"
+    },
+    "e43a707128f9": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block ls",
+      "variant": "--json"
+    },
+    "0c2f96a9b9d6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block ls",
+      "variant": "-q, --quiet"
+    },
+    "01752a44a8e7": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block ls",
+      "variant": "--short"
+    },
+    "8f03cf13f8ef": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block inspect [BLOCK]",
+      "variant": "-s, --session SESSION"
+    },
+    "d8015501067a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block inspect [BLOCK]",
+      "variant": "-w, --window WINDOW"
+    },
+    "08d22924aedb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block inspect [BLOCK]",
+      "variant": "--json"
+    },
+    "e59701f92d00": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block focus [BLOCK]",
+      "variant": null
+    },
+    "22be57c1cf9a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block focus [BLOCK]",
+      "variant": "-s, --session SESSION"
+    },
+    "c4f188d169d1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block focus [BLOCK]",
+      "variant": "-w, --window WINDOW"
+    },
+    "5d9f3d48b66f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block types",
+      "variant": "--json"
+    },
+    "7a045e825b0e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send [TEXT]",
+      "variant": null
+    },
+    "e2f5a3fd1980": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send [TEXT]",
+      "variant": "-b, --block BLOCK"
+    },
+    "a7335809a929": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send [TEXT]",
+      "variant": "-s, --session SESSION"
+    },
+    "75394c4188c2": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send [TEXT]",
+      "variant": "-w, --window WINDOW"
+    },
+    "8814cc2c0fe3": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send-key KEY...",
+      "variant": null
+    },
+    "9c5b2ff793d6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send-key KEY...",
+      "variant": "-b, --block BLOCK"
+    },
+    "79e1a23d3877": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send-key KEY...",
+      "variant": "-s, --session SESSION"
+    },
+    "5f754f8a5efa": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send-key KEY...",
+      "variant": "-w, --window WINDOW"
+    },
+    "f5cb37fa571e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send-key KEY...",
+      "variant": "--action ACTION"
+    },
+    "89e49d1a04ae": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block capture",
+      "variant": null
+    },
+    "3948928329d2": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block capture",
+      "variant": "-b, --block BLOCK"
+    },
+    "6f2ca84a893a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block capture",
+      "variant": "-s, --session SESSION"
+    },
+    "fe37f3f4557c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block capture",
+      "variant": "-w, --window WINDOW"
+    },
+    "27b9dcba5433": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block capture",
+      "variant": "--format FORMAT"
+    },
+    "2d4269c6a823": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block capture",
+      "variant": "--trim"
+    },
+    "bc7aa8299d00": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block capture",
+      "variant": "--unwrap"
+    },
+    "2e95e9a67d32": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block zoom [BLOCK]",
+      "variant": null
+    },
+    "529eacf318b8": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block zoom [BLOCK]",
+      "variant": "-b, --block BLOCK"
+    },
+    "256daf39a874": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block zoom [BLOCK]",
+      "variant": "-s, --session SESSION"
+    },
+    "e788ec3c2e50": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block zoom [BLOCK]",
+      "variant": "-w, --window WINDOW"
+    },
+    "91dc44776ff4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block zoom [BLOCK]",
+      "variant": "--on"
+    },
+    "4d2881e5db46": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block zoom [BLOCK]",
+      "variant": "--off"
+    },
+    "34eadca01be6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block move [BLOCK] DIRECTION ANCHOR",
+      "variant": null
+    },
+    "19c76feac522": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block move [BLOCK] DIRECTION ANCHOR",
+      "variant": "--ratio PCT"
+    },
+    "4a5dd96a3848": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block move [BLOCK] DIRECTION ANCHOR",
+      "variant": "-s, --session SESSION"
+    },
+    "e11c93ebf6c2": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block move [BLOCK] DIRECTION ANCHOR",
+      "variant": "-w, --window WINDOW"
+    },
+    "ffea9bea061e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block swap BLOCK OTHER",
+      "variant": null
+    },
+    "5ee5771d22af": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block swap BLOCK OTHER",
+      "variant": "-s, --session SESSION"
+    },
+    "32e4d7e345f5": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block swap BLOCK OTHER",
+      "variant": "-w, --window WINDOW"
+    },
+    "cf65b6f07ae6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block call METHOD [ARGS]",
+      "variant": "-b, --block BLOCK"
+    },
+    "ab7a4e6126f0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block call METHOD [ARGS]",
+      "variant": "-s, --session SESSION"
+    },
+    "03307975003d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block call METHOD [ARGS]",
+      "variant": "-w, --window WINDOW"
+    },
+    "5f13c4dabcb5": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block rename [BLOCK] LABEL",
+      "variant": null
+    },
+    "748f07174ddd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block rename [BLOCK] LABEL",
+      "variant": "-s, --session SESSION"
+    },
+    "259a1e7fef12": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block rename [BLOCK] LABEL",
+      "variant": "-w, --window WINDOW"
+    },
+    "56d616eef8fd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block close BLOCK...",
+      "variant": null
+    },
+    "26bd3f71e528": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block close BLOCK...",
+      "variant": "-s, --session SESSION"
+    },
+    "a244a7249113": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block close BLOCK...",
+      "variant": "-w, --window WINDOW"
+    },
+    "3c76ae62138b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client",
+      "variant": null
+    },
+    "b6cf984ee2d1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client ls",
+      "variant": "-s, --session SESSION"
+    },
+    "d00fe3f8849c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client ls",
+      "variant": "--all"
+    },
+    "5af2bd89b43d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client ls",
+      "variant": "--json"
+    },
+    "c3fed288d497": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client ls",
+      "variant": "-q, --quiet"
+    },
+    "5097de42d16d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client ls",
+      "variant": "--short"
+    },
+    "4d7494a417da": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client inspect [CLIENT]",
+      "variant": null
+    },
+    "83614c3db23c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex client inspect [CLIENT]",
+      "variant": "--json"
+    },
+    "f705983e96d0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex events",
+      "variant": null
+    },
+    "c8e97b796065": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex events",
+      "variant": "-s, --session SESSION"
+    },
+    "554558bcb117": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex events",
+      "variant": "--all"
+    },
+    "b7bf7687a657": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex events",
+      "variant": "--json"
+    },
+    "65913ac00b76": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex wait TARGET",
+      "variant": null
+    },
+    "d876ee4f906f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex wait TARGET",
+      "variant": "-s, --session SESSION"
+    },
+    "a9ffc9bd4e2b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex wait TARGET",
+      "variant": "-w, --window WINDOW"
+    },
+    "0b6dfd0b01d3": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex wait TARGET",
+      "variant": "--for DURATION"
+    },
+    "8e97282f3b85": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex wait TARGET",
+      "variant": "--json"
+    },
+    "cff434f47257": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex api",
+      "variant": null
+    },
+    "ac065ac1c00f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex api call METHOD [ARGS]",
+      "variant": "-s, --session SESSION"
+    },
+    "4f1c20e68cdd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex api list",
+      "variant": "-q, --quiet"
+    },
+    "5d88eb3da8ad": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex api list",
+      "variant": "--json"
+    },
+    "64994832c87c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex api describe METHOD",
+      "variant": "--json"
+    },
+    "1d8340e99f87": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex actions",
+      "variant": "--json"
+    },
+    "5b15405d406d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server",
+      "variant": null
+    },
+    "dabd78382124": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": null
+    },
+    "b7babc8729b2": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--listen ENDPOINT"
+    },
+    "2339e956085d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--extra-listen ENDPOINT"
+    },
+    "ddd5eaebf779": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--socket-mode MODE"
+    },
+    "b961957b386e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--allow-anonymous"
+    },
+    "941394866cbe": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--exit-empty"
+    },
+    "b723549f7d32": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--websocket-origin-pattern PATTERN"
+    },
+    "837b4f5b1143": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--state-dir DIR"
+    },
+    "f89e6b38f9ee": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--restore"
+    },
+    "b1fe877385c0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--no-fs"
+    },
+    "5cd2dc5a9d0c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--config PATH"
+    },
+    "9077fe0a36d6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--max-sessions N"
+    },
+    "a255350f3f80": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--max-blocks N"
+    },
+    "d2a6dbe2f811": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--max-windows N"
+    },
+    "660d65dc0528": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--max-panes N"
+    },
+    "845956d4ebaa": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--log-format FORMAT"
+    },
+    "b8f53dbc04d1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--log-level LEVEL"
+    },
+    "10ba2be74f1a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": null
+    },
+    "bc9d7fabb068": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--extra-listen ENDPOINT"
+    },
+    "0671e8f8e9f8": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--socket-mode MODE"
+    },
+    "0faaf93b37ef": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--allow-anonymous"
+    },
+    "570a4e474c2d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--websocket-origin-pattern PATTERN"
+    },
+    "f4e9322ca326": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--state-dir DIR"
+    },
+    "16640968d625": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--restore"
+    },
+    "d4bd0d40bcde": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--config PATH"
+    },
+    "971263244c9b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--max-sessions N"
+    },
+    "50cb8f49871a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--max-blocks N"
+    },
+    "6631e30f9e6f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--max-windows N"
+    },
+    "a16e5233b671": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--max-panes N"
+    },
+    "a695c99efaee": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--log-format FORMAT"
+    },
+    "76b709370b36": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--log-level LEVEL"
+    },
+    "847822b3d1f6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--log-max-size SIZE"
+    },
+    "d578d20c47b1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--env NAME"
+    },
+    "1f6fc4587bc8": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server start",
+      "variant": "--json"
+    },
+    "4a3c594ec2e6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server status",
+      "variant": "--json"
+    },
+    "3896bcfcfb0f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server logs",
+      "variant": null
+    },
+    "39ac22d435c6": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server logs",
+      "variant": "--follow"
+    },
+    "51c73f676914": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server logs",
+      "variant": "--state-dir DIR"
+    },
+    "a9a75097d0fd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server logs",
+      "variant": "-n, --lines N"
+    },
+    "2958faf77f1e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server logs",
+      "variant": "--all"
+    },
+    "f1861531f3cd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server tailscale",
+      "variant": null
+    },
+    "7c6f25bceb27": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server tailscale off",
+      "variant": null
+    },
+    "e0b02c213694": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server tailscale off",
+      "variant": "--json"
+    },
+    "b29145c14602": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server stop",
+      "variant": null
+    },
+    "491a79e2f8fd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server stop",
+      "variant": "--discard"
+    },
+    "4c22592c1772": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server stop",
+      "variant": "--if-idle"
+    },
+    "da5a0d6c075a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server stop",
+      "variant": "--state-dir DIR"
+    },
+    "d671aef198f0": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex config",
+      "variant": null
+    },
+    "11147c38c710": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex config check [PATH]",
+      "variant": "--json"
+    },
+    "4ef4e29efd1d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex config reload",
+      "variant": "--json"
+    },
+    "fa1b591317e3": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex keymap",
+      "variant": "--request FILE"
+    },
+    "dd2a6effd17b": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex keymap",
+      "variant": "--json"
+    },
+    "1d4db8041561": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts",
+      "variant": null
+    },
+    "ff39a1cac53e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts",
+      "variant": "--json"
+    },
+    "c0896e807e7f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts list",
+      "variant": null
+    },
+    "6b752b35193c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts list",
+      "variant": "--json"
+    },
+    "97266ded8afd": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts add LABEL ENDPOINT...",
+      "variant": null
+    },
+    "e7753e9ed252": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts add LABEL ENDPOINT...",
+      "variant": "--icon NAME"
+    },
+    "ab91766c50eb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts edit LABEL",
+      "variant": null
+    },
+    "6fa03dfdbc68": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts edit LABEL",
+      "variant": "--label NEW"
+    },
+    "7a8ab177c8eb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts edit LABEL",
+      "variant": "--endpoint ENDPOINT"
+    },
+    "476163a192de": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts edit LABEL",
+      "variant": "--icon NAME"
+    },
+    "13172b77e5cb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts remove LABEL",
+      "variant": null
+    },
+    "23ecd78cd109": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts check [LABEL...]",
+      "variant": null
+    },
+    "9f334243f99d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex hosts check [LABEL...]",
+      "variant": "--json"
+    },
+    "905e839d69b1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex whoami",
+      "variant": "--json"
+    },
+    "1986897b71d3": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex completion",
+      "variant": null
+    },
+    "403d46122222": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex completion bash",
+      "variant": null
+    },
+    "0747321348f4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex completion zsh",
+      "variant": null
+    },
+    "1e1d444cc29d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex completion fish",
+      "variant": null
+    },
+    "33d0890903f4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex completion powershell",
+      "variant": null
+    },
+    "057ae3c3d7cb": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex completion nu",
+      "variant": null
+    },
+    "6e4cf42e22b4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo",
+      "variant": null
+    },
+    "48acec48677a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo status",
+      "variant": "--json"
+    },
+    "fd0c567c7fc4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo setup",
+      "variant": null
+    },
+    "77c2c57ee881": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo setup",
+      "variant": "--entry-only"
+    },
+    "5736fabf3f48": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo setup",
+      "variant": "--dry-run"
+    },
+    "5b5f4750596a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo setup",
+      "variant": "--json"
+    },
+    "0583bb7cb85d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo remove",
+      "variant": null
+    },
+    "49b948ec9fe4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo remove",
+      "variant": "--dry-run"
+    },
+    "fc54529955da": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo remove",
+      "variant": "--json"
+    },
+    "ccd33b77575e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo show",
+      "variant": null
+    },
+    "4945cd1ddfbc": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo host",
+      "variant": null
+    },
+    "099469a32572": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo host ls",
+      "variant": "--json"
+    },
+    "030b3b50ce7d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill",
+      "variant": null
+    },
+    "f6342f5b899e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill status",
+      "variant": "--project"
+    },
+    "8db45e6a2eec": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill status",
+      "variant": "--json"
+    },
+    "a5c65308b672": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill setup",
+      "variant": null
+    },
+    "182181c1b559": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill setup",
+      "variant": "--agent AGENT"
+    },
+    "f2821b0af8cc": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill setup",
+      "variant": "--project"
+    },
+    "d370da9566e3": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill setup",
+      "variant": "--dry-run"
+    },
+    "dc4186bb234d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill setup",
+      "variant": "--force"
+    },
+    "cf81a2966899": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill setup",
+      "variant": "--session-naming"
+    },
+    "f4e8289dc42e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill setup",
+      "variant": "--json"
+    },
+    "3a0ccaf7f313": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill remove",
+      "variant": null
+    },
+    "909700b53b61": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill remove",
+      "variant": "--agent AGENT"
+    },
+    "48a40f9e5e94": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill remove",
+      "variant": "--project"
+    },
+    "3efadb14f42f": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill remove",
+      "variant": "--dry-run"
+    },
+    "486ce66086c4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill remove",
+      "variant": "--json"
+    },
+    "aa4922cd508c": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex skill show",
+      "variant": null
+    },
+    "7fbe6fbe211e": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex version",
+      "variant": "--json"
+    },
+    "d76f4d16ba83": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex version",
+      "variant": "--autostart"
+    },
+    "71dd69535b87": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex version",
+      "variant": "-C, --client CLIENT"
+    },
+    "e37539e4e7db": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex version",
+      "variant": "--color WHEN"
+    },
+    "6c40a062ae26": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex version",
+      "variant": "-S, --server SERVER"
+    },
+    "266b4147c127": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex version",
+      "variant": "--timeout DURATION"
+    },
+    "e68c0e5d8eb9": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex version",
+      "variant": "-v, --verbose count"
+    }
+  }
+}
