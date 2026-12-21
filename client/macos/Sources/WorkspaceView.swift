@@ -391,6 +391,10 @@ struct WorkspaceView: View {
                             workspace.rename = .init(target: .pane(pane.id), label: pane.label)
                         }
                         Divider()
+                        Button("Reset Terminal", systemImage: "arrow.counterclockwise") {
+                            workspace.terminal("reset", pane: pane.id, args: [:])
+                        }
+                        Divider()
                         Button("Split Right", systemImage: "rectangle.split.2x1") {
                             workspace.focus(pane.id)
                             workspace.split(.right)

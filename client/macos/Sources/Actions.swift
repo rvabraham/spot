@@ -67,7 +67,7 @@ extension Workspace {
             return currentSession != nil
         case "client.tab.rename":
             return tab != nil
-        case "pane.rename", "pane.copy_id", "pane.paste":
+        case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.reset":
             return activePane != nil
         case "pane.copy":
             return activePane?.surface?.hasSelection == true
@@ -164,6 +164,9 @@ extension Workspace {
         case "pane.paste":
             guard let id = activePane?.id, let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
             terminal("write", pane: id, args: ["data": text])
+        case "com.superlogical.terminal.reset":
+            guard let id = activePane?.id else { return false }
+            terminal("reset", pane: id, args: [:])
         case "pane.copy":
             guard let text = activePane?.surface?.selectedText(), copyActionText(text, to: pasteboard) else { return false }
         case "pane.select_all":

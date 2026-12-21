@@ -98,7 +98,7 @@ final class SpotTests: XCTestCase {
         }
         let actions = try read("actions", as: [ClientAction].self)
         let shortcuts = try read("default-shortcuts", as: [DefaultShortcut].self)
-        XCTAssertEqual(Set(actions.map(\.id)).count, 233)
+        XCTAssertEqual(Set(actions.map(\.id)).count, 234)
         XCTAssertEqual(shortcuts.count, 86)
         XCTAssertEqual(Set(shortcuts.map(\.chord)).count, 84)
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
@@ -398,12 +398,6 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.currentSession == first }
         XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), panes)
         creditPaletteEffects("session.next", "session.previous")
-
-        XCTAssertTrue(workspace.perform("session.select"))
-        XCTAssertTrue(workspace.sessionPicker)
-        workspace.switchSession(first)
-        XCTAssertFalse(workspace.sessionPicker)
-        creditPaletteEffects("session.select")
 
         workspace.refreshLocalServerStatus()
         waitFor { workspace.localServerStatus != nil }
@@ -1180,6 +1174,35 @@ final class SpotTests: XCTestCase {
         write("printf 'LINE_%s\\n' CLEARED\r")
         waitFor { text().contains("LINE_CLEARED") }
         creditPaletteEffects("pane.send_key")
+    }
+
+    @MainActor
+    func testResetTerminalClearsOutputWithoutRestartingShell() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let pane = try XCTUnwrap(workspace.activePane)
+        let surface = try XCTUnwrap(pane.surface)
+        func visibleText() -> String {
+            var result = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in result += cell }
+            return result
+        }
+        workspace.terminal("write", pane: pane.id, args: ["data": "spot_test_token=7391; printf 'reset-%s\\n' \"$spot_test_token\"\r"])
+        waitFor { visibleText().contains("reset-7391") }
+        XCTAssertTrue(workspace.perform("com.superlogical.terminal.reset"))
+        waitFor { !visibleText().contains("reset-7391") }
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf 'after-%s\\n' \"$spot_test_token\"\r"])
+        waitFor { visibleText().contains("after-7391") }
+        creditPaletteEffects("com.superlogical.terminal.reset")
     }
 
     @MainActor

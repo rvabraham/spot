@@ -98,6 +98,7 @@
   {"id": "pane.insert_file", "title": "Insert File…", "group": "Pane"},
   {"id": "pane.copy_id", "title": "Copy Block ID", "group": "Pane"},
   {"id": "pane.rename", "title": "Rename Pane", "group": "Pane"},
+  {"id": "com.superlogical.terminal.reset", "title": "Reset Terminal", "group": "Pane"},
   {"id": "pane.paste", "title": "Paste into Pane", "group": "Pane"},
   {"id": "pane.copy", "title": "Copy from Pane", "group": "Pane"},
   {"id": "pane.select_all", "title": "Select All in Pane", "group": "Pane"},
