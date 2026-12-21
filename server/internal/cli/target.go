@@ -175,5 +175,5 @@ func (t *endpoint) targetContext() map[string]string {
 
 func (t *endpoint) envDescribesServer() bool {
 	// ? The fixture accepts explicit URLs, but does not parse native server aliases.
-	return t.server == "" || t.server == os.Getenv("SPOT_SERVER")
+	return t.server == "" || t.server == os.Getenv("SPOT_SERVER") || t.isLinuxPersonalServer()
 }

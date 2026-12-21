@@ -15,17 +15,42 @@ type actionRun struct {
 	blockSelection
 	name, origin, rawArgs string
 	asJSON                bool
+	scriptOptions
 }
 
 func (t *endpoint) newDoCommand() *cobra.Command {
 	run := actionRun{}
-	var code string
+	var code, listenFor string
 	cmd := &cobra.Command{Use: "do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]", ValidArgsFunction: t.completeDo, Args: func(cmd *cobra.Command, args []string) error {
-		if cmd.Flags().Changed("eval") {
-			return nil
+		if !cmd.Flags().Changed("eval") && len(args) == 0 {
+			return commandUsageError(cmd, errors.New("requires an ACTION or a SCRIPT"))
 		}
-		return cobra.MinimumNArgs(1)(cmd, args)
+		return nil
 	}, RunE: func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("for") {
+			var err error
+			run.listenFor, err = time.ParseDuration(listenFor)
+			if err != nil {
+				return commandUsageError(cmd, errors.New(`must be a duration like "30s" or "5m"`))
+			}
+			if run.listenFor <= 0 {
+				return commandUsageError(cmd, errors.New("--for must be greater than zero"))
+			}
+		}
+		if run.allSessions && run.session != "" {
+			return commandUsageError(cmd, errors.New("use --all or --session, not both"))
+		}
+		isScript := t.isScript(args, cmd.Flags().Changed("eval"))
+		if cmd.Flags().Changed("action") && (!isScript || cmd.Flags().Changed("eval")) {
+			return commandUsageError(cmd, errors.New("--action needs a SCRIPT file"))
+		}
+		if !isScript {
+			for _, flag := range []string{"all", "for", "fail-fast"} {
+				if cmd.Flags().Changed(flag) {
+					return commandUsageError(cmd, fmt.Errorf("--%s needs a SCRIPT", flag))
+				}
+			}
+		}
 		return t.do(cmd, run, code, args)
 	}}
 	cmd.Flags().StringVarP(&run.session, "session", "s", "", "use session SESSION")
@@ -33,6 +58,10 @@ func (t *endpoint) newDoCommand() *cobra.Command {
 	cmd.Flags().StringVar(&run.origin, "origin", "cli", "report the action origin")
 	cmd.Flags().StringVar(&run.rawArgs, "args", "", "arguments as a JSON object")
 	cmd.Flags().StringVarP(&code, "eval", "e", "", "run CODE as a Lua script")
+	cmd.Flags().StringVarP(&run.action, "action", "a", "", "run an action the script defines")
+	cmd.Flags().BoolVar(&run.allSessions, "all", false, "listen for events from every session")
+	cmd.Flags().StringVar(&listenFor, "for", "", "stop listening for events after DURATION")
+	cmd.Flags().BoolVar(&run.failFast, "fail-fast", false, "exit at the first event handler that fails")
 	cmd.Flags().BoolVar(&run.asJSON, "json", false, "print the result as JSON")
 	return cmd
 }

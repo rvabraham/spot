@@ -70,19 +70,19 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 	return client, nil
 }
 
-func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, error) {
+func (t *endpoint) openControl(ctx context.Context, revisions ...int) (*control.ControlClient, error) {
 	if isLocalEndpoint(t.server) {
 		local, err := resolveLocalEndpoint(t.server)
 		if err != nil {
 			return nil, err
 		}
-		return control.OpenLocalControl(ctx, local)
+		return control.OpenLocalControl(ctx, local, revisions...)
 	}
 	address, err := t.url("/api/control")
 	if err != nil {
 		return nil, err
 	}
-	return control.OpenControl(ctx, address.String(), t.controlOptions())
+	return control.OpenControl(ctx, address.String(), t.controlOptions(), revisions...)
 }
 
 func (t *endpoint) newAPICommand() *cobra.Command {

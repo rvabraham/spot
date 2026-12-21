@@ -28,23 +28,35 @@ type SessionControl struct {
 	closed        bool
 	transitioning int
 	maxSessions   uint
+	apiRevision   int
 	creating      uint
 	exitEmpty     bool
 	hadSession    bool
 	stop          func()
 	data          dataTickets
 	hosts         fixtureHosts
+	remote        remoteSessions
 	fixture       fixtureState
 	events        *server.EventBus
 	config        configState
+	registry      *Registry
 }
 
 func NewSessionControl(authorize func(*http.Request) bool, options ...session.Option) (*SessionControl, Control, error) {
-	registry, err := NewRegistry()
+	return NewSessionControlRevision(authorize, Revision, options...)
+}
+
+func NewSessionControlRevision(authorize func(*http.Request) bool, revision int, options ...session.Option) (*SessionControl, Control, error) {
+	newRegistry := NewRegistry
+	if revision == PreviewRevision {
+		newRegistry = newPreviewRegistry
+		options = append(slices.Clone(options), audioCreator(), session.WithFlavorBlockLabels())
+	}
+	registry, err := newRegistry()
 	if err != nil {
 		return nil, Control{}, err
 	}
-	store := &SessionControl{options: slices.Clone(options), events: server.NewEventBus(256)}
+	store := &SessionControl{options: slices.Clone(options), events: server.NewEventBus(256), apiRevision: revision, registry: registry}
 	store.config.path, store.config.pathErr = script.ConfigPath()
 	store.fixture.started = time.Now().UTC()
 	store.fixture.instance = strings.TrimPrefix(apitypes.NewSessionID().String(), "session:")
@@ -73,15 +85,38 @@ func NewSessionControl(authorize func(*http.Request) bool, options ...session.Op
 	methods["hosts.remove"] = decodeMethod(store.removeHost)
 	store.addOwnershipMethods(methods)
 	methods["session.attach_all"] = decodeMethod(store.attachAll)
+	if revision == PreviewRevision {
+		methods["server.plugin_restart"] = decodeMethod(restartPreviewPlugin)
+	}
 	methods["session.bootstrap"] = decodeMethod(store.bootstrap)
 	methods["block.method"] = inSession(store, func(ctx context.Context, sess *session.Session, args struct {
 		blockTarget
 		Method string          `json:"method"`
 		Args   json.RawMessage `json:"args"`
 	}) (any, error) {
+		if args.Method == "input" {
+			return store.terminalInput(ctx, sess, args.BlockID, args.Args)
+		}
+		if args.Method == "drag" || args.Method == "drop" || args.Method == "status" {
+			if block, ok := sess.Block(args.BlockID); ok {
+				full := block.CreatorName() + "." + args.Method
+				if since := previewMethodRevisions[full]; since != 0 {
+					if revision != PreviewRevision {
+						return nil, &session.MethodNotFoundError{Method: args.Method}
+					}
+					if scope, _ := ctx.Value(connectionKey{}).(*connectionScope); scope != nil && scope.apiRevision < since {
+						return nil, previewRevisionError(full, since, scope.apiRevision, revision)
+					}
+					if full == audioCreatorName+".status" {
+						return store.audioStatus(ctx, sess, args.BlockID, args.Args)
+					}
+					return previewBlockCall(ctx, sess, args.BlockID, block.CreatorName(), args.Method, args.Args)
+				}
+			}
+		}
 		return callBlockMethod(ctx, sess, args.BlockID, "", args.Method, args.Args)
 	})
-	methods["session.describe_block"] = inSession(store, registry.describeBlock)
+	methods["session.describe_block"] = inSession(store, store.describeBlock)
 	methods["session.help"] = inSession(store, registry.sessionHelp)
 	methods["block_creator.list"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
 		probe, err := session.New(store.options...)
@@ -89,7 +124,7 @@ func NewSessionControl(authorize func(*http.Request) bool, options ...session.Op
 			return nil, err
 		}
 		defer probe.Close()
-		return sessionapi.ListBlockCreators(registry.blocks, slices.Collect(probe.Creators())), nil
+		return sessionapi.ListBlockCreators(registry.blocks, slices.Collect(probe.Creators()), registry.creatorDetails, store.fixture.host), nil
 	})
 	for full, creator := range registry.creators {
 		name, ok := strings.CutPrefix(full, creator+".")
@@ -100,10 +135,35 @@ func NewSessionControl(authorize func(*http.Request) bool, options ...session.Op
 			blockTarget
 			Args json.RawMessage `json:"args"`
 		}) (any, error) {
+			if full == previewTerminalInput {
+				return store.terminalInput(ctx, sess, input.BlockID, input.Args)
+			}
+			if full == audioCreatorName+".status" {
+				return store.audioStatus(ctx, sess, input.BlockID, input.Args)
+			}
+			if name == "drag" || name == "drop" {
+				return previewBlockCall(ctx, sess, input.BlockID, creator, name, input.Args)
+			}
 			return callBlockMethod(ctx, sess, input.BlockID, creator, name, input.Args)
 		})
 	}
-	return store, Control{Authorize: authorize, Registry: registry, Methods: methods, connectionContext: store.connectionScope, dataHandler: &store.data}, nil
+	return store, Control{Authorize: authorize, Registry: registry, APIRevision: revision, Methods: methods, connectionContext: store.connectionScope, dataHandler: &store.data}, nil
+}
+
+func (s *SessionControl) terminalInput(ctx context.Context, sess *session.Session, block apitypes.BlockID, args json.RawMessage) (any, error) {
+	if s.apiRevision < previewTerminalInputSince {
+		return nil, &netapi.MethodNotFoundError{Method: previewTerminalInput}
+	}
+	scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
+	if scope == nil || scope.attached[sess.ID()] == nil {
+		return nil, &netapi.CodeError{Code: "conflict", Err: fmt.Errorf("stream is not attached to session %s", sess.ID())}
+	}
+	if scope.apiRevision < previewTerminalInputSince {
+		return nil, &netapi.CodeError{Code: "revision_too_low", Err: fmt.Errorf(
+			"method %q needs API revision %d, but this connection uses revision %d (the server supports 0 to %d)",
+			previewTerminalInput, previewTerminalInputSince, scope.apiRevision, s.apiRevision)}
+	}
+	return callBlockMethod(ctx, sess, block, "com.superlogical.terminal", "input", args)
 }
 
 func callBlockMethod(ctx context.Context, sess *session.Session, id apitypes.BlockID, creator, method string, args json.RawMessage) (any, error) {
@@ -191,6 +251,12 @@ func inSession[T interface{ target() apitypes.SessionID }](s *SessionControl, f 
 	})
 }
 
+func inSessionWithRemoteBlocks[T interface{ target() apitypes.SessionID }](s *SessionControl, f func(context.Context, *session.Session, T) (any, error)) Method {
+	return inSession(s, func(ctx context.Context, sess *session.Session, args T) (any, error) {
+		return f(sessionapi.WithRemoteBlockCreator(ctx, s.createRemoteBlock), sess, args)
+	})
+}
+
 func revision[T interface{ target() apitypes.SessionID }](s *SessionControl, f func(*session.Session, T) (uint64, error)) Method {
 	return inSession(s, func(_ context.Context, sess *session.Session, args T) (any, error) {
 		rev, err := f(sess, args)
@@ -246,6 +312,7 @@ func (s *SessionControl) create(ctx context.Context, args createSessionArgs) (an
 		sessionTarget
 		Initial []newWindowResult `json:"initial_windows,omitempty"`
 	}{sessionTarget: sessionTarget{sess.ID()}}
+	ctx = sessionapi.WithRemoteBlockCreator(ctx, s.createRemoteBlock)
 	for _, spec := range args.Initial {
 		window, err := sessionapi.NewWindow(ctx, sess, spec)
 		if err != nil {
@@ -305,6 +372,9 @@ func (s *SessionControl) destroy(ctx context.Context, args destroySessionArgs) (
 		}
 	}
 	s.mu.Unlock()
+	if s.apiRevision == PreviewRevision {
+		return nil, previewError("session_not_found", "session %s not found", args.SessionID)
+	}
 	return nil, errors.New("session_not_found")
 }
 
@@ -336,12 +406,12 @@ func (s *SessionControl) methods() map[string]Method {
 		"session.destroy": decodeMethod(s.destroy),
 		"session.move":    decodeMethod(s.move),
 		"session.view": inSession(s, func(_ context.Context, sess *session.Session, _ sessionTarget) (any, error) {
-			return sessionapi.View(sess.Record()), nil
+			return sessionapi.View(sess.Record(), s.blockPresentation()...), nil
 		}),
 		"session.list_blocks": inSession(s, func(_ context.Context, sess *session.Session, _ sessionTarget) (any, error) {
 			return struct {
 				Blocks []blockView `json:"blocks"`
-			}{sessionapi.ListBlocks(sess.Record())}, nil
+			}{sessionapi.ListBlocks(sess.Record(), s.blockPresentation()...)}, nil
 		}),
 		"session.set_label": revision(s, func(sess *session.Session, args struct {
 			sessionTarget
@@ -378,6 +448,9 @@ func (s *SessionControl) methods() map[string]Method {
 			return sessionapi.MoveWindow(sess, args.WindowID, args.Before)
 		}),
 		"session.transfer_window": decodeMethod(func(ctx context.Context, args server.TransferWindowInput) (any, error) {
+			if s.apiRevision == PreviewRevision && !args.SessionID.IsZero() && !args.WindowID.IsZero() && args.SessionID == args.ToSessionID {
+				return nil, previewError("bad_request", "to_session_id must identify a different session; use session.move_window to reorder windows within a session")
+			}
 			return server.TransferWindow(ctx, args, func(id apitypes.SessionID) (*session.Session, bool) {
 				sess, err := s.lookup(id)
 				return sess, err == nil
@@ -406,9 +479,9 @@ func (s *SessionControl) methods() map[string]Method {
 		}) (uint64, error) {
 			return sessionapi.SwapBlocks(sess, args.BlockID, args.Other)
 		}),
-		"session.new_block":  inSession(s, newDetachedBlock),
-		"session.new_window": inSession(s, newWindow),
-		"session.new_split":  inSession(s, newSplit),
+		"session.new_block":  inSessionWithRemoteBlocks(s, newDetachedBlock),
+		"session.new_window": inSessionWithRemoteBlocks(s, newWindow),
+		"session.new_split":  inSessionWithRemoteBlocks(s, newSplit),
 	}
 }
 
@@ -455,7 +528,15 @@ type newSplitArgs struct {
 }
 
 func newSplit(ctx context.Context, sess *session.Session, args newSplitArgs) (any, error) {
-	return sessionapi.NewSplit(ctx, sess, args.NewSplitInput)
+	return sessionapi.NewSplit(ctx, sess, args.NewSplitInput, previewAttachedClient(ctx, sess))
+}
+
+func previewAttachedClient(ctx context.Context, sess *session.Session) string {
+	scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
+	if scope != nil && scope.apiRevision >= PreviewRevision && scope.attached[sess.ID()] == sess {
+		return scope.id
+	}
+	return ""
 }
 
 type newBlockArgs struct {
@@ -472,6 +553,11 @@ func newDetachedBlock(ctx context.Context, sess *session.Session, args newBlockA
 	b, err := args.BlockSpec.Create(ctx, sess)
 	if err != nil {
 		return nil, err
+	}
+	if owner := previewAttachedClient(ctx, sess); owner != "" && !tunnel {
+		if _, err := sess.OwnBlocks(owner, []apitypes.BlockID{b.ID()}, "take"); err != nil {
+			return nil, errors.Join(err, sess.DiscardBlock(b.ID()))
+		}
 	}
 	if tunnel {
 		if _, err := sess.OwnBlocks(scope.id, []apitypes.BlockID{b.ID()}, "take"); err != nil {

@@ -3,7 +3,6 @@ import argparse
 import contextlib
 import csv
 import json
-import os
 from pathlib import Path
 import re
 import runpy
@@ -13,7 +12,7 @@ import time
 from collections import Counter
 
 HERE = Path(__file__).resolve().parent
-ROOT = Path(os.environ.get("SPOT_REX_MAP", HERE.parents[2] / "rex-map"))
+VENDOR = HERE / "vendor"
 QUEUE = runpy.run_path(str(HERE / "run-shell-queue.py"))
 COMMANDS = {
     "new", "ls", "run", "split", "session new", "session ls", "session inspect",
@@ -31,7 +30,7 @@ def command(row):
 def cases():
     rows = {}
     for ledger in ("shell-queue-results.json", "preview-queue-results.json"):
-        results = json.loads((ROOT / "research" / ledger).read_text())["results"]
+        results = json.loads((VENDOR / "research" / ledger).read_text())["results"]
         for key, row in results.items():
             if row["section"] != "CLI" or row["status"] != "pass":
                 continue

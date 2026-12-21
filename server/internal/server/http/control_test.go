@@ -186,7 +186,8 @@ func TestControlNegotiatesRevisionAndReturnsStructuredErrors(t *testing.T) {
 		t.Fatalf("unexpected welcome: %+v, %v", welcome, err)
 	}
 	_, err = exchange(ctx, conn, "1", "missing.method", nil)
-	if wire, ok := err.(*controlError); !ok || wire.Code != "method_not_found" || wire.Status != http.StatusNotFound {
+	if wire, ok := err.(*controlError); !ok || wire.Code != "method_not_found" || wire.Status != http.StatusNotFound ||
+		wire.Message != `netapi: no handler for method "missing.method"` {
 		t.Fatalf("unexpected error: %#v", err)
 	}
 }
@@ -223,6 +224,47 @@ func TestControlRefusesNonoverlappingRevision(t *testing.T) {
 	var refused *control.RefusedError
 	if !errors.As(err, &refused) || refused.WebSocketCloseStatus() != websocket.StatusPolicyViolation {
 		t.Fatalf("unexpected refusal: %v", err)
+	}
+}
+
+func TestPreviewControlRevision(t *testing.T) {
+	store, h, err := NewSessionControlRevision(func(*http.Request) bool { return true }, PreviewRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	for _, offered := range []int{0, Revision, PreviewRevision, PreviewRevision + 1} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		func() {
+			defer cancel()
+			conn, _, err := websocket.Dial(ctx, srv.URL+"/api/control", &websocket.DialOptions{Subprotocols: []string{ControlProtocol}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.CloseNow()
+			if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &offered}); err != nil {
+				t.Fatal(err)
+			}
+			welcome, err := readControl(ctx, conn)
+			if err != nil || welcome.ServerRevision == nil || *welcome.ServerRevision != PreviewRevision {
+				t.Fatalf("unexpected welcome: %+v, %v", welcome, err)
+			}
+			if offered == 0 && welcome.APIRevision != nil ||
+				offered != 0 && (welcome.APIRevision == nil || *welcome.APIRevision != min(offered, PreviewRevision)) {
+				t.Fatalf("unexpected negotiated revision for %d: %+v", offered, welcome)
+			}
+			for _, method := range []string{"server.version", "server.status"} {
+				raw, err := exchange(ctx, conn, method, method, nil)
+				var result struct {
+					Revision int `json:"api_revision"`
+				}
+				if err != nil || json.Unmarshal(raw, &result) != nil || result.Revision != PreviewRevision {
+					t.Fatalf("%s: %s, %v", method, raw, err)
+				}
+			}
+		}()
 	}
 }
 

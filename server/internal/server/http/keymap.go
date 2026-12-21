@@ -81,7 +81,7 @@ func (s *SessionControl) keymap(registry *Registry) func(context.Context, keymap
 			}
 		}
 		layers := slices.Clone(req.Defaults)
-		configLayer, config := s.config.keymap(s.fixture.instance)
+		configLayer, config := s.config.keymap(s.fixture.instance, s.apiRevision == PreviewRevision)
 		if len(configLayer.Bindings) != 0 {
 			layers = append(layers, configLayer)
 		}

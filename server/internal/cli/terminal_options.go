@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/blocks/terminal"
+	"github.com/spf13/cobra"
 )
 
 type terminalOptions struct {
-	cwd, shell            string
+	cwd, shell, host      string
 	interactive, keepOpen bool
 	env                   []string
 }
@@ -21,10 +21,11 @@ func terminalFlags(cmd *cobra.Command, o *terminalOptions) {
 	cmd.Flags().BoolVar(&o.interactive, "interactive", false, "load interactive startup files")
 	cmd.Flags().BoolVar(&o.keepOpen, "keep-open", false, "keep the terminal after exit")
 	cmd.Flags().StringArrayVar(&o.env, "env", nil, "set or copy a variable")
+	cmd.Flags().StringVarP(&o.host, "host", "H", "", "run the block on HOST")
 }
 
 // ? The option subset follows the recovered ShellOptions fields.
-func (o terminalOptions) blockInput(command []string, label string) (map[string]any, error) {
+func (t *endpoint) terminalBlockInput(cmd *cobra.Command, o terminalOptions, command []string, label string) (map[string]any, error) {
 	if err := o.validate(command); err != nil {
 		return nil, err
 	}
@@ -57,6 +58,13 @@ func (o terminalOptions) blockInput(command []string, label string) (map[string]
 	}
 	if len(payload) != 0 {
 		block["options"] = payload
+	}
+	if o.host != "" {
+		id, err := t.serverHostID(cmd, o.host)
+		if err != nil {
+			return nil, err
+		}
+		block["host"] = id
 	}
 	return map[string]any{"block": block}, nil
 }

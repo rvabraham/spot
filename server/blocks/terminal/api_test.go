@@ -28,6 +28,26 @@ func TestShellCommandAndPaste(t *testing.T) {
 	}
 }
 
+func TestEncodeInputBatch(t *testing.T) {
+	text, paste, key := "prefix:", "a\nb\x1b", "enter"
+	parts := []InputPart{{Text: &text}, {Paste: &paste}, {Key: &key}}
+	encodeKey := func(input KeyInput) (string, error) { return input.Bytes(), nil }
+	for _, test := range []struct {
+		bracketed bool
+		want      string
+	}{{false, "prefix:a\rb \r"}, {true, "prefix:\x1b[200~a\nb \x1b[201~\r"}} {
+		if data, err := EncodeInput(parts, test.bracketed, encodeKey); err != nil || data != test.want {
+			t.Fatalf("batch: %q, %v", data, err)
+		}
+	}
+	unknown := "invalid-key"
+	for _, part := range []InputPart{{}, {Text: &text, Paste: &paste}, {Key: &unknown}} {
+		if data, err := EncodeInput([]InputPart{{Text: &text}, part}, false, encodeKey); err == nil || data != "" {
+			t.Fatalf("invalid batch: %q, %v", data, err)
+		}
+	}
+}
+
 func TestInputWrites(t *testing.T) {
 	var output strings.Builder
 	var steps []string

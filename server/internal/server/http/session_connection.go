@@ -25,6 +25,8 @@ type connectionScope struct {
 	stopEvents    func()
 	subscribe     func() (<-chan server.Event, func())
 	eventScope    string
+	apiRevision   int
+	presentation  []sessionapi.BlockPresentation
 	sessionExists func(apitypes.SessionID) bool
 	perform       chan directedPerform
 	focus         sessionapi.FocusHistory
@@ -98,7 +100,7 @@ func (scope *connectionScope) attach(sess *session.Session) (attachmentResult, e
 			}
 		}
 	}
-	return attachmentResult{scope.id, sessionapi.View(sess.Record())}, nil
+	return attachmentResult{scope.id, sessionapi.View(sess.Record(), scope.presentation...)}, nil
 }
 
 type attachmentResult struct {

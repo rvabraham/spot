@@ -35,6 +35,8 @@ func (scope *connectionScope) issueBlockData(sess *session.Session, block apityp
 	switch protocol {
 	case TerminalProtocol:
 		return scope.issueTerminalData(sess, block, ref)
+	case MicrophoneProtocol, SpeakerProtocol:
+		return scope.issueAudioData(sess, block, ref, protocol)
 	case "", BytesProtocol:
 	default:
 		return fileTicketResult{}, errors.New("not_supported: unknown data subprotocol")

@@ -36,7 +36,7 @@ func (t *endpoint) newSessionCreateCommand() *cobra.Command {
 }
 
 func (t *endpoint) newTerminalSession(cmd *cobra.Command, options terminalOptions, positional, command []string, label string, asJSON bool) error {
-	node, err := options.blockInput(command, "")
+	node, err := t.terminalBlockInput(cmd, options, command, "")
 	if err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func (t *endpoint) newTerminalSession(cmd *cobra.Command, options terminalOption
 		payload["label"] = positional[0]
 	}
 	// ? The fixture endpoint submits the layout through a one-shot create call.
-	return t.writeCreation(cmd, "session.create", payload, "session_id", asJSON)
+	return hostCreationError(options.host, t.writeCreation(cmd, "session.create", payload, "session_id", asJSON))
 }
 
 func (t *endpoint) writeCreation(cmd *cobra.Command, method string, args map[string]any, idField string, asJSON bool) error {

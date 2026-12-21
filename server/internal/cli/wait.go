@@ -25,7 +25,10 @@ func (t *endpoint) newWaitCommand() *cobra.Command {
 		payload, code, err := t.runWait(ctx, args[0], scope)
 		if err != nil {
 			if ctx.Err() != nil {
-				return classifyWaitStreamError(ctx, err, limit)
+				err = classifyWaitStreamError(ctx, err, limit)
+				if limit > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					cmd.PrintErrf("Error: %v\n", err)
+				}
 			}
 			return err
 		}
@@ -47,7 +50,7 @@ func (t *endpoint) runWait(ctx context.Context, query string, scope scopeOptions
 		return nil, 0, err
 	}
 	open, cancel := context.WithTimeout(ctx, t.timeout)
-	client, err := t.openControl(open)
+	client, err := t.connect(open)
 	cancel()
 	if err != nil {
 		return nil, 0, err

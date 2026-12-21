@@ -25,6 +25,7 @@ type serverStartOptions struct {
 	logPath       string
 	config        string
 	restore, json bool
+	elevated      bool
 	mode          socketMode
 	format        logFormat
 	level         logLevel
@@ -32,6 +33,7 @@ type serverStartOptions struct {
 	limits        serverLimits
 	listeners     serverListeners
 	logMax        logSize
+	backends      serverBackendFlags
 }
 
 func defaultServerStartOptions() serverStartOptions {
@@ -47,7 +49,6 @@ func (t *endpoint) newServerStartCommand() *cobra.Command {
 	return cmd
 }
 
-// ? Only flags supported by the detached Unix fixture are registered.
 func addServerStartFlags(cmd *cobra.Command, opts *serverStartOptions) {
 	cmd.Flags().StringVar(&opts.stateDir, "state-dir", "", "store persistent server state below DIR")
 	cmd.Flags().StringVar(&opts.config, "config", "", "read configuration from PATH")
@@ -56,9 +57,11 @@ func addServerStartFlags(cmd *cobra.Command, opts *serverStartOptions) {
 	cmd.Flags().Var(&opts.level, "log-level", "log at debug, info, warn, or error")
 	cmd.Flags().StringArrayVar(&opts.env, "env", nil, "pass NAME or NAME=VALUE to a new server")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "output server information as JSON")
+	cmd.Flags().BoolVar(&opts.elevated, "elevated", false, "keep administrator rights (Windows only)")
 	socketModeFlag(cmd, &opts.mode)
 	addServerLimitFlags(cmd, &opts.limits)
 	addServerListenerFlags(cmd, &opts.listeners)
+	opts.backends.addFlags(cmd)
 	cmd.Flags().Var(&opts.logMax, "log-max-size", "maximum detached log size (0 disables)")
 }
 
@@ -90,6 +93,15 @@ func writeUnappliedEnvWarning(out io.Writer, env []string) error {
 }
 
 func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) error {
+	if err := opts.backends.validate(cmd, true); err != nil {
+		return err
+	}
+	if opts.elevated {
+		if runtime.GOOS != "windows" {
+			return errors.New("--elevated is for Windows only. A Spot server here always runs with the rights of the user who starts it")
+		}
+		return errors.New("elevated Spot server start is not implemented")
+	}
 	if err := opts.validate(); err != nil {
 		return err
 	}
@@ -148,6 +160,9 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	started := false
 	if err != nil {
 		if !missingServerSocket(err) {
+			return err
+		}
+		if err := opts.backends.checkAvailable(cmd); err != nil {
 			return err
 		}
 		pid, done, stop, err := startDetachedServer(ctx, local, opts)

@@ -74,6 +74,7 @@ type BlockRecord struct {
 	Flavor      string           `json:"flavor,omitempty"`
 	Label       apitypes.Label   `json:"label,omitzero"`
 	HostID      string           `json:"host_id,omitempty"`
+	Host        string           `json:"host,omitempty"`
 	Owner       string           `json:"-"`
 	// ? Use the standard library's raw JSON representation in this module.
 	Options  json.RawMessage `json:"options,omitempty"`
@@ -147,7 +148,7 @@ func checkRecordVersion(version int) error {
 }
 
 func (b *Block) recordLocked() BlockRecord {
-	return BlockRecord{BlockID: b.id, CreatorName: b.creatorName, Flavor: b.flavor, Label: b.label, HostID: b.hostID, Owner: b.owner, Options: slices.Clone(b.options)}
+	return BlockRecord{BlockID: b.id, CreatorName: b.creatorName, Flavor: b.flavor, Label: b.label, HostID: b.hostID, Host: b.host, Owner: b.owner, Options: slices.Clone(b.options)}
 }
 
 func (s *Session) Record() Record {

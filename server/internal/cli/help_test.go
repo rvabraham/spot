@@ -36,3 +36,33 @@ func TestCommandHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalHelpFlags(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	for _, tc := range []struct {
+		args    []string
+		colored bool
+	}{
+		{[]string{"-vv", "version", "--help"}, false},
+		{[]string{"open", "--verbose=2", "--color=always", "--help"}, true},
+		{[]string{"--color=never", "--help"}, false},
+	} {
+		cmd := NewRoot()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs(tc.args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		got := out.String()
+		if strings.Contains(got, "\x1b[1mUsage:\x1b[0m") != tc.colored ||
+			!strings.Contains(got, "--color") || !strings.Contains(got, "-v, --verbose") {
+			t.Fatalf("%v: %s", tc.args, got)
+		}
+	}
+	cmd := NewRoot()
+	cmd.SetArgs([]string{"--color=unknown", "version"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "invalid color mode") {
+		t.Fatalf("invalid color: %v", err)
+	}
+}

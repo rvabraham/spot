@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -23,6 +24,9 @@ func serverInstallArgs(cmd *cobra.Command, args []string) error {
 		return errors.New("spot server uninstall takes no server flags after --")
 	}
 	if len(operands) == 0 {
+		if runtime.GOOS == "linux" && hasServerArgs {
+			return errors.New("On Linux, systemd starts the server, so spot server install does not take server flags. Set them in a drop-in file instead: run \"systemctl --user edit spot.service\" and set ExecStart=. Nothing was changed")
+		}
 		return nil
 	}
 	if sessionOnly, _ := cmd.Flags().GetBool("user"); sessionOnly {

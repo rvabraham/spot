@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,7 +73,7 @@ func (o runSplitOptions) splitPlacement() (axis, side string, ratio float64, err
 }
 
 func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opts runSplitOptions) error {
-	node, err := opts.terminal.blockInput(command, opts.label)
+	node, err := t.terminalBlockInput(cmd, opts.terminal, command, opts.label)
 	if err != nil {
 		return err
 	}
@@ -100,66 +101,98 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 		return err
 	}
 	if opts.wait {
-		return t.createAndWaitTerminal(cmd, ids[0], method, raw, opts.json)
+		return t.createAndWaitForTerminal(cmd, ids[0], method, raw, opts.json, opts.terminal.host)
 	}
 	reply, err := t.callAPIMethod(cmd, "", method, raw)
 	if err != nil {
-		return err
+		return hostCreationError(opts.terminal.host, err)
 	}
-	return writeTerminalCreationResult(cmd, reply, opts.json)
+	return writeBlockCreationResult(cmd, reply, opts.json)
 }
 
-func (t *endpoint) createAndWaitTerminal(cmd *cobra.Command, sessionID, method string, raw json.RawMessage, asJSON bool) error {
+func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, method string, raw json.RawMessage, asJSON bool, host string) error {
 	ctx := cmd.Context()
 	open, cancel := context.WithTimeout(ctx, t.timeout)
-	client, err := t.openControl(open)
+	client, err := t.connect(open)
 	cancel()
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	call := t.waitCall(ctx, client)
-	if err := call("session.attach", map[string]string{"session_id": sessionID}, nil); err != nil {
+	request := func(method string, raw json.RawMessage) (json.RawMessage, error) {
+		return requestWithTimeout(ctx, t.timeout, method, func(ctx context.Context) (json.RawMessage, error) {
+			return client.Call(ctx, method, raw)
+		})
+	}
+	call := func(method string, input any, output any) error {
+		data, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		reply, err := request(method, data)
+		if err != nil || output == nil {
+			return err
+		}
+		return json.Unmarshal(reply, output)
+	}
+	if err := call("session.attach_all", map[string]string{"event_scope": "session"}, nil); err != nil {
 		return err
 	}
-	var reply json.RawMessage
-	if err := call(method, raw, &reply); err != nil {
-		return err
+	reply, err := request(method, raw)
+	if err != nil {
+		return hostCreationError(host, err)
 	}
-	if err := writeTerminalCreationResult(cmd, reply, asJSON); err != nil {
-		return err
-	}
-	var result struct {
-		Blocks []string `json:"block_ids"`
-	}
-	if err := json.Unmarshal(reply, &result); err != nil {
-		return err
-	}
-	if len(result.Blocks) != 1 {
-		return errors.New("expected one new terminal block")
-	}
-	_, code, err := waitForTerminalBlock(ctx, client, call, targetCandidate{Kind: "block", Session: sessionID, Block: result.Blocks[0]})
+	id, err := createdTerminalID(reply)
 	if err != nil {
 		return err
 	}
-	return waitExitError(code)
-}
-
-// ? Frame metadata in JSON is the fixture's creation result.
-func writeTerminalCreationResult(cmd *cobra.Command, raw json.RawMessage, asJSON bool) error {
 	if asJSON {
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), string(raw))
+		var formatted bytes.Buffer
+		if err := json.Indent(&formatted, reply, "", "  "); err != nil {
+			return err
+		}
+		reply = formatted.Bytes()
+	}
+	if err := writeBlockCreationResult(cmd, reply, asJSON); err != nil {
 		return err
 	}
+	payload, code, err := waitForTerminalBlock(ctx, client, call, targetCandidate{Kind: "block", Session: sessionID, Block: id})
+	if err != nil || code == 0 {
+		return err
+	}
+	var exit struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(payload, &exit)
+	if exit.Error == "" {
+		exit.Error = fmt.Sprintf("exit status %d", code)
+	}
+	cmd.PrintErrf("Error: %s\n", exit.Error)
+	return &childExitError{status: code, err: errors.New(exit.Error)}
+}
+
+func createdTerminalID(raw json.RawMessage) (string, error) {
 	var response struct {
 		Blocks []string `json:"block_ids"`
 	}
 	if err := json.Unmarshal(raw, &response); err != nil {
-		return err
+		return "", err
 	}
 	if len(response.Blocks) != 1 {
-		return errors.New("expected one new terminal block")
+		return "", errors.New("expected one new terminal block")
 	}
-	_, err := fmt.Fprintln(cmd.OutOrStdout(), response.Blocks[0])
+	return response.Blocks[0], nil
+}
+
+func writeBlockCreationResult(cmd *cobra.Command, raw json.RawMessage, asJSON bool) error {
+	if asJSON {
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), string(raw))
+		return err
+	}
+	id, err := createdTerminalID(raw)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), id)
 	return err
 }

@@ -23,7 +23,7 @@ func (t *endpoint) newWindowNewCommand() *cobra.Command {
 
 func (t *endpoint) newTerminalWindow(cmd *cobra.Command, options terminalOptions, session string, positional, command []string, focus, asJSON bool) error {
 	// ? The fixture creates a layout but does not wait for the terminal child.
-	node, err := options.blockInput(command, "")
+	node, err := t.terminalBlockInput(cmd, options, command, "")
 	if err != nil {
 		return err
 	}
@@ -35,5 +35,5 @@ func (t *endpoint) newTerminalWindow(cmd *cobra.Command, options terminalOptions
 	if len(positional) != 0 {
 		payload["window_label"] = positional[0]
 	}
-	return t.writeCreation(cmd, "session.new_window", payload, "window_id", asJSON)
+	return hostCreationError(options.host, t.writeCreation(cmd, "session.new_window", payload, "window_id", asJSON))
 }

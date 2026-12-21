@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -59,13 +61,25 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 	defer cancel()
+	managed := systemdOwnsSocket(ctx, local.Address)
 	payload := json.RawMessage(`{}`)
 	if ifIdle {
 		payload = json.RawMessage(`{"if_idle":true}`)
 	}
-	_, err = control.CallLocalAttached(ctx, local, "", "server.stop", payload)
+	stopped := true
+	if managed {
+		pid, err := systemdMainPID(ctx)
+		if err != nil {
+			return err
+		}
+		stopped = pid != 0
+	}
+	if stopped {
+		_, err = control.CallLocalAttached(ctx, local, "", "server.stop", payload)
+		stopped = err == nil
+	}
 	if discard && (err == nil || missingServerSocket(err)) {
-		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, local, stateDir, err == nil))
+		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, local, stateDir, stopped, managed))
 	}
 	if err == nil {
 		if runtime.GOOS == "darwin" {
@@ -76,7 +90,20 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "Spot server stopped.")
 			return err
 		}
-		return withExitStatus(1, waitServerStopped(ctx, local))
+		if stopped {
+			if err := waitServerStopped(ctx, local, managed); err != nil {
+				return withExitStatus(1, err)
+			}
+		}
+		if managed {
+			message := "No Spot server was running"
+			if stopped {
+				message = "Spot server stopped."
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), message)
+			return err
+		}
+		return nil
 	}
 	if runtime.GOOS == "darwin" && missingServerSocket(err) {
 		err = fmt.Errorf("spot server is not running\n%w", err)
@@ -89,15 +116,42 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 }
 
 func waitMacOSServerStopped(ctx context.Context, endpoint localendpoint.Endpoint) error {
-	if err := waitServerStopped(ctx, endpoint); err != nil {
+	if err := waitServerStopped(ctx, endpoint, false); err != nil {
 		return err
 	}
 	return removeStoppedLaunchdServer(ctx, endpoint.String())
 }
 
-func waitServerStopped(ctx context.Context, endpoint localendpoint.Endpoint) error {
+func systemdOwnsSocket(ctx context.Context, socket string) bool {
+	root := os.Getenv("XDG_RUNTIME_DIR")
+	return runtime.GOOS == "linux" && filepath.IsAbs(root) &&
+		socket == filepath.Join(root, "spot", "server.sock") &&
+		exec.CommandContext(ctx, "systemctl", "--user", "is-active", "--quiet", "spot.socket").Run() == nil
+}
+
+func systemdMainPID(ctx context.Context) (int, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=MainPID", "--value", "spot.service").Output()
+	if err != nil {
+		return 0, fmt.Errorf("query spot.service: %w", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || pid < 0 {
+		return 0, fmt.Errorf("invalid spot.service PID %q", strings.TrimSpace(string(out)))
+	}
+	return pid, nil
+}
+
+func waitServerStopped(ctx context.Context, endpoint localendpoint.Endpoint, managed bool) error {
 	for {
-		if endpoint.Network == "npipe" {
+		if managed {
+			pid, err := systemdMainPID(ctx)
+			if err != nil {
+				return err
+			}
+			if pid == 0 {
+				return nil
+			}
+		} else if endpoint.Network == "npipe" {
 			probe, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
 			conn, err := endpoint.Dial(probe)
 			cancel()
@@ -130,7 +184,13 @@ func missingServerSocket(err error) bool {
 }
 
 func (t *endpoint) serverStateDir(dir string) (string, error) {
-	// ? The fixture has no default state root; it requires explicit opt-in.
+	if dir == "" && t.isLinuxPersonalServer() {
+		var err error
+		dir, err = serverStateRoot("")
+		if err != nil {
+			return "", err
+		}
+	}
 	if !filepath.IsAbs(dir) {
 		return "", errors.New("server stop: --discard requires an explicit absolute --state-dir")
 	}
@@ -140,11 +200,13 @@ func (t *endpoint) serverStateDir(dir string) (string, error) {
 	return dir, nil
 }
 
-func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, endpoint localendpoint.Endpoint, stateDir string, stopped bool) error {
+func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, endpoint localendpoint.Endpoint, stateDir string, stopped, managed bool) error {
 	// ? The fixture uses the persistence lock and removes its JSON record,
 	// not the native snapshot directory guarded by the launcher.
 	if stopped {
-		wait := waitServerStopped
+		wait := func(ctx context.Context, endpoint localendpoint.Endpoint) error {
+			return waitServerStopped(ctx, endpoint, managed)
+		}
 		if runtime.GOOS == "darwin" {
 			wait = waitMacOSServerStopped
 		}
@@ -169,13 +231,15 @@ func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, 
 		}
 	}
 	defer state.Close()
-	conn, err := endpoint.Dial(ctx)
-	if err == nil {
-		_ = conn.Close()
-		return errors.New("a server started before the saved sessions could be deleted, so nothing was deleted. Run spot server stop --discard again")
-	}
-	if !missingServerSocket(err) && !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
-		return err
+	if !managed {
+		conn, err := endpoint.Dial(ctx)
+		if err == nil {
+			_ = conn.Close()
+			return errors.New("a server started before the saved sessions could be deleted, so nothing was deleted. Run spot server stop --discard again")
+		}
+		if !missingServerSocket(err) && !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
+			return err
+		}
 	}
 	deleted, err := state.Discard()
 	if err != nil {

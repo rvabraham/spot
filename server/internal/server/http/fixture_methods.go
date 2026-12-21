@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/user"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/rvabraham/spot/server/blocks/terminal"
 	"github.com/rvabraham/spot/server/internal/buildversion"
 	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/loginbroker"
@@ -59,9 +61,16 @@ type fixturePrincipalKey struct{}
 // SetPeerPrincipal reports the Unix identity supplied by the listening socket.
 func SetPeerPrincipal(ctx context.Context, conn net.Conn) context.Context {
 	if uid, gid, pid, ok := unixPeer(conn); ok {
+		var address string
+		if runtime.GOOS == "linux" {
+			address = conn.RemoteAddr().String()
+			if address == "" {
+				address = "@"
+			}
+		}
 		return context.WithValue(ctx, fixturePrincipalKey{}, fixturePrincipal{
 			Kind: "peer", Transport: "unix", Display: fmt.Sprintf("uid %d", uid),
-			UID: &uid, GID: &gid, PID: &pid,
+			Remote: address, UID: &uid, GID: &gid, PID: &pid,
 		})
 	}
 	if sid, pid, ok := localendpoint.PipePeer(conn); ok {
@@ -235,6 +244,9 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 				status["log_path"] = path
 			}
 			status["you"] = principalFor(ctx)
+			if s.apiRevision == PreviewRevision {
+				status["terminal_snapshots"] = terminal.SnapshotsAvailable
+			}
 		}
 		return status, nil
 	})
@@ -242,9 +254,42 @@ func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 		// ? This fixture never starts a Tailscale node; disable is idempotent.
 		return map[string]any{"tailscale": disabledTailscale()}, nil
 	})
+	if s.apiRevision == PreviewRevision {
+		methods["server.tailscale.enable"] = decodeMethod(func(_ context.Context, in struct {
+			Hostname            string   `json:"hostname"`
+			AllowTailnetMembers bool     `json:"allow_tailnet_members"`
+			AuthKey             string   `json:"auth_key"`
+			AdvertiseTags       []string `json:"advertise_tags"`
+			ControlURL          string   `json:"control_url"`
+			Outbound            bool     `json:"outbound"`
+		}) (any, error) {
+			if in.ControlURL != "" {
+				u, err := url.Parse(in.ControlURL)
+				if err != nil {
+					return nil, previewError("bad_request", "constructing tailscale node: invalid tailscale control URL %q: %v", in.ControlURL, err)
+				}
+				if u.Scheme != "http" && u.Scheme != "https" {
+					return nil, previewError("bad_request", "constructing tailscale node: invalid tailscale control URL %q: scheme must be http or https", in.ControlURL)
+				}
+				if u.Hostname() == "" {
+					return nil, previewError("bad_request", "constructing tailscale node: invalid tailscale control URL %q: missing host", in.ControlURL)
+				}
+			}
+			return nil, previewError("not_supported", "embedded Tailscale is unavailable in this Spot build")
+		})
+		methods["server.tailscale.login"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
+			return nil, previewError("conflict", "enable Tailscale before requesting a sign-in link")
+		})
+		methods["server.tailscale.logout"] = methods["server.tailscale.disable"]
+		methods["server.tailscale.rename"] = decodeMethod(func(_ context.Context, _ struct {
+			Hostname string `json:"hostname"`
+		}) (any, error) {
+			return nil, previewError("conflict", "enable Tailscale before renaming it, or pass the hostname when enabling it")
+		})
+	}
 	methods["server.version"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
 		fallback := "fixture"
-		version := map[string]any{"platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": Revision}
+		version := map[string]any{"platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": s.apiRevision}
 		if build, ok := debug.ReadBuildInfo(); ok {
 			if build.Main.Version != "" && build.Main.Version != "(devel)" {
 				fallback = build.Main.Version
@@ -367,9 +412,9 @@ func (s *SessionControl) fixtureStatus() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
-		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": Revision,
+		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": s.apiRevision,
 		"rex_version": buildversion.Or("fixture"),
-		"config":      s.config.status(), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
+		"config":      s.config.status(s.apiRevision == PreviewRevision), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
 		"tailscale": disabledTailscale()}
 }
 

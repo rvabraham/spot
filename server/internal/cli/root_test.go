@@ -28,7 +28,7 @@ func TestAppRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version versionInfo
-	if err := json.Unmarshal(out.Bytes(), &version); err != nil || version.Revision != control.Revision {
+	if err := json.Unmarshal(out.Bytes(), &version); err != nil || version.Revision != control.PreviewRevision {
 		t.Fatalf("version: %s, error: %v", out.String(), err)
 	}
 }
@@ -421,6 +421,19 @@ func TestForegroundServerStop(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+	legacy, err := control.OpenUnixControl(ctx, socket, control.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	raw, err := legacy.Call(ctx, "server.version", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version versionInfo
+	if err := json.Unmarshal(raw, &version); err != nil || version.Revision != control.PreviewRevision {
+		t.Fatalf("legacy client server.version: %s: %v", raw, err)
 	}
 	if _, err := control.CallUnix(ctx, socket, "session.create", nil); err != nil {
 		t.Fatal(err)
@@ -914,6 +927,145 @@ func TestWaitTargetNotFound(t *testing.T) {
 	}
 }
 
+func TestWaitTimeoutOverUnix(t *testing.T) {
+	dir, err := os.MkdirTemp("", "spot-wait-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "server.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	store, h, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	server := &http.Server{Handler: h}
+	defer server.Close()
+	go server.Serve(listener)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := control.CallUnix(ctx, socket, "session.create", json.RawMessage(`{"label":"work"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	app := App{IO: IO{Stdout: &out, Stderr: &diagnostics}}
+	err = app.Run(ctx, "spot", []string{"-S", "unix://" + socket, "wait", "work", "--for", "80ms"})
+	if ExitStatus(err) != 1 || out.Len() != 0 || diagnostics.String() != "Error: wait timed out after 80ms: context deadline exceeded\n" {
+		t.Fatalf("wait: %q %q %v", out.String(), diagnostics.String(), err)
+	}
+}
+
+func TestRunAndSplitWait(t *testing.T) {
+	store, h, err := control.NewSessionControl(func(*http.Request) bool { return true }, control.TerminalCreator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run := func(args ...string) (string, string, error) {
+		var out, diagnostics bytes.Buffer
+		app := App{IO: IO{Stdout: &out, Stderr: &diagnostics}}
+		err := app.Run(ctx, "spot", append([]string{"-S", srv.URL}, args...))
+		return out.String(), diagnostics.String(), err
+	}
+	if _, _, err := run("new", "wait-test"); err != nil {
+		t.Fatal(err)
+	}
+	out, diagnostics, err := run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "sh", "-c", "exit 0")
+	if err != nil || !strings.HasPrefix(out, "block:") || diagnostics != "" {
+		t.Fatalf("run: %q %q %v", out, diagnostics, err)
+	}
+	out, diagnostics, err = run("split", "--wait", "--json", "--session", "wait-test", "--shell=none", "--", "sh", "-c", "sleep .05; exit 2")
+	var result struct {
+		Blocks []string `json:"block_ids"`
+	}
+	if ExitStatus(err) != 2 || diagnostics != "Error: exit status 2\n" || json.Unmarshal([]byte(out), &result) != nil || len(result.Blocks) != 1 {
+		t.Fatalf("split: %q %q %v", out, diagnostics, err)
+	}
+	out, diagnostics, err = run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "sh", "-c", "kill -TERM $$")
+	if ExitStatus(err) != 1 || diagnostics != "Error: signal: terminated\n" || !strings.HasPrefix(out, "block:") {
+		t.Fatalf("run with signal: %q %q %v", out, diagnostics, err)
+	}
+	out, _, err = run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "/nonexistent/spot-test-command")
+	if err == nil || out != "" {
+		t.Fatalf("failed creation: %q %v", out, err)
+	}
+}
+
+func TestRunWaitOnHost(t *testing.T) {
+	dir, err := os.MkdirTemp("", "spot-remote-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "guest.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	authorize := func(*http.Request) bool { return true }
+	guest, guestHandler, err := control.NewSessionControlRevision(authorize, control.PreviewRevision, control.TerminalCreator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guest.Close()
+	guestServer := &http.Server{Handler: guestHandler}
+	defer guestServer.Close()
+	go guestServer.Serve(listener)
+
+	local, handler, err := control.NewSessionControlRevision(authorize, control.PreviewRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run := func(args ...string) (string, string, error) {
+		var out, diagnostics bytes.Buffer
+		app := App{IO: IO{Stdout: &out, Stderr: &diagnostics}}
+		err := app.Run(ctx, "spot", append([]string{"-S", server.URL, "--autostart=false"}, args...))
+		return out.String(), diagnostics.String(), err
+	}
+	for _, args := range [][]string{
+		{"hosts", "add", "Guest", filepath.Join(dir, "missing.sock"), "unix://" + socket},
+		{"api", "call", "session.create", `{"label":"fixture"}`},
+	} {
+		if out, diagnostics, err := run(args...); err != nil {
+			t.Fatal(args, out, diagnostics, err)
+		}
+	}
+	for _, command := range []string{"printf remote > marker; exit 23", "exit 23"} {
+		out, diagnostics, err := run("run", "--wait", "--host", "Guest", "-s", "fixture", "--shell=none",
+			"--cwd", dir, "--", "/bin/sh", "-c", command)
+		if ExitStatus(err) != 23 || diagnostics != "Error: exit status 23\n" || !strings.HasPrefix(out, "block:") {
+			t.Fatalf("remote run: %q %q %v", out, diagnostics, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "marker")); err != nil || string(got) != "remote" {
+		t.Fatalf("marker: %q %v", got, err)
+	}
+	var listing struct {
+		Sessions []struct {
+			Label string `json:"label"`
+		} `json:"sessions"`
+	}
+	raw, err := control.CallUnix(ctx, socket, "session.list", nil)
+	if err != nil || json.Unmarshal(raw, &listing) != nil || len(listing.Sessions) != 1 || listing.Sessions[0].Label != "fixture (remote)" {
+		t.Fatalf("remote session: %s %v", raw, err)
+	}
+}
+
 func TestWaitChildExitStatus(t *testing.T) {
 	for _, c := range []struct {
 		payload string
@@ -958,15 +1110,18 @@ func TestHostCommandsOverFixture(t *testing.T) {
 	if direct := run("hosts", "--json"); direct != raw {
 		t.Fatal(direct, raw)
 	}
-	var items []hostRecord
-	if err := json.Unmarshal([]byte(raw), &items); err != nil || len(items) != 1 || items[0].field("icon") != "star" {
+	var listed hostsListOutput
+	if err := json.Unmarshal([]byte(raw), &listed); err != nil || len(listed.Hosts) != 1 ||
+		listed.Hosts[0].Host.field("icon") != "star" || listed.Hosts[0].From != "home" || listed.Hosts[0].Held ||
+		!listed.Home.Reached || listed.Home.Endpoint != srv.URL || listed.Warnings == nil {
 		t.Fatal(raw, err)
 	}
-	id := items[0].field("id")
+	id := listed.Hosts[0].Host.field("id")
 	run("hosts", "edit", "lab", "--label", "Studio", "--endpoint", "https://studio.example", "--icon=")
 	raw = run("hosts", "list", "--json")
-	items = nil
-	if err := json.Unmarshal([]byte(raw), &items); err != nil || len(items) != 1 || items[0].field("id") != id || items[0].field("label") != "Studio" || items[0]["icon"] != nil || !strings.Contains(raw, "https://studio.example") {
+	listed = hostsListOutput{}
+	if err := json.Unmarshal([]byte(raw), &listed); err != nil || len(listed.Hosts) != 1 || listed.Hosts[0].Host.field("id") != id ||
+		listed.Hosts[0].Host.field("label") != "Studio" || listed.Hosts[0].Host["icon"] != nil || !strings.Contains(raw, "https://studio.example") {
 		t.Fatal(raw, err)
 	}
 	run("hosts", "edit", "studio", "--endpoint", srv.URL)
@@ -982,7 +1137,8 @@ func TestHostCommandsOverFixture(t *testing.T) {
 		t.Fatal(report)
 	}
 	run("hosts", "remove", "studio")
-	if raw := run("hosts", "list", "--json"); raw != "[]\n" {
+	listed = hostsListOutput{}
+	if raw := run("hosts", "list", "--json"); json.Unmarshal([]byte(raw), &listed) != nil || listed.Hosts == nil || len(listed.Hosts) != 0 {
 		t.Fatal(raw)
 	}
 	socket := filepath.Join(t.TempDir(), "spot.sock")
@@ -1046,6 +1202,17 @@ func TestForwardListAndCloseOverFixture(t *testing.T) {
 	}
 	if out, warnings, err := run("ls", "--short=false"); err != nil || !strings.Contains(out, "127.0.0.1:8080") || !strings.Contains(out, "away") || !strings.Contains(warnings, "1 forward has no client") {
 		t.Fatalf("list: %s, %s, %v", out, warnings, err)
+	}
+	var aliasOut bytes.Buffer
+	alias := NewRoot()
+	alias.SetOut(&aliasOut)
+	alias.SetErr(io.Discard)
+	alias.SetArgs([]string{"-S", srv.URL, "fwd", "list", "--json"})
+	var result struct {
+		Forwards []forwardListRow `json:"forwards"`
+	}
+	if err := alias.Execute(); err != nil || json.Unmarshal(aliasOut.Bytes(), &result) != nil || len(result.Forwards) != 2 {
+		t.Fatalf("fwd list: %q, %v", aliasOut.String(), err)
 	}
 	if _, _, err := run("close", "orphan", "shell"); ExitStatus(err) != 3 || len(closed) != 0 {
 		t.Fatalf("invalid selection: %v, %d closed", err, len(closed))
@@ -2092,10 +2259,10 @@ func TestVersionCommand(t *testing.T) {
 		}
 		if asJSON {
 			var info versionInfo
-			if err := json.Unmarshal(output.Bytes(), &info); err != nil || info.Platform == "" || info.Revision != control.Revision || info.MinRevision != 0 {
+			if err := json.Unmarshal(output.Bytes(), &info); err != nil || info.Platform == "" || info.Revision != control.PreviewRevision || info.MinRevision != 0 {
 				t.Fatalf("unexpected version: %q (%v)", output.String(), err)
 			}
-		} else if !strings.Contains(output.String(), "api: revision 31 (supports 0 to 31)") {
+		} else if !strings.Contains(output.String(), "api: revision 57 (supports 0 to 57)") {
 			t.Fatalf("unexpected version: %q", output.String())
 		}
 	}

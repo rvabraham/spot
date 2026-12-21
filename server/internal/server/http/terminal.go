@@ -98,8 +98,15 @@ func (w *terminalWraps) appendOutput(output, chunk []byte) []byte {
 		w.soft = keep
 	}
 	output = append(output, chunk...)
-	for w.scanned < len(output) && utf8.FullRune(output[w.scanned:]) {
-		r, size := utf8.DecodeRune(output[w.scanned:])
+	for w.scanned < len(output) {
+		r, size := rune(output[w.scanned]), 1
+		if r >= utf8.RuneSelf {
+			pending := output[w.scanned:]
+			if !utf8.FullRune(pending) {
+				break
+			}
+			r, size = utf8.DecodeRune(pending)
+		}
 		switch r {
 		case '\r', '\n':
 			w.column = 0
@@ -108,7 +115,13 @@ func (w *terminalWraps) appendOutput(output, chunk []byte) []byte {
 		case '\t':
 			w.column = min(w.columns, (w.column/8+1)*8)
 		default:
-			if width := runewidth.RuneWidth(r); width > 0 {
+			width := 0
+			if r >= utf8.RuneSelf {
+				width = runewidth.RuneWidth(r)
+			} else if r >= ' ' && r < 0x7f {
+				width = 1
+			}
+			if width > 0 {
 				if w.column != 0 && w.column+width > w.columns {
 					w.soft = append(w.soft, w.scanned)
 					w.column = 0
@@ -636,6 +649,10 @@ func (b *terminalBlock) CallAPI(ctx context.Context, method string, args json.Ra
 		return b.desired.Reply(b.wraps.columns, b.wraps.rows, b.cellWidth, b.cellHeight, b.resizeOwner()), nil
 	case "process":
 		return b.process(ctx), nil
+	case "input":
+		return b.writeBatch(args)
+	case "drop":
+		return b.drop(args)
 	case "write":
 		reply, err := terminal.WriteAPI(b.pty, args)
 		if err == nil {
@@ -656,10 +673,60 @@ func (b *terminalBlock) CallAPI(ctx context.Context, method string, args json.Ra
 			return nil, err
 		}
 		return in.Capture(&b.results, b.emulator.Format, func(unwrap bool) []byte {
-			return b.wraps.capture(b.output, unwrap)
+			text := b.wraps.capture(b.output, unwrap)
+			if scope, _ := ctx.Value(connectionKey{}).(*connectionScope); scope != nil &&
+				scope.apiRevision >= PreviewRevision && (in.Format == "" || in.Format == "text") {
+				text = bytes.TrimRight(text, "\n")
+			}
+			return text
 		}, b.theme)
 	}
 	return nil, &session.MethodNotFoundError{Method: method}
+}
+
+func (b *terminalBlock) writeBatch(args json.RawMessage) (any, error) {
+	var request struct {
+		Parts json.RawMessage `json:"parts"`
+	}
+	if err := netapi.DecodeArgs(args, &request); err != nil {
+		return nil, err
+	}
+	if len(request.Parts) == 0 {
+		return nil, &netapi.CodeError{Code: "bad_request", Err: fmt.Errorf("validating input: validating root: required: missing properties: [\"parts\"]")}
+	}
+	var parts []terminal.InputPart
+	decoder := json.NewDecoder(bytes.NewReader(request.Parts))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&parts); err != nil {
+		return nil, &netapi.InvalidRequestError{Err: err}
+	}
+	encoded, err := func() (string, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.closed {
+			return "", session.ErrBlockNotFound
+		}
+		text, err := terminal.EncodeInput(parts, b.emulator.Mode(2004), b.emulator.EncodeKey)
+		if err != nil {
+			return "", &netapi.CodeError{Code: "bad_request", Err: fmt.Errorf("invalid input: %w", err)}
+		}
+		if text != "" {
+			if err := b.outputMux().Wake(); err != nil {
+				return "", err
+			}
+			b.emulator.ClearSelection()
+		}
+		return text, nil
+	}()
+	if err != nil {
+		return nil, err
+	}
+	if encoded != "" {
+		b.inputActivity.Note()
+		b.ports.NoteActivity()
+		defer b.scheduleForeground()
+	}
+	return (terminal.WriteReq{Data: encoded}).WriteToTerminal(b.pty)
 }
 
 func (b *terminalBlock) process(ctx context.Context) terminal.ProcessResponse {

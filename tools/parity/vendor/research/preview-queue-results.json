@@ -1,0 +1,52 @@
+{
+  "results": {
+    "12b14975363d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex send [TEXT]",
+      "variant": "--submit"
+    },
+    "48e9878d8f40": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex block send [TEXT]",
+      "variant": "--submit"
+    },
+    "ca65c97ef2b1": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server device-policy",
+      "variant": null
+    },
+    "003b31a56c9d": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server device-policy",
+      "variant": "--json"
+    },
+    "2c7163934aac": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex forward close [FORWARD...]",
+      "variant": "--orphaned"
+    },
+    "941394866cbe": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex server run",
+      "variant": "--exit-empty"
+    },
+    "fd0c567c7fc4": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo setup",
+      "variant": null
+    },
+    "5b5f4750596a": {
+      "section": "CLI",
+      "status": "pass",
+      "item": "rex terminfo setup",
+      "variant": "--json"
+    }
+  }
+}

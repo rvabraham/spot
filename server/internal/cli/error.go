@@ -80,3 +80,8 @@ func (e *executionError) ExitStatus() int { return ExitStatus(e.err) }
 func commandUnavailable(cmd *cobra.Command) error {
 	return fmt.Errorf("command %q is not implemented", cmd.CommandPath())
 }
+
+func commandUsageError(cmd *cobra.Command, err error) error {
+	fmt.Fprintf(cmd.ErrOrStderr(), "Error: %v\n\nUsage:\n  %s\n\nRun %q for more information.\n", err, cmd.UseLine(), cmd.CommandPath()+" --help")
+	return withExitStatus(2, err)
+}
