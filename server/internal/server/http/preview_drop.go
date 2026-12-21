@@ -126,13 +126,14 @@ func (item blockDropItem) localPath() (string, os.FileInfo) {
 	return path, info
 }
 
-func (b *terminalBlock) drop(args json.RawMessage) (any, error) {
+func (b *terminalBlock) drop(ctx context.Context, args json.RawMessage) (any, error) {
 	in, err := decodeDrop(args)
 	if err != nil {
 		return nil, err
 	}
 	paths := make([]string, 0, len(in.Items))
-	for _, item := range in.Items {
+	var pending []pendingDrop
+	for i, item := range in.Items {
 		if item.Kind != "file" && item.Kind != "directory" {
 			return nil, previewError("refused", "an item is not a file or folder, and a terminal only takes files and folders")
 		}
@@ -141,7 +142,8 @@ func (b *terminalBlock) drop(args json.RawMessage) (any, error) {
 			if item.Name == "" {
 				return nil, previewError("refused", "a file has no name, so the terminal can't save a copy of it")
 			}
-			return nil, previewError("not_supported", "transferring dropped items is unavailable in this Spot build")
+			pending = append(pending, pendingDrop{i, item})
+			continue
 		}
 		paths = append(paths, "'"+strings.ReplaceAll(path, "'", "'\"'\"'")+"'")
 	}
@@ -154,10 +156,10 @@ func (b *terminalBlock) drop(args json.RawMessage) (any, error) {
 			return nil, err
 		}
 	}
-	return struct{}{}, nil
+	return registerDropUploads(ctx, pending, b.receiveDrop)
 }
 
-func (b *filesystemBlock) drop(args json.RawMessage) (any, error) {
+func (b *filesystemBlock) drop(ctx context.Context, args json.RawMessage) (any, error) {
 	in, err := decodeDrop(args)
 	if err != nil {
 		return nil, err
@@ -170,13 +172,18 @@ func (b *filesystemBlock) drop(args json.RawMessage) (any, error) {
 		info     os.FileInfo
 	}
 	var copies []copyFile
-	for _, item := range in.Items {
+	var pending []pendingDrop
+	for i, item := range in.Items {
 		if item.Kind != "file" && item.Kind != "directory" {
 			return nil, previewError("refused", "the file browser takes only files and folders")
 		}
 		path, info := item.localPath()
 		if path == "" {
-			return nil, previewError("not_supported", "transferring dropped items is unavailable in this Spot build")
+			if item.Name == "" {
+				return nil, previewError("refused", "cannot copy : the dropped file has no name")
+			}
+			pending = append(pending, pendingDrop{i, item})
+			continue
 		}
 		name := item.Name
 		if info.IsDir() {
@@ -205,7 +212,7 @@ func (b *filesystemBlock) drop(args json.RawMessage) (any, error) {
 			return nil, err
 		}
 	}
-	return struct{}{}, nil
+	return registerDropUploads(ctx, pending, b.receiveDrop)
 }
 
 func copyDroppedFile(from, to string, checked os.FileInfo) error {

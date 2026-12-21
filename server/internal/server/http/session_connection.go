@@ -33,6 +33,7 @@ type connectionScope struct {
 	script        *lualib.Runtime
 	config        *configState
 	undo          sessionapi.CloseHistory
+	dropRefs      map[string]dropDataRef
 }
 
 type connectionKey struct{}

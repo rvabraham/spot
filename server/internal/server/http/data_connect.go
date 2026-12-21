@@ -41,6 +41,13 @@ func (scope *connectionScope) issueBlockData(sess *session.Session, block apityp
 	default:
 		return fileTicketResult{}, errors.New("not_supported: unknown data subprotocol")
 	}
+	if entry, ok := scope.dropRefs[ref]; ok {
+		if entry.block != block || entry.session != sess.ID() {
+			return fileTicketResult{}, errors.New("not_supported: unknown block data ref")
+		}
+		delete(scope.dropRefs, ref)
+		return scope.issueDropData(entry)
+	}
 	if err := sess.HasBlockData(block); err != nil {
 		return fileTicketResult{}, err
 	}

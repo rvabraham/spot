@@ -507,10 +507,10 @@ func (b *filesystemBlock) CallAPI(ctx context.Context, method string, args json.
 		return decodeMethod(func(_ context.Context, in struct {
 			At *blockDropPoint `json:"at"`
 		}) (any, error) {
-			return struct{}{}, in.At.validate()
+			return b.drag(ctx, in.At)
 		})(ctx, args)
 	case "drop":
-		return b.drop(args)
+		return b.drop(ctx, args)
 	case "upload_begin":
 		return decodeMethod(func(_ context.Context, req filesystem.UploadBeginReq) (any, error) {
 			id, path, err := b.BeginUpload(b.cwd, req, fileTicketTTL)

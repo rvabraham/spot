@@ -170,6 +170,9 @@ func callBlockMethod(ctx context.Context, sess *session.Session, id apitypes.Blo
 	if arg := bytes.TrimSpace(args); len(arg) > 0 && arg[0] != '{' {
 		return nil, errors.New("bad_request: args must be an object")
 	}
+	if method == "drag" || method == "drop" {
+		ctx = context.WithValue(ctx, dropTargetKey{}, dropTarget{sess, id})
+	}
 	return sess.CallBlockAPI(ctx, id, creator, method, args)
 }
 

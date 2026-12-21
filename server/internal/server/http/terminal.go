@@ -652,7 +652,7 @@ func (b *terminalBlock) CallAPI(ctx context.Context, method string, args json.Ra
 	case "input":
 		return b.writeBatch(args)
 	case "drop":
-		return b.drop(args)
+		return b.drop(ctx, args)
 	case "write":
 		reply, err := terminal.WriteAPI(b.pty, args)
 		if err == nil {

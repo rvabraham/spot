@@ -15,6 +15,7 @@ import (
 )
 
 const remoteTerminalCreator = "com.superlogical.terminal"
+const remoteFilesystemCreator = "com.superlogical.fs"
 const remoteRequestTimeout = 5 * time.Second
 
 type remoteSessionKey struct {
@@ -49,7 +50,12 @@ func remoteCall(ctx context.Context, client *ControlClient, method string, input
 }
 
 func (s *SessionControl) createRemoteBlock(ctx context.Context, sess *session.Session, spec sessionapi.BlockSpec) (*session.Block, error) {
-	if spec.Flavor != remoteTerminalCreator+".shell" {
+	creator := remoteTerminalCreator
+	switch spec.Flavor {
+	case remoteTerminalCreator + ".shell":
+	case remoteFilesystemCreator + ".browser":
+		creator = remoteFilesystemCreator
+	default:
 		return nil, errors.New("the host has not been reached")
 	}
 	s.hosts.mu.Lock()
@@ -74,7 +80,7 @@ func (s *SessionControl) createRemoteBlock(ctx context.Context, sess *session.Se
 			cancel()
 			continue
 		}
-		block, err := s.registerRemoteTerminal(attempt, sess, spec, socket, hostID, client)
+		block, err := s.registerRemoteBlock(attempt, sess, spec, creator, socket, hostID, client)
 		cancel()
 		return block, err
 	}
@@ -169,9 +175,9 @@ func (r *remoteSessions) release(key remoteSessionKey) {
 	_, _ = CallUnix(ctx, key.socket, "session.destroy", data)
 }
 
-func (s *SessionControl) registerRemoteTerminal(ctx context.Context, sess *session.Session, spec sessionapi.BlockSpec, socket, hostID string, client *ControlClient) (*session.Block, error) {
+func (s *SessionControl) registerRemoteBlock(ctx context.Context, sess *session.Session, spec sessionapi.BlockSpec, creator, socket, hostID string, client *ControlClient) (*session.Block, error) {
 	key := remoteSessionKey{sess, socket, hostID}
-	record := session.BlockRecord{BlockID: apitypes.NewBlockID(), CreatorName: remoteTerminalCreator, Flavor: spec.Flavor,
+	record := session.BlockRecord{BlockID: apitypes.NewBlockID(), CreatorName: creator, Flavor: spec.Flavor,
 		Label: spec.Label, Host: spec.Host, HostID: hostID, Options: spec.Options}
 	var proxy *remoteTerminal
 	block, err := sess.RegisterRemoteBlock(ctx, record, func(blockCtx context.Context, _ session.BlockRecord) (session.BlockImplementation, error) {
@@ -230,11 +236,15 @@ func (b *remoteTerminal) call(ctx context.Context, method string, input any) (js
 }
 
 func (b *remoteTerminal) CallAPI(ctx context.Context, method string, args json.RawMessage) (any, error) {
-	return b.call(ctx, "block.method", struct {
+	input := struct {
 		blockTarget
 		Method string          `json:"method"`
 		Args   json.RawMessage `json:"args,omitempty"`
-	}{b.target, method, args})
+	}{b.target, method, args}
+	if method == "drag" || method == "drop" {
+		return b.callDrop(ctx, method, input)
+	}
+	return b.call(ctx, "block.method", input)
 }
 
 func (b *remoteTerminal) BlockInput(ctx context.Context, kind string, payload json.RawMessage) error {
