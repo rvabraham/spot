@@ -19,7 +19,7 @@ final class UnixWebSocket {
     private var offset = 0
     private static let frameLimit = 64 << 20
 
-    init(path: String, route: String, subprotocol: String) throws {
+    init(path: String, route: String, subprotocol: String, expectedPeerPID: pid_t? = nil) throws {
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Self.systemError("socket") }
         do {
@@ -40,6 +40,14 @@ final class UnixWebSocket {
                 }
             }
             guard connected == 0 else { throw Self.systemError("connect") }
+            if let expectedPeerPID {
+                var peer: pid_t = 0
+                var length = socklen_t(MemoryLayout<pid_t>.size)
+                guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &length) == 0,
+                      length == MemoryLayout<pid_t>.size, peer == expectedPeerPID else {
+                    throw SpotError.message("Unix socket peer is not the launched Spot server")
+                }
+            }
             try upgrade(route: route, subprotocol: subprotocol)
         } catch {
             Darwin.close(fd)
