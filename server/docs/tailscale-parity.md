@@ -8,6 +8,7 @@ Tested Linux amd64 archives from the [official installer](https://www.superlogic
 | --- | --- | --- | --- |
 | Stable | 1.0.1 (API 31) | `fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0` | tsnet in `rex` |
 | Preview | 1.1.0-preview.1 (API 57) | `02a71f8d80f447056db11c4e078819b9c95f2077` | `rex-net-tailscale` and `rex-net-pair` helpers beside `rex` |
+| Snapshot | 1.1.0-snapshot.3555 (API 57) | `93207f86c449aad5287accf808781c9aa19e989a` | Separate helpers |
 
 The [changelog](https://www.superlogical.com/rex/changelog) says that when a preview helper is absent, its feature is disabled. `go version -m` reports Tailscale `v1.106.4` in the preview helper; `strings` finds `TS_AUTHKEY` there and in stable, but that does not establish that environment enrollment is supported by the CLI. The user-facing reference is [Remote Access](https://www.superlogical.com/rex/docs/linux/remote-access.md), the [CLI reference](https://www.superlogical.com/rex/docs/reference/cli.md), the [release announcement](https://www.superlogical.com/updates/rex-available-to-everyone), and [Device Policy](https://www.superlogical.com/rex/docs/server/device-policy.md).
 
@@ -41,3 +42,19 @@ The [device policy](https://www.superlogical.com/rex/docs/server/device-policy.m
 Tailscale's public signup screen offered Google, Microsoft, GitHub, Apple and OIDC, with no standalone passkey signup. [Tailscale's passkey documentation](https://tailscale.com/docs/integrations/identity/passkeys) requires an existing tailnet invitation for a new passkey identity. GitHub's create-account path stopped at **Verification Required**, citing unusual device/network activity. No account or personal identity was used. The screenshot is outside the repository at `~/.local/share/rex-parity/lab/github-verification.png`.
 
 Headscale v0.29.8 ran locally at `127.0.0.1:18644` (`/health` returned `{"status":"pass"}`). Both Rex builds enrolled distinct nodes using separate one-time keys. After enrollment both reported that the control server did not issue HTTPS certificates, disabled the listener, and left the local server running. That result did not exercise successful HTTPS, a second-node Rex connection, or a tailnet QR scan. The diagnostic recommends `dns.certificates` and `dns.challenge.provider`; the upstream v0.29.8 example does not provide those settings.
+
+## Spot comparison
+
+| Command or flow | Rex on Linux | Spot on the same lab |
+| --- | --- | --- |
+| `on`, enrollment | Enrolled in Headscale, then disabled the HTTPS listener because the server did not offer certificate domains. | Same result. Headscale listed the Spot node after enrollment with a one-time key read from stdin. Both implementations used the same custom-server suffix and mode `0600` files. |
+| `off` | Idempotent; preserves enrollment. | Disabled status observed. Re-enabling on the same control URL reused the saved enrollment. |
+| `login` | Returned a Headscale registration URL when ready. | Reached `needs_login` and returned a URL on retry with a fresh state directory. |
+| `rename` | Accepts a valid name while active. | Accepted a valid name while awaiting login. Enrolled DNS rename was not verified. |
+| `logout` | Returns disabled. | Returned disabled from the interactive login state. Logout of a fully serving node was not verified. |
+| `server tailscale pair`, second-node HTTPS | Pairing needs HTTPS; Headscale did not offer it. | Sign-in-required error verified; QR and URL rendering covered with fixture status. Live QR scanning, HTTPS and second-node API access were not verified. |
+| Account-free device pairing | Snapshot matched the six-digit codes on two Rex instances; confirmation registered one device and the client reached the server by host label. | Not implemented: this requires a separate pairing transport, not the embedded tailnet listener. |
+| Device policy | Refused `on` with `allow_tailscale: false`. Device approval and Tailnet Lock not exercised. | Refused `on` and stopped an active node after the same restriction was installed. Approval status projection is covered by a unit test, not a hosted approval flow. Minimum-version and account-free pairing policy are not wired. |
+| WebSocket origins | Same-origin and configured-origin upgrades returned `101`; an unlisted origin returned `403` on both control and data. | Same results. Removing the allowed origin with Spot device policy returned `403` for new connections; an established control connection closing on revocation is covered by a unit test. |
+
+The live Spot commands used an explicit `-S unix://...` endpoint. A Tailscale mutation through the anonymous loopback listener returned `forbidden: method requires a local socket`. The Spot development toolchain is Go 1.27.4 for the embedded `tailscale.com v1.106.7` dependency. The comparison does not establish exact text parity for every command and error.
