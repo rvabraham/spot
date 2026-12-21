@@ -106,7 +106,7 @@ struct ServerVersions {
 
     func stageBundled() throws -> String {
         let metadata = try Self.verify(bundledHelper, matching: bundledHelper)
-        return try stage(bundledHelper, key: "bundled-" + metadata.build, metadata: metadata)
+        return try stage(bundledHelper, key: metadata.bundledKey, metadata: metadata)
     }
 
     fileprivate func stageDownloaded(archive: URL, catalog: ServerHelperCatalog) throws -> String {
@@ -190,7 +190,9 @@ struct ServerVersions {
             }
             return metadata
         }
-        return try Self.verify(helper, matching: bundledHelper)
+        let metadata = try Self.verify(helper, matching: bundledHelper)
+        guard key == metadata.bundledKey else { throw SpotError.message("Untrusted Spot server") }
+        return metadata
     }
 
     private func stage(_ source: URL, key: String, metadata: Metadata) throws -> String {
@@ -223,6 +225,10 @@ struct ServerVersions {
         let hash: Data
         let minimumAPI: Int
         let maximumAPI: Int
+
+        var bundledKey: String {
+            "bundled-" + build + "-" + hash.map { String(format: "%02x", $0) }.joined()
+        }
     }
 
     private static func verify(_ helper: URL, matching reference: URL?) throws -> Metadata {
@@ -244,7 +250,7 @@ struct ServerVersions {
         if let reference, helper != reference {
             let trusted = try signingInfo(reference)
             guard team == trusted[kSecCodeInfoTeamIdentifier as String] as? String,
-                  team != nil || hash == trusted[kSecCodeInfoUnique as String] as? Data else {
+                  hash == trusted[kSecCodeInfoUnique as String] as? Data else {
                 throw SpotError.message("Untrusted Spot server")
             }
         }
