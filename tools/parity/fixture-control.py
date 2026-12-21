@@ -17,14 +17,24 @@ def redact_tickets(value):
     return value
 
 
+@contextlib.contextmanager
+def control_stream(fixture):
+    if hasattr(fixture, "control_stream"):
+        with fixture.control_stream() as stream:
+            yield stream
+        return
+    with socket.socket(socket.AF_UNIX) as stream:
+        stream.settimeout(getattr(fixture, "request_timeout", 2))
+        stream.connect(str(fixture.sock))
+        yield stream
+
+
 class Control:
     @contextlib.contextmanager
     def connect(self, fixture, *, origin=None, api_revision=31, hello_fields=None):
         self.sequence = 0
         self.pending = []
-        with socket.socket(socket.AF_UNIX) as self.sock:
-            self.sock.settimeout(getattr(fixture, "request_timeout", 2))
-            self.sock.connect(str(fixture.sock))
+        with control_stream(fixture) as self.sock:
             key = base64.b64encode(os.urandom(16)).decode()
             origin_header = f"Origin: {origin}\r\n" if origin else ""
             self.sock.sendall((
