@@ -225,6 +225,24 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testPaletteCopiesVersionAndActiveBlockToPasteboard() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let workspace = Workspace(bundle: try appBundle())
+        XCTAssertFalse(workspace.perform("pane.copy_id", pasteboard: pasteboard))
+        XCTAssertTrue(workspace.perform("client.version.copy", pasteboard: pasteboard))
+        XCTAssertTrue(try XCTUnwrap(pasteboard.string(forType: .string)).hasPrefix("Spot "))
+        workspace.start()
+        let deadline = Date().addingTimeInterval(8)
+        while workspace.activePane == nil, workspace.failure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let block = try XCTUnwrap(workspace.activePane?.id)
+        XCTAssertTrue(workspace.perform("pane.copy_id", pasteboard: pasteboard))
+        XCTAssertEqual(pasteboard.string(forType: .string), block)
+    }
+
+    @MainActor
     func testPaletteRenamesSessionTabAndPaneOnPrivateServer() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

@@ -60,7 +60,7 @@ extension Workspace {
             return currentSession != nil
         case "client.tab.rename":
             return tab != nil
-        case "pane.rename":
+        case "pane.rename", "pane.copy_id":
             return activePane != nil
         case "session.next", "session.previous":
             return sessions.count > 1
@@ -69,7 +69,7 @@ extension Workspace {
              "client.setting.interface.splits_focus.focus_follows_mouse",
              "client.setting.notifications.activity.tab_activity", "client.setting.notifications.activity.idle_in_activity":
             return openSettings != nil
-        case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add",
+        case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle", "client.host.add", "client.version.copy",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
              "client.window.fullscreen.toggle":
             return true
@@ -88,7 +88,7 @@ extension Workspace {
     }
 
     @discardableResult
-    func perform(_ action: String, chord: String? = nil) -> Bool {
+    func perform(_ action: String, chord: String? = nil, pasteboard: NSPasteboard = .general) -> Bool {
         guard supports(action, chord: chord) else { return false }
         switch action {
         case "client.sidebar.activity.toggle":
@@ -112,6 +112,14 @@ extension Workspace {
             if let tab { rename = .init(target: .tab(tab.id), label: tab.label) }
         case "pane.rename":
             if let activePane { rename = .init(target: .pane(activePane.id), label: activePane.label) }
+        case "pane.copy_id":
+            guard let id = activePane?.id else { return false }
+            return copyActionText(id, to: pasteboard)
+        case "client.version.copy":
+            let info = Bundle.main.infoDictionary ?? [:]
+            let version = info["CFBundleShortVersionString"] as? String ?? "development"
+            let build = info["CFBundleVersion"] as? String
+            return copyActionText(build.map { "Spot \(version) (\($0))" } ?? "Spot \(version)", to: pasteboard)
         case "session.next": cycleSession(1)
         case "session.previous": cycleSession(-1)
         case "client.palette.toggle": palette.toggle(); return true
@@ -166,4 +174,9 @@ extension Workspace {
         if palette { palette = false }
         return true
     }
+}
+
+private func copyActionText(_ text: String, to pasteboard: NSPasteboard) -> Bool {
+    pasteboard.clearContents()
+    return pasteboard.setString(text, forType: .string)
 }
