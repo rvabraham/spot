@@ -1,15 +1,30 @@
 name: Release artifacts
 
 on:
+  push:
+    branches: [devin/spot-infra]
+    paths:
+      - .github/workflows/release.yml
+      - packaging/build.py
+      - packaging/build-macos-ghostty.sh
+      - packaging/check-helper-catalog.sh
+      - packaging/pages.py
   workflow_dispatch:
     inputs:
       version:
         description: 'X.Y.Z, X.Y.Z-preview.N or X.Y.Z-snapshot.N'
         type: string
         required: true
+      dry_run:
+        description: Build and verify helper assets without attaching them to a release
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+
+env:
+  VERSION: ${{ inputs.version || '0.0.0-preview.1' }}
 
 jobs:
   test:
@@ -25,6 +40,7 @@ jobs:
       - run: python3 -m unittest discover -s packaging
 
   server:
+    if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
     strategy:
       fail-fast: false
       matrix:
@@ -51,8 +67,56 @@ jobs:
           path: dist/spot-*
           if-no-files-found: error
 
+  macos-helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: |
+          bash packaging/build-macos-ghostty.sh "$RUNNER_TEMP/ghostty"
+          python3 packaging/build.py macos-helper ${{ matrix.arch }} "$VERSION" dist "$RUNNER_TEMP/ghostty"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-helper-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  helper-catalog:
+    needs: macos-helper
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: macos-helper-*
+          path: dist/release
+          merge-multiple: true
+      - run: python3 packaging/build.py macos-helper-catalog-inputs dist/release
+      - run: bash packaging/check-helper-catalog.sh "$VERSION" dist/release dist/catalog
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helper-release-inputs
+          path: dist/release
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-fixture-catalog
+          path: dist/catalog
+          if-no-files-found: error
+
   assemble:
-    needs: [test, server]
+    needs: [test, server, helper-catalog]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +125,10 @@ jobs:
           pattern: spot-*
           path: dist/release
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: helper-release-inputs
+          path: dist/release
       - run: sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c libarchive-tools
       - run: |
           python3 packaging/build.py index "$VERSION" dist/release
@@ -84,3 +152,21 @@ jobs:
             dist/release
             dist/channel-*
           if-no-files-found: error
+
+  attach:
+    if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+    needs: assemble
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-and-channel-inputs
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh release view "v$VERSION" --json isDraft --jq '.isDraft')" = true
+          gh release upload "v$VERSION" dist/release/*

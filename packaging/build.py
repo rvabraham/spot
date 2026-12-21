@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -229,6 +230,80 @@ def channel_for(version):
     return version.partition("-")[2].partition(".")[0] or "stable"
 
 
+HELPER_BUNDLE = "Spot Server.app"
+HELPER_EXECUTABLE = Path("Contents/MacOS/spot")
+HELPER_LIBRARY = Path("Contents/Frameworks/libghostty-vt.1.dylib")
+HELPER_ARCHIVE = "spot-server-macos-{}.zip"
+HELPER_METADATA = "server-helper-release.json"
+
+
+def sign_helper(app):
+    run("codesign", "--force", "--sign", "-", app / HELPER_LIBRARY)
+    run("codesign", "--force", "--sign", "-", app)
+    run("codesign", "--verify", "--deep", "--strict", "--verbose", app)
+
+
+def macos_helper(args):
+    arch, version, output = args.arch, args.version, args.output.resolve()
+    if not VERSION.fullmatch(version):
+        raise SystemExit("invalid release version")
+    output.mkdir(parents=True, exist_ok=True)
+    prefix = args.ghostty_prefix.resolve()
+    with tempfile.TemporaryDirectory() as work:
+        app = Path(work) / HELPER_BUNDLE
+        binary, library = app / HELPER_EXECUTABLE, app / HELPER_LIBRARY
+        binary.parent.mkdir(parents=True)
+        library.parent.mkdir(parents=True)
+        shutil.copyfile(prefix / "lib" / library.name, library)
+        module = "github.com/rvabraham/spot/server/internal/buildversion"
+        run("go", "build", "-trimpath", "-tags", "ghostty", "-ldflags",
+            f"-s -w -X {module}.version={version} -linkmode external "
+            "-extldflags -Wl,-rpath,@executable_path/../Frameworks",
+            "-o", binary, "./cmd/spot", cwd=ROOT / "server",
+            env={**os.environ, "GOOS": "darwin", "GOARCH": arch, "CGO_ENABLED": "1",
+                 "PKG_CONFIG_PATH": str(prefix / "lib/pkgconfig")})
+        info = json.loads(subprocess.check_output([binary, "version", "--json"]))
+        if info["rex_version"] != version:
+            raise ValueError("helper version does not match the release")
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleIdentifier="com.rvabraham.spot.server", CFBundleName="Spot Server",
+            CFBundleExecutable="spot", CFBundlePackageType="APPL",
+            CFBundleVersion=version.replace("-preview.", ".").replace("-snapshot.", "."),
+            CFBundleShortVersionString=version,
+            SpotServerMinAPIRevision=max(1, info.get("api_min_revision", 0)),
+            SpotServerAPIRevision=info["api_revision"],
+        )))
+        sign_helper(app)
+        run("ditto", "-c", "-k", "--keepParent", app, output / HELPER_ARCHIVE.format(arch))
+
+
+def macos_helper_catalog_inputs(args):
+    output = args.output.resolve()
+    with tempfile.TemporaryDirectory() as work:
+        stage = Path(work)
+        apps = []
+        for arch in ("arm64", "amd64"):
+            unpacked = stage / arch
+            run("ditto", "-x", "-k", output / HELPER_ARCHIVE.format(arch), unpacked)
+            apps.append(unpacked / HELPER_BUNDLE)
+        plist = Path("Contents/Info.plist")
+        info = plistlib.loads((apps[0] / plist).read_bytes())
+        if info != plistlib.loads((apps[1] / plist).read_bytes()):
+            raise ValueError("macOS helpers disagree on bundle metadata")
+        app = stage / HELPER_BUNDLE
+        shutil.copytree(apps[0], app)
+        for name in (HELPER_EXECUTABLE, HELPER_LIBRARY):
+            run("lipo", "-create", *(src / name for src in apps), "-output", app / name)
+            run("lipo", "-verify_arch", "arm64", "x86_64", app / name)
+        sign_helper(app)
+        run(app / HELPER_EXECUTABLE, "version")
+        archive = output / HELPER_ARCHIVE.format("universal")
+        run("ditto", "-c", "-k", "--keepParent", app, archive)
+        metadata = dict(min_api_revision=info["SpotServerMinAPIRevision"],
+                        max_api_revision=info["SpotServerAPIRevision"], sha256=digest(archive))
+        (output / HELPER_METADATA).write_text(json.dumps(metadata, indent=2) + "\n")
+
+
 def msi_version(version):
     release, _, prerelease = version.partition("-")
     major, minor, patch = map(int, release.split("."))
@@ -271,8 +346,15 @@ def main():
     for command in (builder, indexer):
         command.add_argument("version")
         command.add_argument("output", type=Path)
+    helper = sub.add_parser("macos-helper")
+    helper.add_argument("arch", choices=("amd64", "arm64"))
+    helper.add_argument("version")
+    helper.add_argument("output", type=Path)
+    helper.add_argument("ghostty_prefix", type=Path)
+    sub.add_parser("macos-helper-catalog-inputs").add_argument("output", type=Path)
     args = parser.parse_args()
-    {"build": build, "index": index}[args.command](args)
+    {"build": build, "index": index, "macos-helper": macos_helper,
+     "macos-helper-catalog-inputs": macos_helper_catalog_inputs}[args.command](args)
 
 
 if __name__ == "__main__":

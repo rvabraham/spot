@@ -38,12 +38,12 @@ and optional `minimumSystemVersion`. Set the Pages workflow variable
 `SPARKLE_FEED_SIGNING_KEY` to its Ed25519 private key in PEM format.
 The generator verifies enclosures and signs the combined and per-channel feeds.
 
-For a macOS helper update, attach a universal `spot-server-macos-universal.zip`
-containing the ad-hoc-signed `Spot Server.app` and a `server-helper-release.json`
-with `min_api_revision`, `max_api_revision` and the archive's lowercase `sha256`.
-Pages verifies the archive and writes `channel-CHANNEL/server-helper.json`
-using the PEM Ed25519 secret `SPOT_SERVER_HELPER_SIGNING_KEY`. The client must
-pin the corresponding public key.
+Release artifacts builds ad-hoc-signed arm64, x86_64 and universal helper ZIPs
+and `server-helper-release.json`. The default dry run uploads workflow artifacts
+only; an explicit non-dry run attaches assets to an existing draft release.
+On publication, Pages verifies the universal ZIP hash and signs
+`channel-CHANNEL/server-helper.json`.
+Give the macOS client the base64-encoded raw 32-byte Ed25519 public key corresponding to the PEM Actions secret `SPOT_SERVER_HELPER_SIGNING_KEY` so it can pin it.
 
 For a mirror, use `packaging/pages.py --release-base URL --tag vVERSION OUTPUT`
 and set `SPOT_RELEASE_BASE_URL` and `SPOT_PAGES_BASE_URL` to the two mirror roots.

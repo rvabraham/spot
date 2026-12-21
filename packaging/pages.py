@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from appcast import appcast, verify, write_feed
-from build import HOST, RELEASE, VERSION, channel_for, digest
+from build import HELPER_ARCHIVE, HELPER_METADATA, HOST, RELEASE, VERSION, channel_for, digest
 from manifests import brew_cask, manifests
 from repositories import repositories
 
@@ -78,11 +78,17 @@ def load_release(version, base):
 
 def publish_helper_catalog(channel, version, url, stage, pointer, signing_key):
     try:
-        metadata = json.loads(read(f"{url}/server-helper-release.json"))
+        metadata = json.loads(read(f"{url}/{HELPER_METADATA}"))
     except urllib.error.HTTPError as err:
         if err.code == 404:
             return
         raise
+    archive = stage / HELPER_ARCHIVE.format("universal")
+    download(f"{url}/{archive.name}", archive)
+    write_helper_catalog(channel, version, url, archive, metadata, pointer, signing_key)
+
+
+def write_helper_catalog(channel, version, url, archive, metadata, pointer, signing_key):
     if not signing_key:
         raise ValueError("configure the server helper catalog signing key")
     minimum, maximum, checksum = (metadata[k] for k in ("min_api_revision", "max_api_revision", "sha256"))
@@ -90,26 +96,27 @@ def publish_helper_catalog(channel, version, url, stage, pointer, signing_key):
         raise ValueError("invalid server helper API range")
     if not re.fullmatch(r"[0-9a-f]{64}", checksum):
         raise ValueError("invalid server helper SHA-256")
-    archive = stage / "spot-server-macos-universal.zip"
     archive_url = f"{url}/{archive.name}"
     parsed = urlsplit(archive_url)
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
             or not archive_url.isascii() or any(ord(ch) <= 32 or ord(ch) == 127 for ch in archive_url)):
         raise ValueError("server helper URLs must be HTTPS without credentials")
-    download(archive_url, archive)
     if digest(archive) != checksum:
         raise ValueError(f"checksum mismatch for v{version}/{archive.name}")
-    payload = stage / "server-helper-payload"
-    payload.write_bytes("\n".join(
+    payload = "\n".join(
         ("spot-server-helper-v1", channel, version, str(minimum), str(maximum), archive_url, checksum, "")
-    ).encode("utf-8"))
-    signature = subprocess.check_output(
-        ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", signing_key, "-in", payload]
-    )
+    ).encode("utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "payload"
+        path.write_bytes(payload)
+        signature = subprocess.check_output(
+            ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", signing_key, "-in", path]
+        )
     if len(signature) != 64:
         raise ValueError("expected a 64-byte Ed25519 catalog signature")
     catalog = dict(version=version, min_api_revision=minimum, max_api_revision=maximum,
                    url=archive_url, sha256=checksum, ed25519_signature=base64.b64encode(signature).decode("ascii"))
+    pointer.mkdir(parents=True, exist_ok=True)
     (pointer / "server-helper.json").write_text(json.dumps(catalog, indent=2) + "\n")
 
 
@@ -179,7 +186,18 @@ if __name__ == "__main__":
     parser.add_argument("--sparkle-public-key")
     parser.add_argument("--sparkle-signing-key", type=Path)
     parser.add_argument("--helper-signing-key", type=Path)
+    parser.add_argument("--helper-inputs", type=Path, help="build only the helper catalog from local release assets")
     args = parser.parse_args()
-    pages(select(args.tag if args.tag is not None else published_tags()), args.output.resolve(),
-          args.release_base.rstrip("/"), args.gpg_key, args.sparkle_public_key, args.sparkle_signing_key,
-          args.helper_signing_key)
+    base = args.release_base.rstrip("/")
+    if args.helper_inputs:
+        versions = select(args.tag or [])
+        if len(args.tag or []) != 1 or not versions:
+            parser.error("--helper-inputs requires one valid --tag")
+        channel, version = next(iter(versions.items()))
+        root = args.helper_inputs
+        write_helper_catalog(channel, version, f"{base}/v{version}", root / HELPER_ARCHIVE.format("universal"),
+                             json.loads((root / HELPER_METADATA).read_text()), args.output / f"channel-{channel}",
+                             args.helper_signing_key)
+    else:
+        pages(select(args.tag if args.tag is not None else published_tags()), args.output.resolve(),
+              base, args.gpg_key, args.sparkle_public_key, args.sparkle_signing_key, args.helper_signing_key)
