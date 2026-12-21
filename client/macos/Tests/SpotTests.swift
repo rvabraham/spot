@@ -105,8 +105,8 @@ final class SpotTests: XCTestCase {
     @MainActor
     func testAboutWindowPositionsRelativeToWorkspace() {
         let workspace = CGRect(x: 160, y: 100, width: 1120, height: 760)
-        let window = CGRect(x: 660, y: 300, width: 280, height: 244)
-        XCTAssertEqual(AboutWindowAnchor.topLeft(in: workspace, windowFrame: window), CGPoint(x: 660, y: 780))
+        let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        XCTAssertEqual(AboutWindowAnchor.topLeft(in: workspace, on: screen, windowWidth: 280), CGPoint(x: 660, y: 780))
     }
 
     func testLocalServerStopEscalatesWhenHelperIgnoresTermination() throws {

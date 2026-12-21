@@ -100,8 +100,8 @@ struct AboutWindowAnchor: NSViewRepresentable {
         view.workspaceFrame = workspaceFrame
     }
 
-    static func topLeft(in workspace: CGRect, windowFrame: CGRect) -> CGPoint {
-        CGPoint(x: windowFrame.minX, y: workspace.maxY - 80)
+    static func topLeft(in workspace: CGRect, on screen: CGRect, windowWidth: CGFloat) -> CGPoint {
+        CGPoint(x: screen.midX - windowWidth / 2, y: workspace.maxY - 80)
     }
 
     final class AnchorView: NSView {
@@ -110,8 +110,11 @@ struct AboutWindowAnchor: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             DispatchQueue.main.async { [weak self] in
-                guard let window = self?.window, let frame = self?.workspaceFrame else { return }
-                window.setFrameTopLeftPoint(AboutWindowAnchor.topLeft(in: frame, windowFrame: window.frame))
+                guard let window = self?.window, let frame = self?.workspaceFrame,
+                      let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) })
+                        ?? window.screen else { return }
+                window.setFrameTopLeftPoint(AboutWindowAnchor.topLeft(in: frame, on: screen.frame,
+                                                                      windowWidth: window.frame.width))
             }
         }
     }

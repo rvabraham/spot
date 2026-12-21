@@ -264,7 +264,10 @@ struct SpotApp: App {
                     .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
                     Text("Spot Server \(version)").foregroundStyle(.secondary)
                 }
-                Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
+                Button("What’s new") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
+                }
+                .buttonStyle(.link)
                 Button("Copy Version Info", systemImage: "document.on.clipboard") {
                     workspace.perform("client.version.copy")
                 }
