@@ -932,6 +932,15 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testBundledAlternateAppIconsResolve() {
+        let bundle = Bundle(for: Self.self)
+        XCTAssertNil(SpotAppIcon.system.image(in: bundle))
+        for icon in SpotAppIcon.allCases where icon != .system {
+            XCTAssertEqual(icon.image(in: bundle)?.size, NSSize(width: 128, height: 128), icon.rawValue)
+        }
+    }
+
+    @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()
         var destination = SettingsDestination.appearance

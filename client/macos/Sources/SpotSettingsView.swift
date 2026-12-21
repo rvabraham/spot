@@ -2,6 +2,24 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum SpotAppIcon: String, CaseIterable {
+    case system = "Default"
+    case bright = "Bright"
+    case twilight = "Twilight"
+    case mono = "Mono"
+
+    static let preference = "Spot.appIcon"
+
+    func image(in bundle: Bundle = .main) -> NSImage? {
+        guard self != .system else { return nil }
+        return bundle.image(forResource: NSImage.Name("SpotIcon" + rawValue))
+    }
+
+    @MainActor func apply() {
+        NSApp.applicationIconImage = image()
+    }
+}
+
 private struct ActivityNotificationToggle: View {
     let event: ActivityNotificationEvent
     let channel: ActivityNotificationChannel
@@ -402,6 +420,7 @@ struct SpotSettingsView: View {
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginItemMessage: String?
     @AppStorage(WorkspacePreference.showWindowAtLaunch) private var showWindowAtLaunch = true
+    @AppStorage(SpotAppIcon.preference) private var appIcon: SpotAppIcon = .system
     @AppStorage(WorkspacePreference.clientLabel) private var clientLabel = ""
     @State private var clientLabelDraft: String?
     @State private var clientLabelMessage: String?
@@ -911,18 +930,25 @@ struct SpotSettingsView: View {
             }
             section("App Icon") {
                 card {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Default")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .accessibilityAddTraits(.isHeader)
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable()
-                            .frame(width: 96, height: 96)
-                            .accessibilityHidden(true)
-                        Text("Spot – Default").font(.caption)
+                    ScrollView(.horizontal) {
+                        HStack(alignment: .top, spacing: 24) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                appIconHeading("Default")
+                                appIconButton(.system, width: 184)
+                            }
+                            VStack(alignment: .leading, spacing: 10) {
+                                appIconHeading("Alternates")
+                                HStack(spacing: 8) {
+                                    ForEach(SpotAppIcon.allCases.filter { $0 != .system }, id: \.self) { icon in
+                                        appIconButton(icon, width: 88)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(5)
+                        .padding(.top, 5)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .scrollIndicators(.hidden)
                     .frame(height: 160)
                 }
             }
@@ -1514,6 +1540,42 @@ struct SpotSettingsView: View {
                 }
             }
         }
+    }
+
+    private func appIconHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func appIconButton(_ icon: SpotAppIcon, width: CGFloat) -> some View {
+        let selected = icon == appIcon
+        let image = icon.image() ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        return Button {
+            appIcon = icon
+            icon.apply()
+        } label: {
+            VStack(spacing: 5) {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 44, height: 44)
+                    .frame(width: width, height: 58)
+                    .background(selected ? Color.accentColor.opacity(0.20) : .primary.opacity(0.07),
+                                in: RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
+                    }
+                Text(icon == .system ? "Spot – Default" : icon.rawValue)
+                    .font(.caption)
+                    .foregroundStyle(selected ? .primary : .secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(icon == .system ? "Spot – Default" : icon.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func appUpdateStatus(_ updates: AppUpdates) -> String {
