@@ -114,20 +114,17 @@ final class SpotTests: XCTestCase {
         }
         XCTAssertTrue(rendered.contains(marker))
 
-        let frame = CGRect(x: 0, y: 0, width: 800, height: 240)
-        let view = PlatformRenderView(frame: frame)
-        view.appearance = NSAppearance(named: .aqua)
-        view.surface = surface
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(frame.width),
-                                                 pixelsHigh: Int(frame.height), bitsPerSample: 8,
-                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                 colorSpaceName: .deviceRGB,
-                                                 bytesPerRow: 0, bitsPerPixel: 0))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
-        view.appearance?.performAsCurrentDrawingAppearance { view.draw(frame) }
-        NSGraphicsContext.restoreGraphicsState()
+        let renderer = try TerminalMetalRenderer(device: XCTUnwrap(MTLCreateSystemDefaultDevice()))
+        let frame = try renderer.renderOffscreen(surface: surface, width: 800, height: 240,
+                                                cellSize: CGSize(width: 8, height: 16), fontSize: 12,
+                                                origin: CGPoint(x: 8, y: 8), foreground: .black, background: .white)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: frame.width,
+                                                  pixelsHigh: frame.height, bitsPerSample: 8, samplesPerPixel: 4,
+                                                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                  bytesPerRow: 0, bitsPerPixel: 0))
         let bytes = try XCTUnwrap(bitmap.bitmapData)
+        frame.getBytes(bytes, bytesPerRow: bitmap.bytesPerRow,
+                       from: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0)
         var darkPixels = 0
         for row in 0..<bitmap.pixelsHigh {
             let start = row * bitmap.bytesPerRow
@@ -144,12 +141,11 @@ final class SpotTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[48;2;255;0;0m \u{1b}[0;7m \u{1b}[0m".utf8))
-        let renderer = try TerminalMetalRenderer(device: XCTUnwrap(MTLCreateSystemDefaultDevice()))
-        let frameTexture = try renderer.renderBackgrounds(surface: surface, width: 32, height: 16,
-                                                           cellSize: CGSize(width: 8, height: 8),
-                                                           origin: CGPoint(x: 2, y: 2),
-                                                           foreground: .white, background: .black)
+        try surface.append(Data("\u{1b}[2J\u{1b}[H\u{1b}[48;2;255;0;0m \u{1b}[0;7m \u{1b}[0m\u{1b}[6 q\u{1b}[?25h".utf8))
+        let frameTexture = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
+                                                         cellSize: CGSize(width: 8, height: 8), fontSize: 12,
+                                                         origin: CGPoint(x: 2, y: 2),
+                                                         foreground: .white, background: .black)
         func pixel(_ x: Int, _ y: Int) -> [UInt8] {
             var bytes = [UInt8](repeating: 0, count: 4)
             frameTexture.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
@@ -159,7 +155,8 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(pixel(2, 2), [255, 0, 0, 255])
         XCTAssertEqual(pixel(9, 9), [255, 0, 0, 255])
         XCTAssertEqual(pixel(10, 2), [255, 255, 255, 255])
-        XCTAssertEqual(pixel(18, 2), [0, 0, 0, 255])
+        XCTAssertNotEqual(pixel(18, 2), [0, 0, 0, 255])
+        XCTAssertEqual(pixel(20, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(2, 10), [0, 0, 0, 255])
     }
 }

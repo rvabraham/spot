@@ -1,5 +1,6 @@
 import AppKit
 import Metal
+import QuartzCore
 
 final class TerminalMetalRenderer {
     private struct CellBackground {
@@ -7,11 +8,27 @@ final class TerminalMetalRenderer {
         let color: SIMD4<Float>
     }
 
+    private struct TextInstance {
+        let atlasOrigin: SIMD2<UInt32>
+        let size: SIMD2<UInt32>
+        let bearings: SIMD2<Int32>
+        let grid: SIMD2<UInt16>
+        let color: SIMD4<UInt8>
+        let mode: UInt32 = 0
+        let background: SIMD4<UInt8> = .zero
+    }
+
+    private struct TextUniforms {
+        let screen, cell, origin: SIMD2<Float>
+    }
+
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let backgroundPipeline: MTLRenderPipelineState
+    private let textPipeline: MTLRenderPipelineState
+    private var atlas: (fontSize: CGFloat, cellSize: CGSize, value: TerminalGlyphAtlas)?
 
-    init(device: MTLDevice) throws {
+    init(device: MTLDevice, pixelFormat: MTLPixelFormat = .rgba8Unorm) throws {
         self.device = device
         guard let queue = device.makeCommandQueue() else {
             throw SpotError.message("Could not create the terminal Metal command queue")
@@ -21,20 +38,53 @@ final class TerminalMetalRenderer {
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "cell_background_vertex")
         descriptor.fragmentFunction = library.makeFunction(name: "cell_background_fragment")
-        descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
+        descriptor.colorAttachments[0].pixelFormat = pixelFormat
         backgroundPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = library.makeFunction(name: "text_vertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "text_fragment")
+        let color = descriptor.colorAttachments[0]!
+        color.isBlendingEnabled = true
+        color.sourceRGBBlendFactor = .sourceAlpha
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        color.sourceAlphaBlendFactor = .one
+        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        textPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
     }
 
-    func renderBackgrounds(surface: TerminalSurface, width: Int, height: Int, cellSize: CGSize,
-                           origin: CGPoint = .zero, foreground: NSColor, background: NSColor) throws -> MTLTexture {
+    func renderOffscreen(surface: TerminalSurface, width: Int, height: Int, cellSize: CGSize, fontSize: CGFloat,
+                         origin: CGPoint = .zero, foreground: NSColor, background: NSColor) throws -> MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
                                                                     width: width, height: height, mipmapped: false)
         descriptor.storageMode = .shared
         descriptor.usage = .renderTarget
-        guard let target = device.makeTexture(descriptor: descriptor),
-              let command = queue.makeCommandBuffer() else {
+        guard let target = device.makeTexture(descriptor: descriptor) else {
             throw SpotError.message("Could not allocate an offscreen terminal frame")
         }
+        let command = try encode(surface: surface, target: target, cellSize: cellSize, fontSize: fontSize,
+                                 origin: origin, foreground: foreground, background: background)
+        command.commit()
+        command.waitUntilCompleted()
+        if let error = command.error { throw error }
+        return target
+    }
+
+    func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
+                 origin: CGPoint, foreground: NSColor, background: NSColor) throws {
+        let command = try encode(surface: surface, target: drawable.texture, cellSize: cellSize, fontSize: fontSize,
+                                 origin: origin, foreground: foreground, background: background)
+        command.present(drawable)
+        command.commit()
+    }
+
+    private func encode(surface: TerminalSurface?, target: MTLTexture, cellSize: CGSize, fontSize: CGFloat,
+                        origin: CGPoint, foreground: NSColor, background: NSColor) throws -> MTLCommandBuffer {
+        guard let command = queue.makeCommandBuffer() else {
+            throw SpotError.message("Could not allocate a terminal Metal command buffer")
+        }
+        if atlas?.fontSize != fontSize || atlas?.cellSize != cellSize {
+            atlas = (fontSize, cellSize, TerminalGlyphAtlas(device: device, fontSize: fontSize, cellSize: cellSize))
+        }
+        guard let glyphAtlas = atlas?.value else { throw SpotError.message("Missing terminal glyph atlas") }
         let clear = Self.components(background)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -43,13 +93,56 @@ final class TerminalMetalRenderer {
         pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(clear.x), green: Double(clear.y),
                                                              blue: Double(clear.z), alpha: Double(clear.w))
         var cells: [CellBackground] = []
-        surface.forEachCell { column, row, _, fg, bg, flags in
-            let color = flags & 16 != 0 ? fg ?? foreground : bg
-            guard let color else { return }
-            let bounds = SIMD4(Float(origin.x + CGFloat(column) * cellSize.width),
-                               Float(origin.y + CGFloat(row) * cellSize.height),
-                               Float(cellSize.width), Float(cellSize.height))
-            cells.append(CellBackground(bounds: bounds, color: Self.components(color)))
+        var text: [Int: [TextInstance]] = [:]
+        func bounds(_ column: Int, _ row: Int) -> SIMD4<Float> {
+            SIMD4(Float(origin.x + CGFloat(column) * cellSize.width),
+                  Float(origin.y + CGFloat(row) * cellSize.height), Float(cellSize.width), Float(cellSize.height))
+        }
+        var glyphCells: [(column: Int, row: Int, string: String, tint: NSColor, flags: UInt16)] = []
+        surface?.forEachCell { column, row, string, fg, bg, flags in
+            let rect = bounds(column, row)
+            guard rect.x < Float(target.width), rect.y < Float(target.height) else { return }
+            let inverse = flags & 16 != 0
+            if let fill = inverse ? (fg ?? foreground) : bg {
+                cells.append(CellBackground(bounds: rect, color: Self.components(fill)))
+            }
+            guard !string.isEmpty, flags & 32 == 0 else { return }
+            let tint = inverse ? (bg ?? background) : (fg ?? foreground)
+            glyphCells.append((column, row, string, tint, flags))
+            let color = Self.components(tint)
+            if flags & 0x700 != 0 {
+                cells.append(CellBackground(bounds: SIMD4(rect.x, rect.y + rect.w - 2, rect.z, 1), color: color))
+            }
+            if flags & 64 != 0 {
+                cells.append(CellBackground(bounds: SIMD4(rect.x, rect.y + floor(rect.w / 2), rect.z, 1), color: color))
+            }
+        }
+        let cursor = surface?.cursor
+        if let cursor {
+            let rect = bounds(Int(cursor.viewport_x), Int(cursor.viewport_y))
+            let color = Self.components(surface?.cursorColor ?? .systemBlue)
+            func append(_ rect: SIMD4<Float>) { cells.append(CellBackground(bounds: rect, color: color)) }
+            switch cursor.visual_style {
+            case GHOSTTY_CURSOR_STYLE_BLOCK: append(rect)
+            case GHOSTTY_CURSOR_STYLE_UNDERLINE: append(SIMD4(rect.x, rect.y + rect.w - 2, rect.z, 2))
+            case GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
+                append(SIMD4(rect.x, rect.y, rect.z, 1))
+                append(SIMD4(rect.x, rect.y + rect.w - 1, rect.z, 1))
+                append(SIMD4(rect.x, rect.y, 1, rect.w))
+                append(SIMD4(rect.x + rect.z - 1, rect.y, 1, rect.w))
+            default: append(SIMD4(rect.x, rect.y, 2, rect.w))
+            }
+        }
+        for glyph in glyphCells {
+            guard let entry = glyphAtlas.glyph(glyph.string, flags: glyph.flags) else { continue }
+            let underBlock = cursor?.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK &&
+                Int(cursor?.viewport_x ?? .max) == glyph.column && Int(cursor?.viewport_y ?? .max) == glyph.row
+            var color = Self.components(underBlock ? background : glyph.tint)
+            if glyph.flags & 4 != 0 { color.w *= 0.6 }
+            let bytes = SIMD4<UInt8>(clamping: SIMD4<Int32>((color * 255).rounded(.toNearestOrAwayFromZero)))
+            text[entry.page, default: []].append(TextInstance(atlasOrigin: entry.origin, size: entry.size,
+                                                               bearings: SIMD2(0, Int32(cellSize.height)),
+                                                               grid: SIMD2(UInt16(glyph.column), UInt16(glyph.row)), color: bytes))
         }
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
             throw SpotError.message("Could not encode terminal backgrounds")
@@ -61,17 +154,32 @@ final class TerminalMetalRenderer {
                 encoder.endEncoding()
                 throw SpotError.message("Could not allocate terminal background instances")
             }
-            var targetSize = SIMD2(Float(width), Float(height))
+            var targetSize = SIMD2(Float(target.width), Float(target.height))
             encoder.setRenderPipelineState(backgroundPipeline)
             encoder.setVertexBuffer(instanceBuffer, offset: 0, index: 0)
             encoder.setVertexBytes(&targetSize, length: MemoryLayout.size(ofValue: targetSize), index: 1)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: cells.count)
         }
+        if !text.isEmpty {
+            var uniforms = TextUniforms(screen: SIMD2(Float(target.width), Float(target.height)),
+                                        cell: SIMD2(Float(cellSize.width), Float(cellSize.height)),
+                                        origin: SIMD2(Float(origin.x), Float(origin.y)))
+            encoder.setRenderPipelineState(textPipeline)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<TextUniforms>.stride, index: 1)
+            for (page, instances) in text.sorted(by: { $0.key < $1.key }) {
+                guard let buffer = instances.withUnsafeBytes({ bytes in
+                    bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count) }
+                }) else {
+                    encoder.endEncoding()
+                    throw SpotError.message("Could not allocate terminal text instances")
+                }
+                encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+                encoder.setFragmentTexture(glyphAtlas.texture(page: page), index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+            }
+        }
         encoder.endEncoding()
-        command.commit()
-        command.waitUntilCompleted()
-        if let error = command.error { throw error }
-        return target
+        return command
     }
 
     private static func components(_ color: NSColor) -> SIMD4<Float> {
@@ -105,6 +213,38 @@ final class TerminalMetalRenderer {
 
         fragment float4 cell_background_fragment(BackgroundVertex in [[stage_in]]) {
             return in.color;
+        }
+
+        struct TextInstance {
+            uint2 atlasOrigin;
+            uint2 size;
+            int2 bearings;
+            ushort2 grid;
+            uchar4 color;
+            uint mode;
+            uchar4 background;
+        };
+
+        struct TextUniforms { float2 screen, cell, origin; };
+        struct TextVertex {
+            float4 position [[position]];
+            float2 atlas;
+            float4 color [[flat]];
+        };
+
+        vertex TextVertex text_vertex(uint corner [[vertex_id]], uint instance [[instance_id]],
+                                      const device TextInstance *text [[buffer(0)]],
+                                      constant TextUniforms &u [[buffer(1)]]) {
+            const TextInstance glyph = text[instance];
+            float2 extent = float2(corner & 1, corner >> 1) * float2(glyph.size);
+            float2 pixel = u.origin + float2(glyph.grid) * u.cell
+                         + float2(glyph.bearings.x, u.cell.y - glyph.bearings.y) + extent;
+            float2 clip = pixel / u.screen * float2(2, -2) + float2(-1, 1);
+            return { float4(clip, 0, 1), float2(glyph.atlasOrigin) + extent, float4(glyph.color) / 255.0 };
+        }
+
+        fragment float4 text_fragment(TextVertex in [[stage_in]], texture2d<float, access::read> atlas [[texture(0)]]) {
+            return float4(in.color.rgb, in.color.a * atlas.read(uint2(in.atlas)).r);
         }
         """
 }

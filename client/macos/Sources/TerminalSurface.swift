@@ -162,6 +162,13 @@ final class TerminalSurface {
         return info
     }
 
+    var cursorColor: NSColor? {
+        guard let render else { return nil }
+        var color = GhosttyColorRgb()
+        guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR, &color) == GHOSTTY_SUCCESS else { return nil }
+        return Self.color(color)
+    }
+
     private static func color(_ value: GhosttyColorRgb) -> NSColor {
         NSColor(srgbRed: CGFloat(value.r) / 255, green: CGFloat(value.g) / 255,
                 blue: CGFloat(value.b) / 255, alpha: 1)

@@ -1,4 +1,6 @@
 import AppKit
+import Metal
+import QuartzCore
 import SwiftUI
 
 enum TerminalColors {
@@ -51,16 +53,19 @@ final class PlatformRenderView: NSView {
         }
     }
     private let padding: CGFloat = 8
+    private var renderer: TerminalMetalRenderer?
 
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.textArea)
         setAccessibilityLabel("Terminal")
+        wantsLayer = true
     }
 
     required init?(coder: NSCoder) { nil }
@@ -74,6 +79,22 @@ final class PlatformRenderView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if wantsFocus { window?.makeFirstResponder(self) }
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func makeBackingLayer() -> CALayer {
+        let layer = CAMetalLayer()
+        layer.device = MTLCreateSystemDefaultDevice()
+        layer.pixelFormat = .bgra8Unorm
+        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        layer.isOpaque = true
+        return layer
     }
 
     override func layout() {
@@ -87,37 +108,29 @@ final class PlatformRenderView: NSView {
         DispatchQueue.main.async { [weak self] in self?.resize?(geometry) }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        TerminalColors.background.setFill()
-        dirtyRect.fill()
-        let cell = cell
-        let font = font
-        let bold = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
-        surface?.forEachCell { x, y, text, fg, bg, flags in
-            let rect = CGRect(x: padding + CGFloat(x) * cell.width, y: padding + CGFloat(y) * cell.height,
-                              width: cell.width, height: cell.height)
-            guard rect.intersects(bounds) else { return }
-            let inverse = flags & 16 != 0
-            if let fill = inverse ? (fg ?? TerminalColors.foreground) : bg {
-                fill.setFill()
-                rect.fill()
+    override func updateLayer() {
+        guard let window, let layer = layer as? CAMetalLayer, let device = layer.device,
+              bounds.width > 0, bounds.height > 0 else { return }
+        let scale = window.backingScaleFactor
+        layer.contentsScale = scale
+        layer.drawableSize = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
+        do {
+            if renderer == nil { renderer = try TerminalMetalRenderer(device: device, pixelFormat: layer.pixelFormat) }
+            guard let renderer, let drawable = layer.nextDrawable() else { return }
+            let cell = cell
+            var fg = NSColor.black
+            var bg = NSColor.white
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                fg = TerminalColors.foreground.usingColorSpace(.sRGB) ?? fg
+                bg = TerminalColors.background.usingColorSpace(.sRGB) ?? bg
             }
-            guard !text.isEmpty, flags & 32 == 0 else { return }
-            let color = inverse ? (bg ?? TerminalColors.background) : (fg ?? TerminalColors.foreground)
-            var attributes: [NSAttributedString.Key: Any] = [
-                .font: flags & 1 != 0 ? bold : font,
-                .foregroundColor: flags & 4 != 0 ? color.withAlphaComponent(0.6) : color
-            ]
-            if flags & 0x700 != 0 { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-            if flags & 64 != 0 { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            (text as NSString).draw(at: rect.origin, withAttributes: attributes)
-        }
-        if let cursor = surface?.cursor {
-            let rect = CGRect(x: padding + CGFloat(cursor.viewport_x) * cell.width,
-                              y: padding + CGFloat(cursor.viewport_y) * cell.height,
-                              width: wantsFocus ? 2 : 1, height: cell.height)
-            NSColor.systemBlue.setFill()
-            rect.fill()
+            try renderer.present(surface: surface, drawable: drawable,
+                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
+                                 fontSize: fontSize * scale,
+                                 origin: CGPoint(x: padding * scale, y: padding * scale),
+                                 foreground: fg, background: bg)
+        } catch {
+            setAccessibilityValue(error.localizedDescription)
         }
     }
 

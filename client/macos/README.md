@@ -77,9 +77,20 @@ bundle finding, not a claim of pixel equivalence:
   tested by launching Rex.
 
 Spot currently uses pinned libghostty-vt for decoded snapshots, VT state and
-cell data, but AppKit still draws terminal pixels. Reconstruct the observed
-Swift renderer on that stream-fed state rather than replacing the stream
-with the upstream Ghostty surface's local PTY.
+cell data. Reconstruct the observed Swift renderer on that stream-fed state
+rather than replacing the stream with the upstream Ghostty surface's local PTY.
+
+`xcrun metal-objdump --metallib --disassemble <terminal-metallib>` exposed
+AIR disassembly and argument metadata. The text vertex instance is 40 bytes
+(alignment 8): atlas origin and size, signed bearings, grid position, RGBA,
+mode, and background RGBA, at offsets 0/8/16/24/28/32/36. The shared uniforms
+are 176 bytes (alignment 16); their vertex transform uses
+`gridOffset + grid * cellSize + (bearingX, cellHeight - bearingY) + corner * glyphSize`.
+The text fragment binds monochrome and color atlases separately. Row strips
+take four floats per strip and interpolate scene color over a clear color
+with a per-strip shift and opacity. The resize fragment reads current and
+retained scene textures, bounds-checks the previous surface after applying an
+offset, and mixes the samples. `metal-source --extract=raw` yielded no files.
 
 Preview 2429 is the visual reference when available. The action, shortcut and
 Swift type maps available in the reconstruction spec are older evidence; see
