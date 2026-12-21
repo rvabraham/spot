@@ -23,10 +23,11 @@ type homeJSONRecord struct {
 }
 
 type homeJSONOutput struct {
-	Home      homeJSONRecord  `json:"home"`
-	Principal json.RawMessage `json:"principal,omitempty"`
-	Account   json.RawMessage `json:"account,omitempty"`
-	Config    json.RawMessage `json:"config,omitempty"`
+	Home         homeJSONRecord  `json:"home"`
+	Principal    json.RawMessage `json:"principal,omitempty"`
+	Account      json.RawMessage `json:"account,omitempty"`
+	Config       json.RawMessage `json:"config,omitempty"`
+	legacyHostID string
 }
 
 var errHomeUnreachable = errors.New("home is not reachable")
@@ -99,7 +100,7 @@ func (t *endpoint) callHostsStore(cmd *cobra.Command, home homeJSONRecord, metho
 			if err := json.Unmarshal(raw, &status); err != nil {
 				return nil, err
 			}
-			if status.Host != home.HostID {
+			if !status.matchesHost(home.HostID) {
 				return nil, errors.New("home host ID changed; run spot home set to confirm the new home")
 			}
 		}
@@ -118,8 +119,10 @@ func (t *endpoint) homeShow(cmd *cobra.Command, asJSON bool) error {
 		if err != nil {
 			return err
 		}
-		if err = warnHostChanged(cmd.ErrOrStderr(), record.HostID, status.Home.HostID); err != nil {
-			return err
+		if record.HostID != status.legacyHostID {
+			if err = warnHostChanged(cmd.ErrOrStderr(), record.HostID, status.Home.HostID); err != nil {
+				return err
+			}
 		}
 		out.Principal, out.Account, out.Config = status.Principal, status.Account, status.Config
 	}
@@ -180,13 +183,15 @@ func (t *endpoint) inspectHome(cmd *cobra.Command, address string) (homeJSONOutp
 		return result, err
 	}
 	var status struct {
-		HostID string          `json:"host_id"`
-		Config json.RawMessage `json:"config"`
+		HostID       string          `json:"host_id"`
+		LegacyHostID string          `json:"legacy_host_id"`
+		Config       json.RawMessage `json:"config"`
 	}
 	if err = json.Unmarshal(raw, &status); err != nil {
 		return result, fmt.Errorf("reading the server.status reply: %w", err)
 	}
 	result.Home = homeJSONRecord{Endpoint: address, HostID: status.HostID}
+	result.legacyHostID = status.LegacyHostID
 	result.Config = status.Config
 	return result, nil
 }

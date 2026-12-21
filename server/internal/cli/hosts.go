@@ -491,7 +491,7 @@ func (t *endpoint) checkHost(ctx context.Context, host hostRecord) hostsCheckJSO
 		}
 		if err == nil {
 			report.Status, report.Endpoint, report.Detail = "reachable", address, ""
-			if previous := host.field("host_id"); previous != "" && status.Host != "" && previous != status.Host {
+			if previous := host.field("host_id"); previous != "" && status.Host != "" && !status.matchesHost(previous) {
 				report.Detail = "the endpoint now leads to a different host"
 			}
 			break

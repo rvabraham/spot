@@ -236,6 +236,9 @@ func TestHostsUseConfiguredHome(t *testing.T) {
 	if got := must(second, "hosts", "--json"); got != "[]\n" {
 		t.Fatal(got)
 	}
+	store.SetUnixStatus("/fixture", "persisted-home", "fixture-home")
+	must(first, "hosts", "add", "Migrated", "https://migrated.example")
+	must(second, "hosts", "remove", "Migrated")
 	store.SetUnixStatus("/fixture", "replaced-home")
 	if _, err := run(first, "hosts", "add", "Wrong", "http://other.example"); err == nil || !strings.Contains(err.Error(), "home host ID changed") {
 		t.Fatalf("expected home identity error, got %v", err)

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -351,12 +350,16 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	if config != "" {
 		store.SetConfigPath(filepath.Abs(config))
 	}
-	// ? Derive a private, stable fixture host ID without using installed Spot state.
-	hostname, _ := os.Hostname()
-	home, _ := os.UserHomeDir()
-	id := sha256.Sum256([]byte(hostname + "\x00" + home))
-	id[6], id[8] = (id[6]&15)|0x80, (id[8]&63)|0x80
-	store.SetUnixStatus(socket, fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16]))
+	hostID := legacyServerHostID()
+	if runtime.GOOS == "darwin" {
+		persisted, err := persistServerIdentity(netState)
+		if err != nil {
+			return err
+		}
+		store.SetUnixStatus(socket, persisted, hostID)
+	} else {
+		store.SetUnixStatus(socket, hostID)
+	}
 	if _, err := handler.Methods["server.config_reload"](ctx, nil); err != nil {
 		return err
 	}

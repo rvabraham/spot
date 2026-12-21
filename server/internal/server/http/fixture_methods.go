@@ -23,13 +23,14 @@ import (
 )
 
 type fixtureState struct {
-	started   time.Time
-	instance  string
-	host      string
-	listeners []fixtureListener
-	mu        sync.Mutex
-	clients   []*fixtureClient
-	pending   map[string]*pendingPerform
+	started    time.Time
+	instance   string
+	host       string
+	legacyHost string
+	listeners  []fixtureListener
+	mu         sync.Mutex
+	clients    []*fixtureClient
+	pending    map[string]*pendingPerform
 }
 
 type fixturePrincipal struct {
@@ -90,10 +91,14 @@ type fixtureListener struct {
 	Primary   bool     `json:"primary"`
 }
 
-func (s *SessionControl) SetUnixStatus(socket, host string) {
+func (s *SessionControl) SetUnixStatus(socket, host string, legacy ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fixture.host = host
+	s.fixture.legacyHost = ""
+	if len(legacy) != 0 {
+		s.fixture.legacyHost = legacy[0]
+	}
 	s.fixture.listeners = []fixtureListener{{"unix://" + socket, []string{socket}, "unix", "peer_credentials", true}}
 }
 
@@ -323,8 +328,12 @@ func (s *SessionControl) fixtureStatus(ctx context.Context) map[string]any {
 			pairing.Devices = nil
 		}
 	}
-	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
+	report := map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
 		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": Revision,
 		"config": s.config.status(), "listeners": listeners, "pairing": pairing,
 		"tailscale": status}
+	if s.fixture.legacyHost != "" {
+		report["legacy_host_id"] = s.fixture.legacyHost
+	}
+	return report
 }

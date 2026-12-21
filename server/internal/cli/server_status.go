@@ -23,6 +23,7 @@ type statusReport struct {
 	PID          int              `json:"pid"`
 	Instance     string           `json:"instance_id"`
 	Host         string           `json:"host_id"`
+	LegacyHost   string           `json:"legacy_host_id"`
 	Started      string           `json:"started_at"`
 	Version      string           `json:"rex_version"`
 	Revision     int              `json:"api_revision"`
@@ -31,6 +32,10 @@ type statusReport struct {
 	SessionCount int              `json:"session_count"`
 	Listeners    []serverListener `json:"listeners"`
 	Tailscale    *tailscaleStatus `json:"tailscale"`
+}
+
+func (s statusReport) matchesHost(id string) bool {
+	return id == s.Host || id != "" && id == s.LegacyHost
 }
 
 func (t *endpoint) newServerStatusCommand() *cobra.Command {
