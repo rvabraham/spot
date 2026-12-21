@@ -1146,19 +1146,27 @@ struct SpotSettingsView: View {
                     ForEach(["sparkle", "hexagon", "rectangle", "p.square"], id: \.self) { Image(systemName: $0) }
                     Spacer()
                 }
-                .foregroundStyle(.secondary).padding(.top, 10)
-                row("Integrate with available agents") {
+                .foregroundStyle(.secondary)
+                .frame(height: 18)
+                .padding(.top, 9)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Integrate with available agents").font(.system(size: 13))
+                        Text("Installs a Spot skill and session hooks for supported agents.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 12)
                     Toggle("Integrate with available agents", isOn: Binding(
                         get: { integrationEnabled }, set: { enabled in
                             Task { await updateIntegration(enabled ? "setup" : "remove") }
                         }
-                    )).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(integrationBusy)
+                    )).labelsHidden().toggleStyle(.switch).controlSize(.mini).disabled(integrationBusy)
                 }
-                Text("Installs a Spot skill for supported agents.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                .frame(minHeight: 34)
+                .padding(.top, 6)
+                .padding(.bottom, 5)
             }
-            Text(integrationError ?? "Teach Claude Code, Codex, OpenCode and Pi how to use Spot.")
+            Text(integrationError ?? "Teach Claude Code, Codex, OpenCode and Pi to use Spot.")
                 .font(.caption2).foregroundStyle(.secondary).padding(.leading, 10)
         }
         .task { await updateIntegration(nil) }
