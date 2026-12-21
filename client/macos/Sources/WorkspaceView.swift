@@ -303,18 +303,22 @@ struct WorkspaceView: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($sidebarFilterFocused)
                 .padding(.horizontal, 9).padding(.top, 6)
-            Button("Local", action: workspace.returnToLocalSession)
-                .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 9).padding(.top, 6)
-            if workspace.currentRemoteHost == nil { sidebarSessions }
-            RemoteHostRows(hosts: workspace.remoteHosts, active: workspace.currentRemoteHost,
-                           connecting: workspace.connectingHost, connect: { workspace.connectHost($0) },
-                           edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
-            if workspace.currentRemoteHost != nil { sidebarSessions }
-            Spacer()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 5) {
+                    Button("Local", action: workspace.returnToLocalSession)
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 9).padding(.top, 6)
+                    if workspace.currentRemoteHost == nil { sidebarSessions }
+                    RemoteHostRows(hosts: workspace.remoteHosts, active: workspace.currentRemoteHost,
+                                   connecting: workspace.connectingHost, connect: { workspace.connectHost($0) },
+                                   edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
+                    if workspace.currentRemoteHost != nil { sidebarSessions }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityLabel("Sidebar")
         }
         .frame(width: sidebarWidth)
-        .accessibilityLabel("Sidebar")
     }
 
     private var sidebarSessions: some View {
