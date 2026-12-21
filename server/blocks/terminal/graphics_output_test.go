@@ -20,10 +20,14 @@ func TestGhosttySnapshotWritesToDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer emu.Close()
 	dir := t.TempDir()
-	m := mux.New(emu.Snapshot, mux.WithIdleSuspend(0, dir, &emu))
-	defer m.Close()
+	m := mux.New(func() ([]byte, error) { return emu.Snapshot() }, mux.WithIdleSuspend(0, dir, &emu))
+	defer func() {
+		if !m.Suspended() {
+			emu.Close()
+		}
+		m.Close()
+	}()
 	emu.Write([]byte("native Ghostty snapshot"))
 	if err := m.Suspend(); err != nil {
 		t.Fatal(err)
