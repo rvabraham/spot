@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import json
+import re
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from appcast import appcast, verify, write_feed
 from build import HOST, RELEASE, VERSION, channel_for, digest
@@ -72,7 +76,44 @@ def load_release(version, base):
     return url, release
 
 
-def pages(versions, output, base, key=None, sparkle_key=None, sparkle_signing_key=None):
+def publish_helper_catalog(channel, version, url, stage, pointer, signing_key):
+    try:
+        metadata = json.loads(read(f"{url}/server-helper-release.json"))
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return
+        raise
+    if not signing_key:
+        raise ValueError("configure the server helper catalog signing key")
+    minimum, maximum, checksum = (metadata[k] for k in ("min_api_revision", "max_api_revision", "sha256"))
+    if type(minimum) is not int or type(maximum) is not int or not 0 < minimum <= maximum:
+        raise ValueError("invalid server helper API range")
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise ValueError("invalid server helper SHA-256")
+    archive = stage / "spot-server-macos-universal.zip"
+    archive_url = f"{url}/{archive.name}"
+    parsed = urlsplit(archive_url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or not archive_url.isascii() or any(ord(ch) <= 32 or ord(ch) == 127 for ch in archive_url)):
+        raise ValueError("server helper URLs must be HTTPS without credentials")
+    download(archive_url, archive)
+    if digest(archive) != checksum:
+        raise ValueError(f"checksum mismatch for v{version}/{archive.name}")
+    payload = stage / "server-helper-payload"
+    payload.write_bytes("\n".join(
+        ("spot-server-helper-v1", channel, version, str(minimum), str(maximum), archive_url, checksum, "")
+    ).encode("utf-8"))
+    signature = subprocess.check_output(
+        ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", signing_key, "-in", payload]
+    )
+    if len(signature) != 64:
+        raise ValueError("expected a 64-byte Ed25519 catalog signature")
+    catalog = dict(version=version, min_api_revision=minimum, max_api_revision=maximum,
+                   url=archive_url, sha256=checksum, ed25519_signature=base64.b64encode(signature).decode("ascii"))
+    (pointer / "server-helper.json").write_text(json.dumps(catalog, indent=2) + "\n")
+
+
+def pages(versions, output, base, key=None, sparkle_key=None, sparkle_signing_key=None, helper_signing_key=None):
     if not versions:
         raise ValueError("no published versioned releases to mirror")
     output.mkdir(parents=True, exist_ok=True)
@@ -101,6 +142,7 @@ def pages(versions, output, base, key=None, sparkle_key=None, sparkle_signing_ke
                 if digest(path) != assets[name]["sha256"]:
                     raise ValueError(f"checksum mismatch for v{version}/{name}")
             repositories(stage, output, channel, key)
+            publish_helper_catalog(channel, version, url, stage, pointer, helper_signing_key)
 
             try:
                 sparkle = json.loads(read(f"{url}/sparkle.json"))
@@ -136,6 +178,8 @@ if __name__ == "__main__":
     parser.add_argument("--gpg-key", help="optional signing key already in the local GPG keyring")
     parser.add_argument("--sparkle-public-key")
     parser.add_argument("--sparkle-signing-key", type=Path)
+    parser.add_argument("--helper-signing-key", type=Path)
     args = parser.parse_args()
     pages(select(args.tag if args.tag is not None else published_tags()), args.output.resolve(),
-          args.release_base.rstrip("/"), args.gpg_key, args.sparkle_public_key, args.sparkle_signing_key)
+          args.release_base.rstrip("/"), args.gpg_key, args.sparkle_public_key, args.sparkle_signing_key,
+          args.helper_signing_key)

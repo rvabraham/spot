@@ -191,7 +191,9 @@ class ReleaseTest(unittest.TestCase):
                 name = url.rsplit("/", 1)[1]
                 if name == "sparkle.json":
                     return json.dumps(dict(filename=archive.name, build=123, signature=signature)).encode()
-                return (root / name).read_bytes()
+                if (root / name).is_file():
+                    return (root / name).read_bytes()
+                raise HTTPError(url, 404, "Not Found", None, None)
 
             def download_asset(url, target):
                 target.write_bytes(read_asset(url))
@@ -204,6 +206,52 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(f'url "{base}/v1.2.3/Spot.dmg"', cask)
             self.assertIn(f'sha256 "{hashlib.sha256(archive.read_bytes()).hexdigest()}"', cask)
             verify_feed(site / "channel-stable/appcast.xml", public)
+
+    def test_pages_signs_the_swift_helper_catalog_without_an_appcast(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = "https://github.com/rvabraham/spot/releases/download"
+            for name in PACKAGE_ASSETS:
+                (root / name).write_bytes(name.encode())
+            version = "1.2.3-preview.1"
+            index(SimpleNamespace(version=version, output=root, base=base))
+            archive = root / "spot-server-macos-universal.zip"
+            archive.write_bytes(b"fixture helper archive")
+            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+            (root / "server-helper-release.json").write_text(json.dumps(dict(
+                min_api_revision=31, max_api_revision=57, sha256=checksum,
+            )))
+            key = root / "ed25519.pem"
+            subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
+            public = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"])
+
+            def read_asset(url):
+                path = root / url.rsplit("/", 1)[1]
+                if not path.is_file():
+                    raise HTTPError(url, 404, "Not Found", None, None)
+                return path.read_bytes()
+
+            def download_asset(url, target):
+                target.write_bytes(read_asset(url))
+
+            site = root / "site"
+            with patch("pages.read", side_effect=read_asset), patch("pages.download", side_effect=download_asset), \
+                 patch("pages.repositories"):
+                pages({"preview": version}, site, base, helper_signing_key=key)
+                archive.write_bytes(b"altered archive")
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    pages({"preview": version}, root / "bad", base, helper_signing_key=key)
+            catalog = json.loads((site / "channel-preview/server-helper.json").read_text())
+            signature = catalog.pop("ed25519_signature")
+            url = f"{base}/v{version}/{archive.name}"
+            self.assertEqual(catalog, dict(version=version, min_api_revision=31, max_api_revision=57,
+                                           url=url, sha256=checksum))
+            payload = root / "expected-payload"
+            payload.write_bytes(f"spot-server-helper-v1\npreview\n{version}\n31\n57\n{url}\n{checksum}\n".encode())
+            verify(payload, signature, base64.b64encode(public[-32:]).decode())
+            payload.write_bytes(payload.read_bytes().replace(b"\npreview\n", b"\nstable\n"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                verify(payload, signature, base64.b64encode(public[-32:]).decode())
 
 
 if __name__ == "__main__":

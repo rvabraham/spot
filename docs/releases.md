@@ -38,6 +38,13 @@ and optional `minimumSystemVersion`. Set the Pages workflow variable
 `SPARKLE_FEED_SIGNING_KEY` to its Ed25519 private key in PEM format.
 The generator verifies enclosures and signs the combined and per-channel feeds.
 
+For a macOS helper update, attach a universal `spot-server-macos-universal.zip`
+containing the ad-hoc-signed `Spot Server.app` and a `server-helper-release.json`
+with `min_api_revision`, `max_api_revision` and the archive's lowercase `sha256`.
+Pages verifies the archive and writes `channel-CHANNEL/server-helper.json`
+using the PEM Ed25519 secret `SPOT_SERVER_HELPER_SIGNING_KEY`. The client must
+pin the corresponding public key.
+
 For a mirror, use `packaging/pages.py --release-base URL --tag vVERSION OUTPUT`
 and set `SPOT_RELEASE_BASE_URL` and `SPOT_PAGES_BASE_URL` to the two mirror roots.
 

@@ -21,6 +21,7 @@ jobs:
         env:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
           SPARKLE_FEED_SIGNING_KEY: ${{ secrets.SPARKLE_FEED_SIGNING_KEY }}
+          SPOT_SERVER_HELPER_SIGNING_KEY: ${{ secrets.SPOT_SERVER_HELPER_SIGNING_KEY }}
           SPOT_REPO_SIGNING_KEY: ${{ secrets.SPOT_REPO_SIGNING_KEY }}
         run: |
           umask 077
@@ -31,6 +32,10 @@ jobs:
           if [[ -n "$SPARKLE_FEED_SIGNING_KEY" ]]; then
             printf '%s\n' "$SPARKLE_FEED_SIGNING_KEY" > "$scratch/sparkle.pem"
             args+=(--sparkle-signing-key "$scratch/sparkle.pem")
+          fi
+          if [[ -n "$SPOT_SERVER_HELPER_SIGNING_KEY" ]]; then
+            printf '%s\n' "$SPOT_SERVER_HELPER_SIGNING_KEY" > "$scratch/helper.pem"
+            args+=(--helper-signing-key "$scratch/helper.pem")
           fi
           if [[ -n "$SPOT_REPO_SIGNING_KEY" ]]; then
             export GNUPGHOME
