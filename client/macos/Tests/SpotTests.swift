@@ -782,7 +782,8 @@ final class SpotTests: XCTestCase {
         creditPaletteEffects("client.theme.change")
         for page in SettingsDestination.allCases {
             let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark),
-                                           fontSize: .constant(12), remoteHosts: workspace.remoteHosts)
+                                           fontSize: .constant(12), remoteHosts: workspace.remoteHosts,
+                                           appUpdates: page == .general ? AppUpdates() : nil)
                 .environment(\.colorScheme, .dark)
                 .frame(width: 740, height: 520)
             let hosting = NSHostingView(rootView: content)
