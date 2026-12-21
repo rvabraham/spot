@@ -676,6 +676,30 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.mutedTabs.isEmpty)
     }
 
+    func testCloseSessionReturnsToAnExistingSessionOrCreatesOne() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.currentSession != nil }
+        let first = try XCTUnwrap(workspace.currentSession)
+        workspace.newSession()
+        waitFor { workspace.sessions.count == 2 && workspace.currentSession != first }
+        let second = try XCTUnwrap(workspace.currentSession)
+        XCTAssertTrue(workspace.perform("session.close"))
+        waitFor { workspace.currentSession == first && workspace.sessions.map(\.id) == [first] }
+        XCTAssertTrue(workspace.perform("session.close"))
+        waitFor { workspace.currentSession != nil && workspace.currentSession != first && workspace.sessions.count == 1 }
+        XCTAssertNotEqual(workspace.currentSession, second)
+        XCTAssertNotNil(workspace.activePane)
+    }
+
     func testFloatedPaneRemainsUsableAndReopens() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

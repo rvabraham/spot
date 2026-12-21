@@ -65,6 +65,8 @@ extension Workspace {
             return activePane != nil
         case "session.switch", "session.select", "session.new", "session.refresh", "session.rename":
             return currentSession != nil
+        case "session.close":
+            return canCloseSession
         case "client.tab.rename", "client.tab.mute", "client.tab.unread":
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.reset":
@@ -152,6 +154,7 @@ extension Workspace {
             activityVisible = true
         case "session.switch", "session.select": showSessionPicker()
         case "session.new": newSession()
+        case "session.close": closeSession()
         case "session.refresh": refreshSessions()
         case "session.rename":
             if let id = currentSession {

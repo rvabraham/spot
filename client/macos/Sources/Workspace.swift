@@ -306,6 +306,28 @@ final class Workspace: ObservableObject {
         update(taking: { try $0.newSession() }, finish: { [weak self] in self?.show($0) })
     }
 
+    var canCloseSession: Bool { currentSession != nil && !modifying && reconnectingHost == nil }
+
+    func closeSession() {
+        guard canCloseSession, let id = currentSession else { return }
+        modifying = true
+        update(taking: { runtime in
+            _ = try runtime.request("session.destroy", ["undoable": true])
+        }, finish: { [weak self] _ in
+            guard let self else { return }
+            self.dismissFind()
+            self.mutedTabs.subtract(self.tabs.map(\.id))
+            self.unreadTabs.subtract(self.tabs.map(\.id))
+            self.activity.removeAll { $0.session == id }
+            self.tabs = []
+            self.selection = nil
+            self.currentSession = nil
+            self.modifying = true
+            self.update(taking: { try $0.openAfterClosingSession() },
+                        finish: { [weak self] in self?.show($0) })
+        })
+    }
+
     func connectHost(_ host: SSHRemoteHost, password: String? = nil) {
         guard let currentSession, !modifying else { return }
         let resuming = reconnectingHost?.id == host.id
@@ -878,6 +900,12 @@ final class Workspace: ObservableObject {
             let result = try control.request("session.create", ["initial_windows": [["layout": Workspace.shell]]])
             guard let id = result["session_id"] as? String else { throw SpotError.message("Missing session ID") }
             return try attach(id)
+        }
+
+        func openAfterClosingSession() throws -> OpenedSession {
+            session = ""
+            if let next = try listSessions().first { return try attach(next.id) }
+            return try createSession()
         }
 
         func openRemote(_ transport: SSHRemoteTransport, resuming sessionID: String?,
