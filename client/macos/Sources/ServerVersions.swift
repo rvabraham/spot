@@ -150,6 +150,46 @@ struct ServerVersions {
         _ = try verifyStaged(selected)
     }
 
+    func verifyOrphan(_ pid: pid_t) throws {
+        let foreignPeer = SpotError.message("The Spot server socket is already in use by another process")
+        var process = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &process, size) == size,
+              process.pbi_ppid == 1, process.pbi_uid == getuid() else { throw foreignPeer }
+        var path = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { throw foreignPeer }
+        let binary = URL(fileURLWithPath: String(cString: path))
+        let helper = binary.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let version = helper.deletingLastPathComponent()
+        var canonical = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard realpath(directory.path, &canonical) != nil,
+              version.deletingLastPathComponent().path == String(cString: canonical),
+              helper.lastPathComponent == Self.helperName,
+              binary.path == helper.appendingPathComponent("Contents/MacOS/spot").path else { throw foreignPeer }
+
+        let signature = try Self.signingInfo(helper)
+        let bundled = try Self.signingInfo(bundledHelper)
+        let team = signature[kSecCodeInfoTeamIdentifier as String] as? String
+        guard team == bundled[kSecCodeInfoTeamIdentifier as String] as? String,
+              let hash = signature[kSecCodeInfoUnique as String] as? Data else { throw foreignPeer }
+        if team != nil { _ = try Self.signingInfo(helper, requireAppleAnchor: true) }
+        let hex = hash.map { String(format: "%02x", $0) }.joined()
+        if version.lastPathComponent.hasPrefix("bundled-") {
+            guard let build = Bundle(url: helper)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+                  version.lastPathComponent == "bundled-" + build + "-" + hex else { throw foreignPeer }
+        } else {
+            _ = try verifyStaged(version.lastPathComponent)
+        }
+        var guest: SecCode?
+        var requirement: SecRequirement?
+        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest,
+              SecRequirementCreateWithString("cdhash H\"\(hex)\"" as CFString, [], &requirement) == errSecSuccess,
+              let requirement, SecCodeCheckValidity(guest, [], requirement) == errSecSuccess else {
+            throw foreignPeer
+        }
+    }
+
     func switchTo<T>(_ version: String, stop: () throws -> Void, start: () throws -> T) throws -> T {
         _ = try verifyStaged(version)
         try stop()

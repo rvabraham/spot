@@ -507,6 +507,79 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testBundledServerRecoversAnOrphanWithoutStoppingAnotherInstall() throws {
+        let bundle = try appBundle()
+        let root = URL(fileURLWithPath: "/tmp/spot-orphan-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = ServerVersions.bundledHelper(in: bundle)
+        let versions = ServerVersions(directory: root.appendingPathComponent("Versions"), bundledHelper: helper)
+        try versions.prepare()
+        let run = root.appendingPathComponent("run")
+        let state = run.appendingPathComponent("state")
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let path = run.appendingPathComponent("s").path
+        func orphan(_ binary: URL) throws -> (pid_t, ControlConnection) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", "\"$@\" </dev/null >&2 & echo $!", "sh",
+                                 binary.path, "server", "run", "--listen", "unix://\(path)", "--state-dir", state.path]
+            process.environment = ["HOME": run.path, "PATH": "/usr/bin:/bin", "SHELL": "/bin/zsh"]
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = FileHandle.standardError
+            try process.run()
+            process.waitUntilExit()
+            let pid = try XCTUnwrap(pid_t(String(decoding: output.fileHandleForReading.readDataToEndOfFile(),
+                                                as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+            let deadline = Date().addingTimeInterval(5)
+            while try UnixWebSocket.localPeerPID(path) != pid, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            return (pid, try ControlConnection(path: path, expectedPeerPID: pid, onEvent: { _ in }))
+        }
+        let (foreignPID, foreign) = try orphan(helper.appendingPathComponent("Contents/MacOS/spot"))
+        defer {
+            try? _ = foreign.request("server.stop")
+            foreign.close()
+        }
+        XCTAssertThrowsError(try LocalSpotServer(executable: versions.executable, runtimeDirectory: run,
+                                                  verifyOrphan: versions.verifyOrphan)) {
+            XCTAssertEqual($0.localizedDescription, "The Spot server socket is already in use by another process")
+        }
+        XCTAssertEqual(try foreign.request("server.status")["pid"] as? Int, Int(foreignPID))
+        _ = try foreign.request("server.stop")
+        foreign.close()
+        let deadline = Date().addingTimeInterval(5)
+        while FileManager.default.fileExists(atPath: path), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let (oldPID, old) = try orphan(versions.executable)
+        defer {
+            try? _ = old.request("server.stop")
+            old.close()
+        }
+        let created = try old.request("session.create", ["label": "Crash recovery", "initial_windows": [
+            ["layout": ["block": ["flavor": "com.superlogical.terminal.shell"]]]
+        ]])
+        let session = try XCTUnwrap(created["session_id"] as? String)
+        old.close()
+
+        let workspace = Workspace(bundle: bundle, serverRoot: root)
+        workspace.start()
+        let startupDeadline = Date().addingTimeInterval(10)
+        while workspace.localServerStatus == nil, workspace.serverStartupFailure == nil, Date() < startupDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNil(workspace.serverStartupFailure)
+        XCTAssertNotEqual(try XCTUnwrap(workspace.localServerStatus?.pid), Int(oldPID))
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertNotNil(workspace.activePane)
+    }
+
+    @MainActor
     func testBundledServerStagesAndRestartsWithoutDiscardingSessions() throws {
         let bundle = try appBundle()
         let root = URL(fileURLWithPath: "/tmp/spot-upd-" + UUID().uuidString.prefix(8))

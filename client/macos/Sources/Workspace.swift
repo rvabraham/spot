@@ -1414,8 +1414,9 @@ final class Workspace: ObservableObject {
                                             bundledHelper: ServerVersions.bundledHelper(in: bundle)) }
         }
 
-        private func startLocal(executable: URL, root: URL, onEvent: @escaping (ControlConnection.Object) -> Void) throws {
-            let next = try LocalSpotServer(executable: executable, runtimeDirectory: root)
+        private func startLocal(_ versions: ServerVersions, root: URL, onEvent: @escaping (ControlConnection.Object) -> Void) throws {
+            let next = try LocalSpotServer(executable: versions.executable, runtimeDirectory: root,
+                                           verifyOrphan: versions.verifyOrphan)
             do {
                 let connection = try next.connect(onEvent: onEvent)
                 do {
@@ -1455,7 +1456,7 @@ final class Workspace: ObservableObject {
 
         private func openSelectedServer(_ versions: ServerVersions, root: URL,
                                         onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
-            try startLocal(executable: versions.executable, root: root.appendingPathComponent("run"), onEvent: onEvent)
+            try startLocal(versions, root: root.appendingPathComponent("run"), onEvent: onEvent)
             do {
                 if !session.isEmpty { return try attach(session) }
                 if let saved = try listSessions().first { return try attach(saved.id) }
