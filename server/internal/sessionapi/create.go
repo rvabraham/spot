@@ -73,10 +73,14 @@ func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput) (a
 type BlockSpec struct {
 	Flavor  string          `json:"flavor"`
 	Label   apitypes.Label  `json:"label"`
+	Host    string          `json:"host"`
 	Options json.RawMessage `json:"options"`
 }
 
 func (b BlockSpec) Create(ctx context.Context, sess *session.Session) (*session.Block, error) {
+	if b.Host != "" {
+		return nil, errors.New("the host has not been reached")
+	}
 	if err := ValidateNewBlock(session.BlockCreateReq{Flavor: b.Flavor, Label: b.Label, Options: b.Options}); err != nil {
 		return nil, err
 	}

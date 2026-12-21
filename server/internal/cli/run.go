@@ -73,7 +73,7 @@ func (o runSplitOptions) splitPlacement() (axis, side string, ratio float64, err
 }
 
 func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opts runSplitOptions) error {
-	node, err := opts.terminal.blockInput(command, opts.label)
+	node, err := t.terminalBlockInput(cmd, opts.terminal, command, opts.label)
 	if err != nil {
 		return err
 	}
@@ -101,16 +101,16 @@ func (t *endpoint) createTerminalBlock(cmd *cobra.Command, command []string, opt
 		return err
 	}
 	if opts.wait {
-		return t.createAndWaitForTerminal(cmd, ids[0], method, raw, opts.json)
+		return t.createAndWaitForTerminal(cmd, ids[0], method, raw, opts.json, opts.terminal.host)
 	}
 	reply, err := t.callAPIMethod(cmd, "", method, raw)
 	if err != nil {
-		return err
+		return hostCreationError(opts.terminal.host, err)
 	}
 	return writeBlockCreationResult(cmd, reply, opts.json)
 }
 
-func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, method string, raw json.RawMessage, asJSON bool) error {
+func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, method string, raw json.RawMessage, asJSON bool, host string) error {
 	ctx := cmd.Context()
 	open, cancel := context.WithTimeout(ctx, t.timeout)
 	client, err := t.connect(open)
@@ -140,7 +140,7 @@ func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, metho
 	}
 	reply, err := request(method, raw)
 	if err != nil {
-		return err
+		return hostCreationError(host, err)
 	}
 	id, err := createdTerminalID(reply)
 	if err != nil {

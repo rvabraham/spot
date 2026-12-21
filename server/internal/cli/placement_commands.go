@@ -10,7 +10,7 @@ import (
 )
 
 func (t *endpoint) newBlockNewCommand() *cobra.Command {
-	var session, window, block, label, direction string
+	var session, window, block, label, direction, host string
 	var ratio float64
 	var focus, asJSON bool
 	cmd := &cobra.Command{Use: "new [flags] FLAVOR [OPTIONS]", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
@@ -28,11 +28,18 @@ func (t *endpoint) newBlockNewCommand() *cobra.Command {
 		if err != nil {
 			return commandUsageError(cmd, err)
 		}
+		var hostID string
+		if host != "" {
+			hostID, err = t.serverHostID(cmd, host)
+			if err != nil {
+				return err
+			}
+		}
 		ids, err := t.listSessionIDs(cmd, session, false)
 		if err != nil {
 			return err
 		}
-		useSplit := asJSON || !focus || len(options) != 0 || label != "" || window != "" || block != "" ||
+		useSplit := asJSON || !focus || len(options) != 0 || label != "" || window != "" || block != "" || hostID != "" ||
 			cmd.Flags().Changed("split") || cmd.Flags().Changed("ratio")
 		if !useSplit {
 			raw, err := t.callAPIMethod(cmd, "", "server.version", nil)
@@ -58,6 +65,9 @@ func (t *endpoint) newBlockNewCommand() *cobra.Command {
 			if options != nil {
 				node["options"] = options
 			}
+			if hostID != "" {
+				node["host"] = hostID
+			}
 			raw, err := json.Marshal(map[string]any{"session_id": ids[0], "anchor_id": anchor, "direction": axis,
 				"side": side, "ratio": fraction, "focus": focus, "layout": map[string]any{"block": node}})
 			if err != nil {
@@ -65,7 +75,7 @@ func (t *endpoint) newBlockNewCommand() *cobra.Command {
 			}
 			reply, err := t.callAPIMethod(cmd, "", "session.new_split", raw)
 			if err != nil {
-				return err
+				return hostCreationError(host, err)
 			}
 			return writeBlockCreationResult(cmd, reply, asJSON)
 		}
@@ -89,6 +99,7 @@ func (t *endpoint) newBlockNewCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&session, "session", "s", "", "use session SESSION")
 	cmd.Flags().StringVarP(&window, "window", "w", "", "use window WINDOW")
 	cmd.Flags().StringVarP(&block, "block", "b", "", "use BLOCK as the split anchor")
+	cmd.Flags().StringVarP(&host, "host", "H", "", "run the block on HOST")
 	cmd.Flags().StringVar(&label, "label", "", "set the new block label")
 	cmd.Flags().StringVar(&direction, "split", "right", "place left, right, above or below")
 	cmd.Flags().Float64Var(&ratio, "ratio", 50, "percentage of the split for the new block")

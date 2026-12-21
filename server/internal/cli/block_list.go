@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,7 +19,7 @@ func (t *endpoint) newBlockListCommand() *cobra.Command {
 
 func (t *endpoint) blockList(cmd *cobra.Command, opts placementListOptions) error {
 	if cmd.Flags().Changed("host") && cmd.Flags().Changed("local") {
-		return commandUsageError(cmd, fmt.Errorf("if any flags in the group [host local] are set none of the others can be; [host local] were all set"))
+		return commandUsageError(cmd, errors.New("if any flags in the group [host local] are set none of the others can be; [host local] were all set"))
 	}
 	if opts.host != "" {
 		id, err := t.serverHostID(cmd, opts.host)
@@ -50,6 +51,13 @@ func (t *endpoint) serverHostID(cmd *cobra.Command, selector string) (string, er
 	err = fmt.Errorf("the server has no host %q in its host list. %s", selector, available)
 	cmd.PrintErrf("Error: %v\n", err)
 	return "", withExitStatus(3, err)
+}
+
+func hostCreationError(host string, err error) error {
+	if host == "" || err == nil {
+		return err
+	}
+	return fmt.Errorf("cannot create the block on host %q: %w", host, err)
 }
 
 func renderBlockList(cmd *cobra.Command, rows []json.RawMessage, sessions []string, short bool) error {

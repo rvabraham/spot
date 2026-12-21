@@ -217,6 +217,21 @@ def workflows(client, server, root, flags=(), preview=False):
                   lambda p: "group [host local]" in p.stderr, code=2)
             probe("block-list-filter-add-host", ("hosts", "add", "OtherTest", "127.0.0.1:7297"))
             probe("block-list-other-host", ("block", "list", *s, "-H", "othertest", "--json"), member("blocks", []))
+            for name, prefix, suffix in (
+                ("new", ("new", "remote"), ("--", "sleep", "60")),
+                ("session-new", ("session", "new", "remote"), ("--", "sleep", "60")),
+                ("run", ("run", *s, "--wait"), ("--", "sleep", "60")),
+                ("split", ("split", *s), ()),
+                ("window-new", ("window", "new", *s), ("remote",)),
+                ("block-new", ("block", "new", *s), ("com.superlogical.terminal.shell",)),
+            ):
+                probe(f"{name}-missing-host", (*prefix, "-H", "missing", *suffix),
+                      lambda p: not p.stdout and 'the server has no host "missing"' in p.stderr, code=3)
+                probe(f"{name}-unreached-host", (*prefix, "--host", "OtherTest", *suffix),
+                      lambda p: not p.stdout and 'cannot create the block on host "OtherTest"' in p.stderr and
+                      "the host has not been reached" in p.stderr, code=1)
+            probe("no-local-session-on-host-failure", ("ls", "--json"),
+                  lambda p: [item["session_id"] for item in json.loads(p.stdout)["sessions"]] == [session])
             probe("block-list-filter-remove-host", ("hosts", "remove", "OtherTest"))
         probe("block-inspect", ("block", "inspect", *s, block), has(block))
         probe("block-rename", ("block", "rename", *s, block, "original"))
