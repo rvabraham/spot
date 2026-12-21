@@ -29,6 +29,8 @@ type options struct {
 	AuthorizedKey string
 	UnixTarget    string
 	TCPPort       uint16
+	ListenPort    uint16
+	HostKeyPath   string
 }
 
 type endpoint struct {
@@ -71,11 +73,7 @@ func serve(ctx context.Context, home string, opts options, ready func(endpoint) 
 		}
 		authorized = key
 	}
-	_, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	host, err := ssh.NewSignerFromKey(private)
+	host, err := fixtureHostKey(opts.HostKeyPath)
 	if err != nil {
 		return err
 	}
@@ -95,7 +93,7 @@ func serve(ctx context.Context, home string, opts options, ready func(endpoint) 
 		},
 	}
 	config.AddHostKey(host)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(opts.ListenPort))))
 	if err != nil {
 		return err
 	}
@@ -118,6 +116,24 @@ func serve(ctx context.Context, home string, opts options, ready func(endpoint) 
 		}
 		go serveConnection(ctx, conn, config, home, opts)
 	}
+}
+
+func fixtureHostKey(keyPath string) (ssh.Signer, error) {
+	if keyPath != "" {
+		if !filepath.IsAbs(keyPath) {
+			return nil, errors.New("fixture host key path must be absolute")
+		}
+		key, err := os.ReadFile(keyPath)
+		if err != nil {
+			return nil, err
+		}
+		return ssh.ParsePrivateKey(key)
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return ssh.NewSignerFromKey(key)
 }
 
 func serveConnection(ctx context.Context, conn net.Conn, config *ssh.ServerConfig, home string, opts options) {

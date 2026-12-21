@@ -101,6 +101,7 @@ struct SpotSettingsView: View {
     @Binding var fontSize: Double
     @ObservedObject var remoteHosts: RemoteHosts
     var serverStatus: LocalServerStatus? = nil
+    var retryRemoteHost: ((SSHRemoteHost) -> Void)? = nil
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
     @AppStorage("rex.developer-mode-enabled") private var developerMode = false
@@ -151,6 +152,27 @@ struct SpotSettingsView: View {
         .background(background)
         .sheet(item: $hostEditor) { draft in
             RemoteHostEditor(draft: draft, save: remoteHosts.save)
+        }
+        .sheet(item: $remoteHosts.selectedFailure) { failure in
+            VStack(alignment: .leading, spacing: 16) {
+                Label("Couldn’t Connect to \(failure.host.title)", systemImage: "exclamationmark.triangle")
+                    .font(.headline)
+                Text("Host Details").font(.subheadline.bold())
+                LabeledContent("URL", value: failure.host.address.absoluteString).textSelection(.enabled)
+                LabeledContent("Reason") { Text(failure.reason).textSelection(.enabled) }
+                HStack {
+                    Spacer()
+                    Button("Close") { remoteHosts.selectedFailure = nil }.keyboardShortcut(.cancelAction)
+                    if let retryRemoteHost {
+                        Button("Retry") {
+                            remoteHosts.selectedFailure = nil
+                            retryRemoteHost(failure.host)
+                        }.keyboardShortcut(.defaultAction)
+                    }
+                }
+            }
+            .padding(20)
+            .frame(width: 440)
         }
     }
 
@@ -286,6 +308,13 @@ struct SpotSettingsView: View {
                     ForEach(remoteHosts.hosts) { host in
                         row(host.title) {
                             Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
+                            if let failure = remoteHosts.failures[host.id] {
+                                Button("Couldn’t connect") { remoteHosts.selectedFailure = failure }
+                                    .buttonStyle(.plain).foregroundStyle(.orange)
+                                if let retryRemoteHost {
+                                    Button("Retry") { retryRemoteHost(host) }.buttonStyle(.plain)
+                                }
+                            }
                             Button { hostEditor = .init(host) } label: { Image(systemName: "info.circle") }
                                 .buttonStyle(.plain).accessibilityLabel("Edit \(host.title)")
                         }

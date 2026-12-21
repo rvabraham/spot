@@ -13,6 +13,12 @@ struct SSHRemoteHost: Codable, Identifiable, Equatable {
 }
 
 final class RemoteHosts: ObservableObject {
+    struct Failure: Identifiable {
+        let host: SSHRemoteHost
+        let reason: String
+        var id: UUID { host.id }
+    }
+
     struct Draft: Identifiable {
         let id: UUID
         let isNew: Bool
@@ -30,11 +36,17 @@ final class RemoteHosts: ObservableObject {
     private static let storageKey = "Spot.remoteSSHHosts"
     private let defaults: UserDefaults
     @Published private(set) var hosts: [SSHRemoteHost]
+    @Published private(set) var failures: [UUID: Failure] = [:]
+    @Published var selectedFailure: Failure?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         hosts = defaults.data(forKey: Self.storageKey)
             .flatMap { try? JSONDecoder().decode([SSHRemoteHost].self, from: $0) } ?? []
+    }
+
+    func recordFailure(_ reason: String?, for host: SSHRemoteHost) {
+        failures[host.id] = reason.map { Failure(host: host, reason: $0) }
     }
 
     func save(_ draft: Draft) throws {
@@ -52,7 +64,10 @@ final class RemoteHosts: ObservableObject {
         let hostRecord = SSHRemoteHost(id: draft.id, address: address,
                                        name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines))
         var updated = hosts
-        if let index = updated.firstIndex(where: { $0.id == draft.id }) { updated[index] = hostRecord }
+        if let index = updated.firstIndex(where: { $0.id == draft.id }) {
+            if updated[index].address != address { failures[draft.id] = nil }
+            updated[index] = hostRecord
+        }
         else { updated.append(hostRecord) }
         defaults.set(try JSONEncoder().encode(updated), forKey: Self.storageKey)
         hosts = updated

@@ -324,28 +324,47 @@ final class SpotTests: XCTestCase {
         let remote = try LocalSpotServer(bundle: bundle)
         let probe = try remote.connect()
         defer { probe.close() }
-        let fixture = Process()
-        let input = Pipe(), output = Pipe()
-        fixture.executableURL = URL(fileURLWithPath: fixturePath)
-        fixture.standardInput = input
-        fixture.standardOutput = output
-        fixture.standardError = FileHandle.standardError
-        try fixture.run()
-        defer {
-            if fixture.isRunning { fixture.terminate() }
-            fixture.waitUntilExit()
-        }
-        try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: [
-            "User": "fixture", "Password": "fixture-only", "UnixTarget": probe.path
-        ]))
-        try input.fileHandleForWriting.close()
-        var ready = Data()
-        while let next = try output.fileHandleForReading.read(upToCount: 1), next != Data([10]) {
-            ready.append(next)
-        }
-        let response = try XCTUnwrap(JSONSerialization.jsonObject(with: ready) as? [String: String])
-        let target = try XCTUnwrap(response["address"])
         let suite = "SpotTests.ssh.\(UUID())"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hostKey = directory.appendingPathComponent("fixture_host_key")
+        let keygen = Process()
+        keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
+        keygen.arguments = ["-q", "-t", "ed25519", "-N", "", "-f", hostKey.path]
+        try keygen.run()
+        keygen.waitUntilExit()
+        XCTAssertEqual(keygen.terminationStatus, 0)
+        var fixture: Process?
+        defer {
+            if let fixture, fixture.isRunning {
+                fixture.terminate()
+                fixture.waitUntilExit()
+            }
+        }
+        func startFixture(port: Int = 0) throws -> [String: String] {
+            let process = Process()
+            let input = Pipe(), output = Pipe()
+            process.executableURL = URL(fileURLWithPath: fixturePath)
+            process.standardInput = input
+            process.standardOutput = output
+            process.standardError = FileHandle.standardError
+            try process.run()
+            fixture = process
+            try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: [
+                "User": "fixture", "Password": "fixture-only", "UnixTarget": probe.path,
+                "HostKeyPath": hostKey.path, "ListenPort": port
+            ]))
+            try input.fileHandleForWriting.close()
+            var ready = Data()
+            while let next = try output.fileHandleForReading.read(upToCount: 1), next != Data([10]) {
+                ready.append(next)
+            }
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: ready) as? [String: String])
+        }
+        let response = try startFixture()
+        let target = try XCTUnwrap(response["address"])
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let hosts = RemoteHosts(defaults: defaults)
@@ -353,10 +372,6 @@ final class SpotTests: XCTestCase {
         draft.address = "ssh://fixture@\(target)\(probe.path)"
         try hosts.save(draft)
         let host = try XCTUnwrap(hosts.hosts.first)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: directory) }
         let knownHosts = directory.appendingPathComponent("known_hosts")
         try Data().write(to: knownHosts)
         let workspace = Workspace(bundle: bundle, remoteHosts: hosts, sshKnownHosts: knownHosts)
@@ -387,6 +402,14 @@ final class SpotTests: XCTestCase {
         waitFor(hostKeyRejected)
         XCTAssertEqual(try Data(contentsOf: knownHosts), Data())
         XCTAssertEqual(workspace.currentSession, localSession)
+        var settingsDestination: SettingsDestination?
+        workspace.openSettings = { settingsDestination = $0 }
+        workspace.showRemoteHostFailure(host)
+        XCTAssertEqual(settingsDestination, .remoteHosts)
+        XCTAssertEqual(hosts.selectedFailure?.host.address, host.address)
+        XCTAssertTrue(try XCTUnwrap(hosts.selectedFailure?.reason).hasPrefix("Host key verification failed."))
+        XCTAssertNil(workspace.remoteSignIn)
+        hosts.selectedFailure = nil
         let key = try XCTUnwrap(response["hostKey"])
         let endpoint = try SSHEndpoint(host.address)
         try Data("[\(endpoint.host)]:\(endpoint.port) \(key)\n".utf8).write(to: knownHosts)
@@ -412,7 +435,8 @@ final class SpotTests: XCTestCase {
             return text.contains("SPOT_SSH_REMOTE_OUTPUT")
         }
         let remoteSession = workspace.currentSession
-        fixture.terminate()
+        fixture?.terminate()
+        fixture?.waitUntilExit()
         waitFor { workspace.reconnectingHost?.id == host.id }
         XCTAssertEqual(workspace.currentSession, remoteSession)
         XCTAssertTrue(workspace.activePane === pane)
@@ -420,6 +444,24 @@ final class SpotTests: XCTestCase {
         pane.surface?.forEachCell { _, _, cell, _, _, _, _ in preserved += cell }
         XCTAssertTrue(preserved.contains("SPOT_SSH_REMOTE_OUTPUT"))
         waitFor { workspace.connectingHost == nil }
+        XCTAssertEqual(try startFixture(port: endpoint.port)["hostKey"], key)
+        workspace.connectHost(host)
+        waitFor {
+            if case .password(_, wrong: false) = workspace.remoteSignIn { return true }
+            return false
+        }
+        workspace.connectHost(host, password: "fixture-only")
+        waitFor { workspace.reconnectingHost == nil }
+        XCTAssertEqual(workspace.currentSession, remoteSession)
+        XCTAssertNil(hosts.failures[host.id])
+        let restoredPane = try XCTUnwrap(workspace.activePane)
+        XCTAssertEqual(restoredPane.id, pane.id)
+        workspace.terminal("write", pane: restoredPane.id, args: ["data": "printf '%s%s\\n' SPOT_SSH_ RESUMED_OUTPUT\n"])
+        waitFor {
+            var text = ""
+            restoredPane.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+            return text.contains("SPOT_SSH_REMOTE_OUTPUT") && text.contains("SPOT_SSH_RESUMED_OUTPUT")
+        }
         workspace.returnToLocalSession()
         waitFor { workspace.currentSession == localSession && workspace.currentRemoteHost == nil }
         XCTAssertNil(workspace.reconnectingHost)

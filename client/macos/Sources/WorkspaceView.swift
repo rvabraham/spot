@@ -66,9 +66,7 @@ struct WorkspaceView: View {
                     Button("Retry") { workspace.connectHost(host) }
                         .keyboardShortcut(.defaultAction)
                     Button("Show in Settings") {
-                        workspace.remoteSignIn = nil
-                        if let openSettings = workspace.openSettings { openSettings(.remoteHosts) }
-                        else { workspace.remoteHostEditor = .init(host) }
+                        workspace.showRemoteHostFailure(host)
                     }
                 }
                 .padding(10)

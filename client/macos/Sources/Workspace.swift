@@ -224,16 +224,25 @@ final class Workspace: ObservableObject {
                 self.connectingHost = nil
                 switch result {
                 case let .success(opened):
+                    self.remoteHosts.recordFailure(nil, for: host)
                     self.remoteConnection = connectionID
                     self.reconnectingHost = nil
                     self.currentRemoteHost = host.id
                     self.show(opened)
                 case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
                 case .failure(SSHRemoteError.wrongPassword): self.remoteSignIn = .password(host, wrong: true)
-                case let .failure(error): self.remoteSignIn = .failed(host, error.localizedDescription)
+                case let .failure(error):
+                    self.remoteHosts.recordFailure(error.localizedDescription, for: host)
+                    self.remoteSignIn = .failed(host, error.localizedDescription)
                 }
             }
         }
+    }
+
+    func showRemoteHostFailure(_ host: SSHRemoteHost) {
+        remoteSignIn = nil
+        remoteHosts.selectedFailure = remoteHosts.failures[host.id]
+        openSettings?(.remoteHosts)
     }
 
     func returnToLocalSession() {
