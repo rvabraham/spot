@@ -4388,6 +4388,63 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - timeoutStart, 0.9)
     }
 
+    @MainActor
+    func testKeptTerminalHidesCursorOnExitAndReopen() throws {
+        let server = try LocalSpotServer(bundle: appBundle())
+        defer { server.stop() }
+        let control = try server.connect()
+        defer { control.close() }
+        let result = try control.request("session.create", ["initial_windows": [
+            ["layout": ["block": ["flavor": "com.superlogical.terminal.shell",
+                                  "options": ["shell": "none", "command": ["/bin/sh"],
+                                              "exit": ["on_completion": false]]]]]
+        ]])
+        let session = try XCTUnwrap(result["session_id"] as? String)
+        let windows = try XCTUnwrap(result["initial_windows"] as? [[String: Any]])
+        let block = try XCTUnwrap((windows.first?["block_ids"] as? [String])?.first)
+        _ = try control.request("session.attach", ["session_id": session])
+
+        func visibleText(_ surface: TerminalSurface) -> String {
+            var content = ""
+            surface.forEachCell { _, _, text, _, _, _, _ in content += text }
+            return content
+        }
+
+        let marker = "KEPT_READY"
+        func openPane() throws -> TerminalPane {
+            TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block))
+        }
+        func waitFor(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            while !condition(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertTrue(condition())
+        }
+        let pane = try openPane()
+        let surface = try XCTUnwrap(pane.surface)
+        func write(_ data: String) throws {
+            _ = try control.request("com.superlogical.terminal.write", [
+                "session_id": session, "block_id": block, "args": ["data": data]
+            ])
+        }
+        try write("printf '\\033[?25h\\033[2 qKEPT_%s\\n' READY\r")
+        waitFor { visibleText(surface).contains(marker) }
+        XCTAssertNotNil(surface.cursor)
+        try write("exit 7\r")
+        waitFor { surface.childExited }
+        XCTAssertTrue(visibleText(surface).contains(marker))
+        XCTAssertNil(surface.cursor)
+        XCTAssertNil(pane.failure)
+
+        let reopened = try openPane()
+        let restored = try XCTUnwrap(reopened.surface)
+        waitFor { restored.childExited }
+        XCTAssertTrue(visibleText(restored).contains(marker))
+        XCTAssertNil(restored.cursor)
+        XCTAssertNil(reopened.failure)
+    }
+
     func testPrivateServerRunsShellAndRendersOffscreen() throws {
         let endpoint = "SPOT_SERVER"
         let previous = getenv(endpoint).map { String(cString: $0) }

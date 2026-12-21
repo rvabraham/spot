@@ -49,7 +49,7 @@ final class TerminalPane: ObservableObject, Identifiable {
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.failure == nil else { return }
+                    guard let self, self.failure == nil, self.surface?.childExited != true else { return }
                     self.failure = error.localizedDescription
                 }
             }
