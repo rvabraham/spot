@@ -4,7 +4,38 @@ import Metal
 import SwiftUI
 import XCTest
 
+private final class PaletteEffectReport: NSObject, XCTestObservation {
+    static let shared = PaletteEffectReport()
+    private let lock = NSLock()
+    private var effects = Set<String>()
+
+    func testCaseDidFinish(_ testCase: XCTestCase) {
+        guard let test = testCase as? SpotTests, test.testRun?.hasSucceeded == true else { return }
+        lock.lock()
+        effects.formUnion(test.verifiedPaletteEffects)
+        lock.unlock()
+    }
+
+    func testBundleDidFinish(_ testBundle: Bundle) {
+        lock.lock()
+        print("SPOT_PALETTE_TESTED_EFFECTS \(effects.count)/120")
+        print("SPOT_PALETTE_TESTED_IDS \(effects.sorted().joined(separator: " "))")
+        lock.unlock()
+    }
+}
+
 final class SpotTests: XCTestCase {
+    fileprivate var verifiedPaletteEffects = Set<String>()
+
+    override class func setUp() {
+        super.setUp()
+        XCTestObservationCenter.shared.addTestObserver(PaletteEffectReport.shared)
+    }
+
+    private func creditPaletteEffects(_ ids: String...) {
+        verifiedPaletteEffects.formUnion(ids)
+    }
+
     private func appBundle() throws -> Bundle {
         let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
         return try XCTUnwrap(Bundle(url: products.appendingPathComponent("Spot.app")))
@@ -121,6 +152,7 @@ final class SpotTests: XCTestCase {
             XCTAssertEqual(destination, expected)
             XCTAssertFalse(workspace.palette)
         }
+        creditPaletteEffects("client.settings")
         for page in SettingsDestination.allCases {
             let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark),
                                            fontSize: .constant(12), remoteHosts: workspace.remoteHosts)
@@ -247,6 +279,7 @@ final class SpotTests: XCTestCase {
         let renderer = ImageRenderer(content: SessionPickerView(sessions: workspace.sessions, selection: first,
                                                                select: { _ in }, create: {}))
         XCTAssertNotNil(renderer.cgImage)
+        creditPaletteEffects("session.new", "session.switch")
     }
 
     @MainActor
@@ -278,6 +311,7 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(edited.title, "Loopback")
         XCTAssertEqual(edited.address.port, 2223)
         XCTAssertEqual(hosts.hosts.count, 1)
+        creditPaletteEffects("client.host.add")
     }
 
     @MainActor
@@ -348,6 +382,7 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.perform("client.notice.dismiss"))
         XCTAssertNil(workspace.remoteSignIn)
         XCTAssertFalse(workspace.perform("client.notice.dismiss"))
+        creditPaletteEffects("client.notice.dismiss")
         workspace.connectHost(host)
         waitFor(hostKeyRejected)
         XCTAssertEqual(try Data(contentsOf: knownHosts), Data())
@@ -429,6 +464,7 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.currentSession == session }
         XCTAssertEqual(workspace.tabs.map(\.id), [tab])
         XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), [pane])
+        creditPaletteEffects("client.tab.close_others", "pane.close_others", "pane.paste")
     }
 
     @MainActor
@@ -476,9 +512,13 @@ final class SpotTests: XCTestCase {
             XCTAssertFalse(workspace.zoom)
             XCTAssertTrue(workspace.perform("pane.close"))
             waitFor { workspace.tab?.tree.panes.map(\.id) == [original] }
+            creditPaletteEffects("pane.split.\(direction)", "pane.focus.\(direction)", "pane.focus.\(opposite)")
         }
         XCTAssertTrue(workspace.perform("client.tab.close"))
         waitFor { workspace.tabs.map(\.id) == [first] }
+        creditPaletteEffects("client.tab.new", "client.tab.previous", "client.tab.next", "client.tab.move.backward",
+                             "client.tab.move.forward", "pane.focus_next", "pane.focus_previous", "pane.zoom",
+                             "pane.close", "client.tab.close")
     }
 
     @MainActor
@@ -499,6 +539,9 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.activityGrouping, .priority)
         XCTAssertTrue(workspace.perform("client.sidebar.activity.toggle"))
         XCTAssertFalse(workspace.activityVisible)
+        creditPaletteEffects("client.font.increase", "client.font.decrease", "client.font.reset",
+                             "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority",
+                             "client.sidebar.activity.toggle")
     }
 
     @MainActor
@@ -517,6 +560,7 @@ final class SpotTests: XCTestCase {
         let block = try XCTUnwrap(workspace.activePane?.id)
         XCTAssertTrue(workspace.perform("pane.copy_id", pasteboard: pasteboard))
         XCTAssertEqual(pasteboard.string(forType: .string), block)
+        creditPaletteEffects("client.version.copy", "pane.copy_id")
     }
 
     @MainActor
@@ -557,6 +601,7 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.sessions.first { $0.id == session }?.label, "Build session")
         XCTAssertEqual(workspace.tab?.title, "Build tab")
         XCTAssertEqual(workspace.activePane?.title, "Build pane")
+        creditPaletteEffects("session.rename", "client.tab.rename", "pane.rename")
     }
 
     @MainActor
