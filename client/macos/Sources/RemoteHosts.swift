@@ -189,7 +189,7 @@ struct RemoteHostEditor: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    Text("Save an SSH address to connect from this Mac.")
+                    Text("Spot saves the address and connects to it from this Mac.")
                         .font(.system(size: 13)).foregroundStyle(footnoteColor)
                 }
             }
@@ -202,7 +202,8 @@ struct RemoteHostEditor: View {
                     .padding(.leading, 10)
                 VStack(spacing: 0) {
                     field("URL") {
-                        TextField("Host URL", text: $draft.address, prompt: Text("ssh://you@studio.local"))
+                        TextField("Host URL", text: $draft.address,
+                                  prompt: Text("ssh://you@studio.local").foregroundStyle(.tertiary))
                             .textFieldStyle(.plain)
                             .modifier(HostTextFieldBezel(focused: urlFocused))
                             .accessibilityLabel("Host URL")
@@ -276,9 +277,14 @@ struct RemoteHostEditor: View {
                 .background(Color(nsColor: .textBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(focused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12),
-                                      lineWidth: focused ? 2 : 1)
+                        .strokeBorder(Color.primary.opacity(0.12))
                         .allowsHitTesting(false)
+                    if focused {
+                        RoundedRectangle(cornerRadius: 6)
+                            .inset(by: -2)
+                            .strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 3)
+                            .allowsHitTesting(false)
+                    }
                 }
         }
     }

@@ -1081,7 +1081,9 @@ struct SpotSettingsView: View {
                     } else if let startServer {
                         Button("Start Server", action: startServer).buttonBorderShape(.capsule)
                     } else {
-                        Button("Stop Server…", role: .destructive) { confirmStopServer = true }
+                        Button(role: .destructive) { confirmStopServer = true } label: {
+                            Text("Stop Server…").padding(.horizontal, -2)
+                        }
                             .buttonBorderShape(.capsule)
                             .foregroundStyle(.red)
                             .disabled(stopServer == nil)
@@ -1102,9 +1104,12 @@ struct SpotSettingsView: View {
                                 .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         Spacer()
-                        Button("Set Up…", systemImage: "qrcode", action: openTailscaleSetup)
+                        Button(action: openTailscaleSetup) {
+                            Label("Set Up…", systemImage: "qrcode").padding(.horizontal, -2)
+                        }
                             .buttonStyle(.borderedProminent)
                             .buttonBorderShape(.capsule)
+                            .tint(settingsControlTint)
                             .accessibilityLabel("Set up Tailscale to pair a device")
                     }
                     .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
@@ -1159,8 +1164,8 @@ struct SpotSettingsView: View {
                                 .font(.system(size: 13, weight: .semibold))
                             Text(tailscaleStatus?.isRunning == true
                                  ? tailscaleStatus?.address ?? "This Mac is on your tailnet."
-                                 : "Sign in to connect this Mac to your tailnet.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                 : "Connect this Mac securely to your tailnet.")
+                                .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         .accessibilityElement(children: .combine)
                         Spacer()
@@ -1169,9 +1174,12 @@ struct SpotSettingsView: View {
                                 .buttonBorderShape(.capsule)
                                 .disabled(tailscaleBusy)
                         } else {
-                            Button("Sign In", action: openTailscaleSetup)
+                            Button(action: openTailscaleSetup) {
+                                Text("Sign In").padding(.horizontal, -2)
+                            }
                                 .buttonStyle(.borderedProminent)
                                 .buttonBorderShape(.capsule)
+                                .tint(settingsControlTint)
                                 .accessibilityLabel("Sign in to Tailscale")
                         }
                     }
@@ -1737,7 +1745,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Notification position").font(.system(size: 13))
                             Text("Displayed \(noticePosition.rawValue.lowercased())")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         Spacer()
                         Grid(horizontalSpacing: 3, verticalSpacing: 13) {
@@ -1825,7 +1833,7 @@ struct SpotSettingsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(event.rawValue.capitalized).font(.system(size: 13))
                                     Text(notificationChannels(for: event).map(\.rawValue).joined(separator: ", "))
-                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                                         .lineLimit(1)
                                 }
                             }
@@ -1980,10 +1988,11 @@ struct SpotSettingsView: View {
 
     private func appUpdateSettings(_ updates: AppUpdates) -> some View {
         row("Update Channel", subtitle: updates.channel.detail, minHeight: 44, prominentSubtitle: true) {
-            Picker("Update Channel", selection: Binding(get: { updates.channel }, set: { _ = updates.setChannel($0) })) {
-                ForEach(AppUpdates.Channel.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            .labelsHidden().frame(width: 96).disabled(!updates.canChangeChannel)
+            roundPopUp("Update Channel", Binding(
+                get: { updates.channel.rawValue },
+                set: { if let channel = AppUpdates.Channel(rawValue: $0) { _ = updates.setChannel(channel) } }
+            ), AppUpdates.Channel.allCases.map { ($0.title, $0.rawValue) }, width: 96)
+                .disabled(!updates.canChangeChannel)
             Button { appUpdateAutomationVisible = true } label: {
                 Image(systemName: "info.circle").frame(width: 17, height: 17)
                     .contentShape(Rectangle())
@@ -2069,8 +2078,8 @@ struct SpotSettingsView: View {
         let detail = dark ? Color(red: 0.060, green: 0.075, blue: 0.094) : Color(white: 0.96)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 1.5) {
-                ForEach([Color.red, .yellow, .green], id: \.self) { color in
-                    Circle().fill(color).frame(width: 2.5, height: 2.5)
+                ForEach([Color(red: 1, green: 0.33, blue: 0.29), .yellow, .green], id: \.self) { color in
+                    Circle().fill(color).frame(width: 3, height: 3)
                 }
             }
             VStack(spacing: 2) {
@@ -2084,7 +2093,7 @@ struct SpotSettingsView: View {
                 }
             }
         }
-        .padding(4)
+        .padding(3)
         .frame(width: 44, height: 40)
         .background(dark ? Color(white: 0.045) : .white, in: RoundedRectangle(cornerRadius: 6))
     }
@@ -2407,7 +2416,8 @@ struct SpotSettingsView: View {
                         }
                     }
                 }
-                .padding(7)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
                 .offset(y: 2)
                 .frame(width: 112, height: 68)
                 .foregroundStyle(foreground)
@@ -2465,12 +2475,12 @@ struct SpotSettingsView: View {
                     .labelsHidden().controlSize(.mini)
             }
             .padding(.leading, 6)
-            .frame(width: compact ? 64 : nil, height: compact ? 23 : nil, alignment: .leading)
-            .background(compact
+            .frame(width: compact ? 64 : nil, height: 23, alignment: .leading)
+            .background(unit != nil || compact
                         ? color(dark: (30, 32, 35), light: (250, 251, 252))
                         : .primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
             .overlay {
-                if compact {
+                if unit != nil || compact {
                     RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.11))
                         .allowsHitTesting(false)
                 }
@@ -2525,15 +2535,19 @@ struct SpotSettingsView: View {
                 terminalSample.padding(.horizontal, -4).padding(.top, 6)
                 row("Character spacing", minHeight: 39) {
                     HStack(spacing: 4) {
-                        Image(systemName: "textformat")
-                            .foregroundStyle(.secondary).accessibilityHidden(true)
+                        VStack(spacing: 0) {
+                            Text("Abc").font(.system(size: 11))
+                            Image(systemName: "arrow.left.and.right").font(.system(size: 7))
+                        }
+                        .foregroundStyle(settingsSecondaryLabelColor)
+                        .accessibilityHidden(true)
                         TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
                             .labelsHidden().textFieldStyle(.plain).frame(width: 28)
                             .accessibilityLabel("Character spacing adjustment in pixels")
                         Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
                             .labelsHidden().controlSize(.mini)
                     }
-                    .padding(.leading, 9)
+                    .padding(.leading, 8)
                     .frame(width: 86, height: 24, alignment: .leading)
                     .background(color(dark: (30, 32, 35), light: (250, 251, 252)), in: RoundedRectangle(cornerRadius: 5))
                     .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
@@ -2938,7 +2952,11 @@ struct SpotSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.title).font(.system(size: 13)).lineLimit(1)
                 HStack(spacing: 4) {
-                    Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
+                    Text(host.address.absoluteString)
+                        .foregroundStyle(settingsSecondaryLabelColor)
+                        .lineLimit(1)
+                        .frame(maxWidth: 187, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
                     if let failure {
                         Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
                         Button("Couldn’t connect") { remoteHosts.selectedFailure = failure }
