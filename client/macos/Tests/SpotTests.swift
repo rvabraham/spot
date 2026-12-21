@@ -331,7 +331,7 @@ final class SpotTests: XCTestCase {
         }
         let actions = try read("actions", as: [ClientAction].self)
         let shortcuts = try read("default-shortcuts", as: [DefaultShortcut].self)
-        XCTAssertEqual(Set(actions.map(\.id)).count, 235)
+        XCTAssertEqual(Set(actions.map(\.id)).count, 236)
         XCTAssertEqual(shortcuts.count, 86)
         XCTAssertEqual(Set(shortcuts.map(\.chord)).count, 84)
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
@@ -554,6 +554,8 @@ final class SpotTests: XCTestCase {
     func testPaneHeaderHeightPreservesCompactDensity() {
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: true), 18)
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: false), 28)
+        XCTAssertEqual(WorkspaceView.paneHeaderTerminalGap(compact: true), 0)
+        XCTAssertEqual(WorkspaceView.paneHeaderTerminalGap(compact: false), 3)
     }
 
     func testRightLayoutReservesTrafficLightSpaceForTheLeadingOrZoomedPane() {

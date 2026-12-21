@@ -1023,6 +1023,7 @@ struct WorkspaceView: View {
                         }
                     }
                 }
+                .padding(.bottom, Self.paneHeaderTerminalGap(compact: compact))
             }
             NativeTerminalView(pane: pane, workspace: workspace, focused: focused, glassTint: glassTint,
                                showsBackdrop: showsBackdrop)
@@ -1060,6 +1061,7 @@ struct WorkspaceView: View {
     }
 
     static func paneHeaderHeight(compact: Bool) -> CGFloat { compact ? 18 : 28 }
+    static func paneHeaderTerminalGap(compact: Bool) -> CGFloat { compact ? 0 : 3 }
 
     static func paneTitleInset(placement: WorkspaceToolbarPlacement, fullScreen: Bool, zoomed: Bool, leadingPane: Bool) -> CGFloat {
         placement == .right && !fullScreen && (zoomed || leadingPane) ? 94 : 14
