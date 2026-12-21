@@ -30,6 +30,7 @@ type targetCandidate struct {
 	Kind    string             `json:"kind"`
 	Session apitypes.SessionID `json:"session_id,omitzero"`
 	Window  apitypes.WindowID  `json:"window_id,omitzero"`
+	Layer   apitypes.LayerID   `json:"layer_id,omitzero"`
 	Block   apitypes.BlockID   `json:"block_id,omitzero"`
 	Client  string             `json:"client_id,omitempty"`
 	Label   string             `json:"label"`
@@ -439,12 +440,18 @@ type TargetCompleteOutput struct {
 }
 
 type Targets struct {
-	records func() []session.Record
-	clients func(apitypes.SessionID) []ClientView
+	records       func() []session.Record
+	clients       func(apitypes.SessionID) []ClientView
+	includeLayers bool
 }
 
 func NewTargets(records func() []session.Record, clients func(apitypes.SessionID) []ClientView) *Targets {
 	return &Targets{records: records, clients: clients}
+}
+
+func (t *Targets) WithLayers() *Targets {
+	t.includeLayers = true
+	return t
 }
 
 func (t *Targets) Register(router *Router) {
@@ -462,28 +469,37 @@ func (t *Targets) collectWindowTargets(r session.Record) []targetCandidate {
 
 // ? Project placement from the clean record rather than reading native session views.
 func (t *Targets) collectBlockTargets(r session.Record) []targetCandidate {
-	placed := make(map[apitypes.BlockID]apitypes.WindowID)
-	var walk func(*session.NodeRecord, apitypes.WindowID)
-	walk = func(n *session.NodeRecord, w apitypes.WindowID) {
+	type placement struct {
+		window apitypes.WindowID
+		layer  apitypes.LayerID
+	}
+	placed := make(map[apitypes.BlockID]placement)
+	var walk func(*session.NodeRecord, placement)
+	walk = func(n *session.NodeRecord, at placement) {
 		if n == nil {
 			return
 		}
 		if n.Split != nil {
-			walk(n.Split.Before, w)
-			walk(n.Split.After, w)
+			walk(n.Split.Before, at)
+			walk(n.Split.After, at)
 			return
 		}
-		placed[n.BlockID] = w
+		placed[n.BlockID] = at
 	}
 	for _, w := range r.Windows {
-		walk(w.Tiled.Root, w.WindowID)
+		walk(w.Tiled.Root, placement{w.WindowID, w.Tiled.LayerID})
 		for _, layer := range w.Floating {
-			walk(layer.Root, w.WindowID)
+			walk(layer.Root, placement{w.WindowID, layer.LayerID})
 		}
 	}
 	out := make([]targetCandidate, 0, len(r.Blocks))
 	for _, b := range r.Blocks {
-		out = append(out, targetCandidate{Kind: "block", Session: r.SessionID, Window: placed[b.BlockID], Block: b.BlockID, Label: string(b.Label)})
+		at := placed[b.BlockID]
+		item := targetCandidate{Kind: "block", Session: r.SessionID, Window: at.window, Block: b.BlockID, Label: string(b.Label)}
+		if t.includeLayers {
+			item.Layer = at.layer
+		}
+		out = append(out, item)
 	}
 	slices.SortFunc(out, func(a, b targetCandidate) int { return strings.Compare(targetCandidateID(a), targetCandidateID(b)) })
 	return out

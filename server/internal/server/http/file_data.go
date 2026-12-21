@@ -57,6 +57,7 @@ func (s *SessionControl) connectionScope(ctx context.Context) (context.Context, 
 	scope.data = &s.data
 	scope.fixture = &s.fixture
 	scope.config = &s.config
+	scope.presentation = s.blockPresentation()
 	scope.subscribe = s.events.SubscribeLive
 	scope.startEvents()
 	scope.sessionExists = func(id apitypes.SessionID) bool { _, err := s.lookup(id); return err == nil }

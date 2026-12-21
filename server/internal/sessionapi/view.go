@@ -17,6 +17,10 @@ type BlockView struct {
 	Owner     string            `json:"owner,omitempty"`
 	Placement string            `json:"placement,omitempty"`
 	WindowID  apitypes.WindowID `json:"window_id,omitzero"`
+	LayerID   apitypes.LayerID  `json:"layer_id,omitzero"`
+	UI        []string          `json:"ui,omitempty"`
+	Drag      bool              `json:"drag,omitempty"`
+	Drop      []string          `json:"drop,omitempty"`
 }
 
 type ViewBounds [4]float64
@@ -61,11 +65,17 @@ type ViewResult struct {
 	Windows  []windowView       `json:"windows,omitempty"`
 }
 
-func View(r session.Record) ViewResult {
+type BlockPresentation func(*BlockView)
+
+func View(r session.Record, presentation ...BlockPresentation) ViewResult {
 	out := ViewResult{Revision: r.ViewRevision, ID: r.SessionID, Label: r.Label, Active: r.ActiveWindowID}
 	blocks := make(map[apitypes.BlockID]BlockView, len(r.Blocks))
 	for _, b := range r.Blocks {
-		blocks[b.BlockID] = BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Owner: b.Owner}
+		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Owner: b.Owner}
+		for _, present := range presentation {
+			present(&item)
+		}
+		blocks[b.BlockID] = item
 	}
 	for _, w := range r.Windows {
 		view := windowView{ID: w.WindowID, Label: w.Label, Focused: w.FocusedBlockID, TiledZoomed: w.TiledZoomedBlockID}
@@ -111,20 +121,31 @@ func projectNode(n *session.NodeRecord, bounds ViewBounds, visit func(apitypes.B
 	return view
 }
 
-func ListBlocks(r session.Record) []BlockView {
-	placed := make(map[apitypes.BlockID]apitypes.WindowID)
+func ListBlocks(r session.Record, presentation ...BlockPresentation) []BlockView {
+	type placement struct {
+		window apitypes.WindowID
+		layer  apitypes.LayerID
+	}
+	placed := make(map[apitypes.BlockID]placement)
 	for _, w := range View(r).Windows {
 		for _, l := range w.Layers {
 			for _, b := range l.Blocks {
-				placed[b.ID] = w.ID
+				placed[b.ID] = placement{w.ID, l.ID}
 			}
 		}
 	}
 	out := make([]BlockView, 0, len(r.Blocks))
 	for _, b := range r.Blocks {
-		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Owner: b.Owner, WindowID: placed[b.BlockID], Placement: "detached"}
+		at := placed[b.BlockID]
+		item := BlockView{ID: b.BlockID, Label: b.Label, Creator: b.CreatorName, Flavor: b.Flavor, HostID: b.HostID, Owner: b.Owner, WindowID: at.window, Placement: "detached"}
 		if !item.WindowID.IsZero() {
 			item.Placement = "placed"
+		}
+		if len(presentation) != 0 {
+			item.LayerID = at.layer
+		}
+		for _, present := range presentation {
+			present(&item)
 		}
 		out = append(out, item)
 	}

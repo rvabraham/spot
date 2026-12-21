@@ -20,7 +20,7 @@ type NewSplitInput struct {
 }
 
 // ? This path handles block or focused-pane anchors and a single new leaf.
-func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput) (any, error) {
+func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput, owner string) (any, error) {
 	if err := args.Validate(); err != nil {
 		return nil, err
 	}
@@ -56,6 +56,12 @@ func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput) (a
 	block, err := args.Layout.Block.Create(ctx, sess)
 	if err != nil {
 		return nil, err
+	}
+	if owner != "" {
+		if _, err := sess.OwnBlocks(owner, []apitypes.BlockID{block.ID()}, "take"); err != nil {
+			_, closeErr := sess.CloseBlockTiled(block.ID())
+			return nil, errors.Join(err, closeErr)
+		}
 	}
 	split, rev, err := sess.SplitBlock(anchor, block.ID(), options...)
 	if err != nil {

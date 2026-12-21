@@ -25,7 +25,10 @@ def probe_preview(control, fixture, created, root, screen):
 
     def normalize(value):
         if isinstance(value, dict):
-            return {k: normalize(v) for k, v in value.items()}
+            obj = {k: normalize(v) for k, v in value.items()}
+            if isinstance(value.get("window_id"), str) and value.get("label") == f"Window {value['window_id'][-8:]}":
+                obj["label"] = "Window <id suffix>"
+            return obj
         if isinstance(value, list):
             return [normalize(v) for v in value]
         if isinstance(value, str):
@@ -43,6 +46,12 @@ def probe_preview(control, fixture, created, root, screen):
             result = {"result": json.loads(response["stdout"])}
             if method == "server.status" and isinstance(result["result"], dict):
                 result["result"].pop("pid", None)
+            if method == "session.bootstrap":
+                result["result"]["server_status"].pop("pid", None)
+            if method == "client.keymap":
+                config = result["result"].get("config", {})
+                if config.get("path") in {str(root / product / "init.lua") for product in ("rex", "spot")}:
+                    config["path"] = str(root / "<product>" / "init.lua")
         results[row] = normalize(result)
         return value
 

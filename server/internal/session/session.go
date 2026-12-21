@@ -21,6 +21,7 @@ type Session struct {
 	id                      apitypes.SessionID
 	label                   apitypes.Label
 	defaultLabel            apitypes.Label
+	flavorBlockLabels       bool
 	viewRevision            uint64
 	blockLimiter            *BlockLimiter
 	mu                      sync.RWMutex

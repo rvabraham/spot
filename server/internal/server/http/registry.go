@@ -18,11 +18,13 @@ import (
 type Descriptor = sessionapi.Descriptor
 
 type Registry struct {
-	methods   map[string]Descriptor
-	creators  map[string]string
-	schema    []byte
-	discovery json.RawMessage
-	blocks    []blockCatalog
+	methods        map[string]Descriptor
+	creators       map[string]string
+	schema         []byte
+	discovery      json.RawMessage
+	blocks         []blockCatalog
+	creatorDetails map[string]sessionapi.CreatorDetails
+	flavorDetails  map[string]sessionapi.FlavorDetail
 }
 
 type blockCatalog = sessionapi.BlockCatalog
@@ -34,6 +36,9 @@ var previewAudioCatalog json.RawMessage
 
 //go:embed preview-methods.json
 var previewMethods json.RawMessage
+
+//go:embed preview-creators.json
+var previewCreators json.RawMessage
 
 func newPreviewRegistry() (*Registry, error) {
 	var document map[string]json.RawMessage
@@ -61,26 +66,56 @@ func newPreviewRegistry() (*Registry, error) {
 		return nil, err
 	}
 	delta.Blocks["com.superlogical.terminal"] = append(delta.Blocks["com.superlogical.terminal"], json.RawMessage(previewTerminalInputSchema))
+	var audio map[string]json.RawMessage
+	if err := json.Unmarshal(previewAudioCatalog, &audio); err != nil {
+		return nil, err
+	}
+	var details map[string]struct {
+		sessionapi.CreatorDetails
+		API struct {
+			Events  json.RawMessage                       `json:"events"`
+			Methods map[string]map[string]json.RawMessage `json:"methods"`
+		} `json:"api"`
+	}
+	if err := json.Unmarshal(previewCreators, &details); err != nil {
+		return nil, err
+	}
+	blocks = append(blocks, audio)
 	for _, block := range blocks {
-		extra := delta.Blocks[strings.Trim(string(block["creator"]), `"`)]
-		if len(extra) == 0 {
-			continue
+		name := strings.Trim(string(block["creator"]), `"`)
+		api := details[name].API
+		if len(api.Events) != 0 {
+			block["events"] = api.Events
 		}
 		var methods []json.RawMessage
 		if err := json.Unmarshal(block["methods"], &methods); err != nil {
 			return nil, err
 		}
-		var err error
-		block["methods"], err = json.Marshal(append(methods, extra...))
+		methods = append(methods, delta.Blocks[name]...)
+		for i, raw := range methods {
+			var method map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &method); err != nil {
+				return nil, err
+			}
+			if override := api.Methods[strings.Trim(string(method["name"]), `"`)]; override != nil {
+				for key, value := range override {
+					if key == "input_schema" {
+						key = "args_schema"
+					}
+					method[key] = value
+				}
+				methods[i], err = json.Marshal(method)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		block["methods"], err = json.Marshal(methods)
 		if err != nil {
 			return nil, err
 		}
 	}
-	var audio map[string]json.RawMessage
-	if err := json.Unmarshal(previewAudioCatalog, &audio); err != nil {
-		return nil, err
-	}
-	document["block_types"], err = json.Marshal(append(blocks, audio))
+	document["block_types"], err = json.Marshal(blocks)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +123,19 @@ func newPreviewRegistry() (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseRegistry(raw)
+	registry, err := parseRegistry(raw)
+	if err != nil {
+		return nil, err
+	}
+	registry.creatorDetails = make(map[string]sessionapi.CreatorDetails, len(details))
+	registry.flavorDetails = make(map[string]sessionapi.FlavorDetail)
+	for name, detail := range details {
+		registry.creatorDetails[name] = detail.CreatorDetails
+		for _, flavor := range detail.Flavors {
+			registry.flavorDetails[flavor.Flavor] = flavor
+		}
+	}
+	return registry, nil
 }
 
 const previewTerminalInput = "com.superlogical.terminal.input"

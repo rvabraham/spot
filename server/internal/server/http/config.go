@@ -133,7 +133,7 @@ func (c *configState) status(preview bool) map[string]any {
 	return map[string]any{"generation": c.generation, "hash": hash}
 }
 
-func (c *configState) keymap(instance string) (keymapLayer, map[string]any) {
+func (c *configState) keymap(instance string, preview bool) (keymapLayer, map[string]any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	layer := functionLayer("config", &c.runtime)
@@ -141,8 +141,12 @@ func (c *configState) keymap(instance string) (keymapLayer, map[string]any) {
 		layer.Bindings = append(layer.Bindings, keyBinding{Keys: strings.Split(key, ">"), Action: action})
 	}
 	slices.SortFunc(layer.Bindings, func(a, b keyBinding) int { return slices.Compare(a.Keys, b.Keys) })
+	hash := c.hash
+	if preview && !c.exists {
+		hash = ""
+	}
 	return layer, map[string]any{
-		"path": c.path, "exists": c.exists, "generation": c.generation, "hash": c.hash, "instance_id": instance,
+		"path": c.path, "exists": c.exists, "generation": c.generation, "hash": hash, "instance_id": instance,
 	}
 }
 

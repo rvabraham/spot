@@ -131,9 +131,6 @@ func (s *Session) SetBlockLabel(id apitypes.BlockID, label apitypes.Label) (uint
 	if err != nil {
 		return 0, err
 	}
-	if label.IsZero() {
-		label = defaultBlockLabel(id)
-	}
 	s.mu.Lock()
 	if s.state != 0 {
 		s.mu.Unlock()
@@ -143,6 +140,9 @@ func (s *Session) SetBlockLabel(id apitypes.BlockID, label apitypes.Label) (uint
 	if !ok || block.state != 0 {
 		s.mu.Unlock()
 		return 0, ErrBlockNotFound
+	}
+	if label.IsZero() {
+		label = s.defaultBlockLabel(id, block.flavor)
 	}
 	changed := block.label != label && block.placement == blockPlaced
 	block.label = label

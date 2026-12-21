@@ -38,6 +38,7 @@ type SessionControl struct {
 	fixture       fixtureState
 	events        *server.EventBus
 	config        configState
+	registry      *Registry
 }
 
 func NewSessionControl(authorize func(*http.Request) bool, options ...session.Option) (*SessionControl, Control, error) {
@@ -48,13 +49,13 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 	newRegistry := NewRegistry
 	if revision == PreviewRevision {
 		newRegistry = newPreviewRegistry
-		options = append(slices.Clone(options), audioCreator())
+		options = append(slices.Clone(options), audioCreator(), session.WithFlavorBlockLabels())
 	}
 	registry, err := newRegistry()
 	if err != nil {
 		return nil, Control{}, err
 	}
-	store := &SessionControl{options: slices.Clone(options), events: server.NewEventBus(256), apiRevision: revision}
+	store := &SessionControl{options: slices.Clone(options), events: server.NewEventBus(256), apiRevision: revision, registry: registry}
 	store.config.path, store.config.pathErr = script.ConfigPath()
 	store.fixture.started = time.Now().UTC()
 	store.fixture.instance = strings.TrimPrefix(apitypes.NewSessionID().String(), "session:")
@@ -114,7 +115,7 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 		}
 		return callBlockMethod(ctx, sess, args.BlockID, "", args.Method, args.Args)
 	})
-	methods["session.describe_block"] = inSession(store, registry.describeBlock)
+	methods["session.describe_block"] = inSession(store, store.describeBlock)
 	methods["session.help"] = inSession(store, registry.sessionHelp)
 	methods["block_creator.list"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
 		probe, err := session.New(store.options...)
@@ -122,7 +123,7 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 			return nil, err
 		}
 		defer probe.Close()
-		return sessionapi.ListBlockCreators(registry.blocks, slices.Collect(probe.Creators())), nil
+		return sessionapi.ListBlockCreators(registry.blocks, slices.Collect(probe.Creators()), registry.creatorDetails, store.fixture.host), nil
 	})
 	for full, creator := range registry.creators {
 		name, ok := strings.CutPrefix(full, creator+".")
@@ -397,12 +398,12 @@ func (s *SessionControl) methods() map[string]Method {
 		"session.destroy": decodeMethod(s.destroy),
 		"session.move":    decodeMethod(s.move),
 		"session.view": inSession(s, func(_ context.Context, sess *session.Session, _ sessionTarget) (any, error) {
-			return sessionapi.View(sess.Record()), nil
+			return sessionapi.View(sess.Record(), s.blockPresentation()...), nil
 		}),
 		"session.list_blocks": inSession(s, func(_ context.Context, sess *session.Session, _ sessionTarget) (any, error) {
 			return struct {
 				Blocks []blockView `json:"blocks"`
-			}{sessionapi.ListBlocks(sess.Record())}, nil
+			}{sessionapi.ListBlocks(sess.Record(), s.blockPresentation()...)}, nil
 		}),
 		"session.set_label": revision(s, func(sess *session.Session, args struct {
 			sessionTarget
@@ -519,7 +520,15 @@ type newSplitArgs struct {
 }
 
 func newSplit(ctx context.Context, sess *session.Session, args newSplitArgs) (any, error) {
-	return sessionapi.NewSplit(ctx, sess, args.NewSplitInput)
+	return sessionapi.NewSplit(ctx, sess, args.NewSplitInput, previewAttachedClient(ctx, sess))
+}
+
+func previewAttachedClient(ctx context.Context, sess *session.Session) string {
+	scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
+	if scope != nil && scope.apiRevision >= PreviewRevision && scope.attached[sess.ID()] == sess {
+		return scope.id
+	}
+	return ""
 }
 
 type newBlockArgs struct {
@@ -536,6 +545,11 @@ func newDetachedBlock(ctx context.Context, sess *session.Session, args newBlockA
 	b, err := args.BlockSpec.Create(ctx, sess)
 	if err != nil {
 		return nil, err
+	}
+	if owner := previewAttachedClient(ctx, sess); owner != "" && !tunnel {
+		if _, err := sess.OwnBlocks(owner, []apitypes.BlockID{b.ID()}, "take"); err != nil {
+			return nil, errors.Join(err, sess.DiscardBlock(b.ID()))
+		}
 	}
 	if tunnel {
 		if _, err := sess.OwnBlocks(scope.id, []apitypes.BlockID{b.ID()}, "take"); err != nil {

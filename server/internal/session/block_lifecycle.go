@@ -153,7 +153,7 @@ func (s *Session) registerBlock(ctx context.Context, record BlockRecord) (*Block
 		return nil, err
 	}
 	if record.Label.IsZero() {
-		record.Label = defaultBlockLabel(record.BlockID)
+		record.Label = s.defaultBlockLabel(record.BlockID, record.Flavor)
 	}
 	block := &Block{
 		session: s, id: record.BlockID, label: record.Label, creatorName: record.CreatorName,
