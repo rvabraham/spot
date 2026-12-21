@@ -1,0 +1,302 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/user"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/rvabraham/spot/server/internal/session"
+	"github.com/rvabraham/spot/server/internal/sessionapi"
+	"github.com/rvabraham/spot/server/sdk/apitypes"
+)
+
+type fixtureState struct {
+	started   time.Time
+	instance  string
+	host      string
+	listeners []fixtureListener
+	mu        sync.Mutex
+	clients   []*fixtureClient
+	pending   map[string]*pendingPerform
+}
+
+type fixturePrincipal struct {
+	Kind      string `json:"kind"`
+	Transport string `json:"transport"`
+	Display   string `json:"display"`
+	UID       *int   `json:"uid,omitempty"`
+	GID       *int   `json:"gid,omitempty"`
+	PID       *int   `json:"pid,omitempty"`
+}
+
+var localPrincipal = fixturePrincipal{Kind: "anonymous", Transport: "tcp", Display: "anonymous"}
+
+type fixturePrincipalKey struct{}
+
+// SetPeerPrincipal reports the Unix identity supplied by the listening socket.
+func SetPeerPrincipal(ctx context.Context, conn net.Conn) context.Context {
+	if uid, gid, pid, ok := unixPeer(conn); ok {
+		return context.WithValue(ctx, fixturePrincipalKey{}, fixturePrincipal{
+			Kind: "peer", Transport: "unix", Display: fmt.Sprintf("uid %d", uid),
+			UID: &uid, GID: &gid, PID: &pid,
+		})
+	}
+	return ctx
+}
+
+func principalFor(ctx context.Context) fixturePrincipal {
+	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok {
+		return p
+	}
+	return localPrincipal
+}
+
+type fixtureListener struct {
+	Endpoint  string   `json:"endpoint"`
+	Addresses []string `json:"addresses"`
+	Transport string   `json:"transport"`
+	Admission string   `json:"admission"`
+	Primary   bool     `json:"primary"`
+}
+
+func (s *SessionControl) SetUnixStatus(socket, host string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fixture.host = host
+	s.fixture.listeners = []fixtureListener{{"unix://" + socket, []string{socket}, "unix", "peer_credentials", true}}
+}
+
+func (s *SessionControl) AddListenerStatus(endpoint string, address net.Addr, anonymous bool) {
+	transport, admission := "tcp", "authenticated"
+	if address.Network() == "unix" {
+		transport, admission = "unix", "peer_credentials"
+	} else if anonymous {
+		admission = "anonymous"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fixture.listeners = append(s.fixture.listeners, fixtureListener{endpoint, []string{address.String()}, transport, admission, false})
+}
+
+type fixtureClient struct {
+	ID        string           `json:"client_id"`
+	Principal fixturePrincipal `json:"principal"`
+	Connected time.Time        `json:"connected_at"`
+	Info      *struct {
+		Label string `json:"label"`
+	} `json:"info,omitempty"`
+	Sessions []string `json:"session_ids,omitempty"`
+	actions  []declaredAction
+	perform  *clientPerformQueue
+	attached map[apitypes.SessionID]time.Time
+}
+
+func (f *fixtureState) addClient(ctx context.Context, scope *connectionScope) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clients = append(f.clients, &fixtureClient{ID: scope.id, Principal: principalFor(ctx), Connected: time.Now().UTC(), attached: make(map[apitypes.SessionID]time.Time), perform: &clientPerformQueue{ctx: ctx, events: scope.perform}})
+}
+
+func (f *fixtureState) removeClient(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clients = slices.DeleteFunc(f.clients, func(c *fixtureClient) bool { return c.ID == id })
+}
+
+func (f *fixtureState) setAttachment(client string, id apitypes.SessionID, attached bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.clients {
+		if c.ID != client {
+			continue
+		}
+		if attached {
+			c.attached[id] = time.Now().UTC()
+		} else {
+			delete(c.attached, id)
+		}
+		return
+	}
+}
+
+func (f *fixtureState) removeSession(id apitypes.SessionID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.clients {
+		delete(c.attached, id)
+	}
+}
+
+func (f *fixtureState) clientsFor(id apitypes.SessionID, sessionView bool) []fixtureClient {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]fixtureClient, 0, len(f.clients))
+	for _, c := range f.clients {
+		item := *c
+		if !id.IsZero() {
+			when, ok := c.attached[id]
+			if !ok {
+				continue
+			}
+			if sessionView {
+				item.Connected = when
+			}
+		}
+		if !sessionView {
+			for id := range c.attached {
+				item.Sessions = append(item.Sessions, id.String())
+			}
+			slices.Sort(item.Sessions)
+		}
+		item.attached = nil
+		out = append(out, item)
+	}
+	if sessionView {
+		slices.SortStableFunc(out, func(a, b fixtureClient) int { return a.Connected.Compare(b.Connected) })
+	}
+	return out
+}
+
+type fixtureClients struct {
+	Clients []fixtureClient `json:"clients"`
+}
+
+func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
+	methods["server.status"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) { return s.fixtureStatus(), nil })
+	methods["server.tailscale.disable"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
+		// ? This fixture never starts a Tailscale node; disable is idempotent.
+		return map[string]any{"tailscale": disabledTailscale()}, nil
+	})
+	methods["server.version"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
+		version := map[string]any{"rex_version": "fixture", "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": Revision}
+		if build, ok := debug.ReadBuildInfo(); ok {
+			if build.Main.Version != "" && build.Main.Version != "(devel)" {
+				version["rex_version"] = build.Main.Version
+			}
+			for _, field := range build.Settings {
+				switch field.Key {
+				case "vcs.revision":
+					version["commit"] = field.Value
+				case "vcs.time":
+					version["built_at"] = field.Value
+				case "vcs.modified":
+					version["dirty"] = field.Value == "true"
+				}
+			}
+		}
+		return version, nil
+	})
+	methods["server.whoami"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) {
+		p := principalFor(ctx)
+		out := map[string]any{"principal": p}
+		if p.UID != nil {
+			if account, err := user.LookupId(strconv.Itoa(*p.UID)); err == nil {
+				out["account"] = account.Username
+			}
+		}
+		return out, nil
+	})
+	methods["client.list"] = decodeMethod(func(_ context.Context, args struct {
+		sessionTarget
+		Kinds []string `json:"kinds"`
+	}) (any, error) {
+		if !args.SessionID.IsZero() {
+			if _, err := s.lookup(args.SessionID); err != nil {
+				return nil, err
+			}
+		}
+		if len(args.Kinds) > 0 {
+			return fixtureClients{[]fixtureClient{}}, nil
+		}
+		return fixtureClients{s.fixture.clientsFor(args.SessionID, false)}, nil
+	})
+	methods["session.list_clients"] = inSession(s, func(_ context.Context, sess *session.Session, args sessionTarget) (any, error) {
+		clients := s.fixture.clientsFor(args.SessionID, true)
+		byID := make(map[string]fixtureClient, len(clients))
+		for _, client := range clients {
+			byID[client.ID] = client
+		}
+		out := sessionapi.ListClients(sess, func(info session.ClientInfo) (fixtureClient, bool) {
+			client, ok := byID[info.ID]
+			return client, ok
+		})
+		slices.SortStableFunc(out, func(a, b fixtureClient) int { return a.Connected.Compare(b.Connected) })
+		return fixtureClients{out}, nil
+	})
+	methods["client.inspect"] = decodeMethod(func(_ context.Context, args struct {
+		ID string `json:"client_id"`
+	}) (any, error) {
+		for _, c := range s.fixture.clientsFor(apitypes.SessionID{}, false) {
+			if c.ID == args.ID {
+				return struct {
+					Client  fixtureClient    `json:"client"`
+					Actions []declaredAction `json:"actions,omitempty"`
+				}{c, c.actions}, nil
+			}
+		}
+		return nil, errors.New("client not found")
+	})
+	methods["client.set_label"] = decodeMethod(func(ctx context.Context, args struct {
+		Label *string `json:"label"`
+	}) (any, error) {
+		if args.Label == nil || len(strings.TrimSpace(*args.Label)) > 64 {
+			return nil, errors.New("bad_request: invalid client label")
+		}
+		for _, r := range *args.Label {
+			if unicode.IsControl(r) {
+				return nil, errors.New("bad_request: invalid client label")
+			}
+		}
+		scope, _ := ctx.Value(connectionKey{}).(*connectionScope)
+		if scope == nil {
+			return nil, errors.New("control connection required")
+		}
+		client, err := s.fixture.setLabel(scope.id, strings.TrimSpace(*args.Label))
+		if err == nil {
+			_, _ = s.events.Publish("client_changed", map[string]any{"client": client})
+		}
+		return struct{}{}, err
+	})
+}
+
+func (f *fixtureState) setLabel(id, label string) (fixtureClient, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.clients {
+		if c.ID != id {
+			continue
+		}
+		c.Info = nil
+		if label != "" {
+			c.Info = &struct {
+				Label string `json:"label"`
+			}{label}
+		}
+		return *c, nil
+	}
+	return fixtureClient{}, errors.New("client not found")
+}
+
+func (s *SessionControl) fixtureStatus() map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
+		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": Revision,
+		"config": s.config.status(), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
+		"tailscale": disabledTailscale()}
+}
+
+func disabledTailscale() map[string]any {
+	return map[string]any{"state": "disabled", "allow_tailnet_members": false}
+}

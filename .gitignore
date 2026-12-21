@@ -1,0 +1,13 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+/bin/
+/dist/
+/server/spot
+/server/spot.exe
+/captures/
+/screencasts/
+/evidence/
+/tools/parity/results/
+*.test
+*.log
