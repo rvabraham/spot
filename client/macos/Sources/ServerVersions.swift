@@ -4,7 +4,7 @@ import Foundation
 import Security
 
 struct ServerHelperCatalog: Decodable {
-    enum Channel: String {
+    enum Channel: String, CaseIterable {
         case stable, preview, snapshot
     }
 
@@ -46,6 +46,50 @@ struct ServerHelperCatalog: Decodable {
     }
 }
 
+struct ServerHelperSource {
+    static let pages = URL(string: "https://rvabraham.github.io/spot")!
+    let baseURL: URL
+    let key: Curve25519.Signing.PublicKey
+
+    init(baseURL: URL = Self.pages, key: Curve25519.Signing.PublicKey) {
+        self.baseURL = baseURL
+        self.key = key
+    }
+
+    init(bundle: Bundle) throws {
+        guard let resource = bundle.url(forResource: "server-helper-public-key", withExtension: nil),
+              let encoded = try? String(contentsOf: resource, encoding: .utf8),
+              let bytes = Data(base64Encoded: encoded), bytes.count == 32 else {
+            throw SpotError.message("This build does not have a Spot server catalog signing key")
+        }
+        self.init(key: try Curve25519.Signing.PublicKey(rawRepresentation: bytes))
+    }
+
+    func download(_ channel: ServerHelperCatalog.Channel, to versions: ServerVersions) async throws -> String {
+        let catalogURL = baseURL.appendingPathComponent("channel-" + channel.rawValue)
+            .appendingPathComponent("server-helper.json")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(from: catalogURL)
+        try Self.check(response, origin: catalogURL)
+        let catalog = try JSONDecoder().decode(ServerHelperCatalog.self, from: data)
+        let artifact = try catalog.verify(channel: channel, key: key)
+        let (archive, artifactResponse) = try await session.download(from: artifact)
+        defer { try? FileManager.default.removeItem(at: archive) }
+        try Self.check(artifactResponse, origin: artifact)
+        return try versions.stageDownloaded(archive: archive, catalog: catalog)
+    }
+
+    private static func check(_ response: URLResponse, origin: URL) throws {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let url = http.url,
+              url.scheme == "https" || (origin.scheme == "http" && origin.host == "127.0.0.1"
+                                         && url.scheme == "http" && url.host == "127.0.0.1") else {
+            throw SpotError.message("Could not download the Spot server update")
+        }
+    }
+}
+
 struct ServerVersions {
     static let identifier = "com.rvabraham.spot.server"
     static let helperName = "Spot Server.app"
@@ -65,8 +109,29 @@ struct ServerVersions {
         return try stage(bundledHelper, key: "bundled-" + metadata.build, metadata: metadata)
     }
 
-    func stageDownloaded(_ helper: URL) throws -> String {
-        let metadata = try Self.verify(helper, matching: bundledHelper, requireTeam: true)
+    fileprivate func stageDownloaded(archive: URL, catalog: ServerHelperCatalog) throws -> String {
+        let digest = SHA256.hash(data: try Data(contentsOf: archive, options: .mappedIfSafe))
+            .map { String(format: "%02x", $0) }.joined()
+        guard digest == catalog.sha256 else {
+            throw SpotError.message("The Spot server download did not match its SHA-256")
+        }
+        let temporary = files.temporaryDirectory.appendingPathComponent("spot-helper-" + UUID().uuidString)
+        try files.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: temporary) }
+        let extract = Process()
+        extract.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        extract.arguments = ["-x", "-k", archive.path, temporary.path]
+        try extract.run()
+        extract.waitUntilExit()
+        guard extract.terminationStatus == 0 else {
+            throw SpotError.message("Could not unpack the Spot server update")
+        }
+        let helper = temporary.appendingPathComponent(Self.helperName)
+        let metadata = try Self.verify(helper, matching: nil)
+        guard metadata.version == catalog.version, metadata.minimumAPI == catalog.minimumAPI,
+              metadata.maximumAPI == catalog.maximumAPI else {
+            throw SpotError.message("The Spot server update did not match its signed catalog")
+        }
         return try stage(helper, key: "download-" + metadata.version, metadata: metadata)
     }
 
@@ -115,8 +180,17 @@ struct ServerVersions {
         guard key.range(of: #"^(bundled|download)-[A-Za-z0-9][A-Za-z0-9.-]*$"#, options: .regularExpression) != nil else {
             throw SpotError.message("Invalid Spot server version path")
         }
-        return try Self.verify(directory.appendingPathComponent(key + "/" + Self.helperName),
-                               matching: bundledHelper, requireTeam: key.hasPrefix("download-"))
+        let location = directory.appendingPathComponent(key)
+        let helper = location.appendingPathComponent(Self.helperName)
+        if key.hasPrefix("download-") {
+            let metadata = try Self.verify(helper, matching: nil)
+            guard key == "download-" + metadata.version,
+                  try Data(contentsOf: location.appendingPathComponent("code-hash")) == metadata.hash else {
+                throw SpotError.message("The staged Spot server did not match its verified download")
+            }
+            return metadata
+        }
+        return try Self.verify(helper, matching: bundledHelper)
     }
 
     private func stage(_ source: URL, key: String, metadata: Metadata) throws -> String {
@@ -133,8 +207,11 @@ struct ServerVersions {
         defer { try? files.removeItem(at: temporary) }
         let copy = temporary.appendingPathComponent(Self.helperName)
         try files.copyItem(at: source, to: copy)
-        guard try Self.verify(copy, matching: source, requireTeam: key.hasPrefix("download-")) == metadata else {
+        guard try Self.verify(copy, matching: source) == metadata else {
             throw SpotError.message("The staged Spot server did not match its original signature")
+        }
+        if key.hasPrefix("download-") {
+            try metadata.hash.write(to: temporary.appendingPathComponent("code-hash"))
         }
         try files.moveItem(at: temporary, to: destination)
         return key
@@ -144,21 +221,19 @@ struct ServerVersions {
         let build: String
         let version: String
         let hash: Data
+        let minimumAPI: Int
+        let maximumAPI: Int
     }
 
-    private static func verify(_ helper: URL, matching reference: URL, requireTeam: Bool = false) throws -> Metadata {
+    private static func verify(_ helper: URL, matching reference: URL?) throws -> Metadata {
         let signature = try signingInfo(helper)
-        let trusted = helper == reference ? signature : try signingInfo(reference)
         let team = signature[kSecCodeInfoTeamIdentifier as String] as? String
-        let trustedTeam = trusted[kSecCodeInfoTeamIdentifier as String] as? String
         if team != nil { _ = try signingInfo(helper, requireAppleAnchor: true) }
         guard let hash = signature[kSecCodeInfoUnique as String] as? Data,
-              team == trustedTeam,
-              team != nil || (!requireTeam && hash == trusted[kSecCodeInfoUnique as String] as? Data),
               let info = Bundle(url: helper)?.infoDictionary,
               let minimum = info["SpotServerMinAPIRevision"] as? Int,
               let maximum = info["SpotServerAPIRevision"] as? Int,
-              minimum <= maximum, minimum <= ControlConnection.apiRevision, maximum >= ControlConnection.minimumAPIRevision,
+              minimum > 0, minimum <= maximum, minimum <= ControlConnection.apiRevision, maximum >= ControlConnection.minimumAPIRevision,
               let build = info["CFBundleVersion"] as? String,
               let version = info["CFBundleShortVersionString"] as? String,
               build.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) != nil,
@@ -166,7 +241,14 @@ struct ServerVersions {
                             options: .regularExpression) != nil else {
             throw SpotError.message("Untrusted or incompatible Spot server")
         }
-        return Metadata(build: build, version: version, hash: hash)
+        if let reference, helper != reference {
+            let trusted = try signingInfo(reference)
+            guard team == trusted[kSecCodeInfoTeamIdentifier as String] as? String,
+                  team != nil || hash == trusted[kSecCodeInfoUnique as String] as? Data else {
+                throw SpotError.message("Untrusted Spot server")
+            }
+        }
+        return Metadata(build: build, version: version, hash: hash, minimumAPI: minimum, maximumAPI: maximum)
     }
 
     private static func signingInfo(_ url: URL, requireAppleAnchor: Bool = false) throws -> [String: Any] {
