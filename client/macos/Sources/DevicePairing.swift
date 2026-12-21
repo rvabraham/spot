@@ -1,5 +1,6 @@
 import CoreImage.CIFilterBuiltins
 import Darwin
+import OSLog
 import SwiftUI
 
 enum DevicePairingCommand {
@@ -54,6 +55,7 @@ enum PairingInvitation {
 }
 
 struct PairingJoinSheet: View {
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Spot", category: "DevicePairing")
     let helper: URL
     let state: URL
     let connect: (URL, String) -> Void
@@ -92,6 +94,7 @@ struct PairingJoinSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+        .onAppear { Self.logger.notice("Pairing join sheet appeared; has invitation: \(!invitation.isEmpty)") }
         .onDisappear {
             if let process, process.isRunning { process.terminate() }
             process = nil
@@ -99,8 +102,10 @@ struct PairingJoinSheet: View {
     }
 
     private func join() {
+        Self.logger.notice("Pair action invoked")
         guard let url = URL(string: invitation.trimmingCharacters(in: .whitespacesAndNewlines)),
               let link = PairingInvitation.link(from: url) else {
+            Self.logger.error("Pair action rejected an invalid invitation")
             error = "Enter a valid pairing link from the other device."
             return
         }
@@ -113,12 +118,16 @@ struct PairingJoinSheet: View {
         child.standardInput = input
         child.standardOutput = output
         child.standardError = FileHandle.nullDevice
+        Self.logger.notice("Starting pair-join; helper executable: \(FileManager.default.isExecutableFile(atPath: helper.path))")
         do {
             try child.run()
+            Self.logger.notice("Pair-join started with PID \(child.processIdentifier)")
             process = child
             try input.fileHandleForWriting.write(contentsOf: Data(link.utf8))
             try input.fileHandleForWriting.close()
         } catch {
+            let failure = error as NSError
+            Self.logger.error("Pair-join launch or input failed: \(failure.domain, privacy: .public) code \(failure.code)")
             try? input.fileHandleForWriting.close()
             if child.isRunning { child.terminate() }
             process = nil
@@ -137,11 +146,13 @@ struct PairingJoinSheet: View {
                     buffer.removeSubrange(...newline)
                     guard let reply else { continue }
                     if let code = reply.code {
+                        Self.logger.notice("Pair-join received an approval challenge")
                         DispatchQueue.main.async { if process === child { approval = code } }
                     } else if reply.endpoint != nil { joined = reply }
                 }
             }
             child.waitUntilExit()
+            Self.logger.notice("Pair-join exited with status \(child.terminationStatus); returned endpoint: \(joined != nil)")
             let result = child.terminationStatus == 0 ? joined : nil
             DispatchQueue.main.async {
                 guard process === child else { return }
