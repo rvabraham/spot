@@ -4,7 +4,7 @@ set -euo pipefail
 version=$1
 assets=$2
 output=$3
-revision=14b0b05636c9fb7adb5f55a3eb5ca63d4f5c085b
+revision=69b11e1781d8c26bb9f7c83531a2aa779c274038
 source_url="https://raw.githubusercontent.com/rvabraham/spot/$revision/client/macos/Sources"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -24,10 +24,8 @@ channel=${channel##*/channel-}
 {
   printf '%s\n' 'import Foundation' 'import CryptoKit' 'enum SpotError: Error { case message(String) }'
   printf 'enum ControlConnection {\n'
-  sed -n '/static let apiRevision = /p' "$stage/SpotConnection.swift"
+  sed -n '/static let apiRevision = /p; /static let minimumAPIRevision = /p' "$stage/SpotConnection.swift"
   printf '}\n'
-  sed -n '/^struct ServerHelperCatalog:/,/^}/p' "$stage/ServerVersions.swift"
-  printf '\n'
   cat <<'SWIFT'
 let arguments = CommandLine.arguments
 let catalog = try JSONDecoder().decode(ServerHelperCatalog.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
@@ -42,4 +40,5 @@ precondition((try? catalog.verify(channel: differentChannel, key: key)) == nil)
 print("Swift client accepted the helper catalog and archive SHA-256 and refused a different channel")
 SWIFT
 } > "$stage/main.swift"
-swift "$stage/main.swift" "${catalog[0]}" "$channel" "$stage/public-key" "$assets/spot-server-macos-universal.zip"
+swiftc "$stage/ServerVersions.swift" "$stage/main.swift" -o "$stage/verify"
+"$stage/verify" "${catalog[0]}" "$channel" "$stage/public-key" "$assets/spot-server-macos-universal.zip"
