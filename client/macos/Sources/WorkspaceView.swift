@@ -656,7 +656,7 @@ struct WorkspaceView: View {
                 ForEach(hosts.hosts) { host in
                     Button { connect(host) } label: {
                         HStack {
-                            Label(host.title, systemImage: "globe")
+                            Label(host.title, systemImage: host.displayIcon.symbol)
                             if active == host.id { Image(systemName: "checkmark") }
                             if connecting == host.id { Text("Connecting…").foregroundStyle(.secondary) }
                         }

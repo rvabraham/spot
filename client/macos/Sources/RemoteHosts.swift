@@ -1,9 +1,29 @@
 import SwiftUI
 
 struct SSHRemoteHost: Codable, Identifiable, Equatable {
+    enum Icon: String, Codable, CaseIterable {
+        case globe = "Globe", server = "Server", cloud = "Cloud", macBook = "MacBook"
+        case macMini = "Mac mini", macStudio = "Mac Studio", desktop = "Desktop"
+
+        var symbol: String {
+            switch self {
+            case .globe: "globe"
+            case .server: "server.rack"
+            case .cloud: "cloud"
+            case .macBook: "macbook"
+            case .macMini: "macmini"
+            case .macStudio: "macstudio"
+            case .desktop: "desktopcomputer"
+            }
+        }
+    }
+
     let id: UUID
     let address: URL
     let name: String
+    var icon: Icon?
+
+    var displayIcon: Icon { icon ?? .globe }
 
     var title: String {
         if !name.isEmpty { return name }
@@ -24,12 +44,14 @@ final class RemoteHosts: ObservableObject {
         let isNew: Bool
         var address: String
         var name: String
+        var icon: SSHRemoteHost.Icon
 
         init(_ host: SSHRemoteHost? = nil) {
             id = host?.id ?? UUID()
             isNew = host == nil
             address = host?.address.absoluteString ?? ""
             name = host?.name ?? ""
+            icon = host?.displayIcon ?? .globe
         }
     }
 
@@ -51,10 +73,19 @@ final class RemoteHosts: ObservableObject {
 
     func remove(_ host: SSHRemoteHost) throws {
         let updated = hosts.filter { $0.id != host.id }
-        defaults.set(try JSONEncoder().encode(updated), forKey: Self.storageKey)
-        hosts = updated
+        try store(updated)
         failures[host.id] = nil
         if selectedFailure?.id == host.id { selectedFailure = nil }
+    }
+
+    func move(_ id: UUID, to target: UUID) throws {
+        guard id != target,
+              let from = hosts.firstIndex(where: { $0.id == id }),
+              let to = hosts.firstIndex(where: { $0.id == target }) else { return }
+        var updated = hosts
+        let host = updated.remove(at: from)
+        updated.insert(host, at: to)
+        try store(updated)
     }
 
     func save(_ draft: Draft) throws {
@@ -70,13 +101,18 @@ final class RemoteHosts: ObservableObject {
         parts.scheme = "ssh"
         guard let address = parts.url else { throw SpotError.message("Invalid SSH address") }
         let hostRecord = SSHRemoteHost(id: draft.id, address: address,
-                                       name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines))
+                                       name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       icon: draft.icon == .globe ? nil : draft.icon)
         var updated = hosts
         if let index = updated.firstIndex(where: { $0.id == draft.id }) {
             if updated[index].address != address { failures[draft.id] = nil }
             updated[index] = hostRecord
         }
         else { updated.append(hostRecord) }
+        try store(updated)
+    }
+
+    private func store(_ updated: [SSHRemoteHost]) throws {
         defaults.set(try JSONEncoder().encode(updated), forKey: Self.storageKey)
         hosts = updated
     }
@@ -148,9 +184,11 @@ struct RemoteHostEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 18) {
-                Image(systemName: "globe").font(.system(size: 26)).accessibilityHidden(true)
+                Image(systemName: draft.icon.symbol).font(.system(size: 26))
+                    .frame(width: 20).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .bold))
+                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text("Save an SSH address to connect from this Mac.")
                         .font(.system(size: 13)).foregroundStyle(footnoteColor)
                 }
@@ -160,42 +198,51 @@ struct RemoteHostEditor: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Text("Host Details").font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.leading, 10)
                 VStack(spacing: 0) {
                     field("URL") {
                         TextField("Host URL", text: $draft.address, prompt: Text("ssh://you@studio.local"))
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain)
+                            .accessibilityLabel("Host URL")
                             .focused($urlFocused)
                     }
                     Divider()
                     field("Name") {
                         TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
+                            .textFieldStyle(.plain)
+                            .accessibilityLabel("Host name")
                     }
                     Divider()
-                    field("Icon") {
-                        Label("Globe", systemImage: "globe")
-                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    field("Icon", trailing: 0) {
+                        Picker("Host icon", selection: $draft.icon) {
+                            ForEach(SSHRemoteHost.Icon.allCases, id: \.self) { icon in
+                                Label(icon.rawValue, systemImage: icon.symbol).tag(icon)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 101)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
                 .padding(.horizontal, 10)
+                .padding(.vertical, 2)
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 Text(error ?? "Enter an SSH login, such as ssh://you@studio.local.")
                     .font(.system(size: 11))
                     .foregroundStyle(error == nil ? footnoteColor : .red)
                     .padding(.leading, 10)
             }
-            .padding(20)
+            .padding([.horizontal, .top], 20)
+            .padding(.bottom, 16)
             Divider()
             HStack(spacing: 8) {
                 Spacer()
-                Button { dismiss() } label: {
-                    Text("Cancel").foregroundStyle(actionTint)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(scheme == .dark ? Color(.sRGB, red: 14 / 255, green: 31 / 255, blue: 55 / 255)
-                      : Color(.sRGB, red: 212 / 255, green: 226 / 255, blue: 249 / 255))
+                Button("Cancel") { dismiss() }
+                .buttonStyle(FooterButton(width: 71, foreground: actionTint,
+                    background: scheme == .dark ? Color(.sRGB, red: 14 / 255, green: 31 / 255, blue: 55 / 255)
+                    : Color(.sRGB, red: 212 / 255, green: 226 / 255, blue: 249 / 255)))
                 .keyboardShortcut(.cancelAction)
                 Button(draft.isNew ? "Add" : "Save") {
                     do {
@@ -205,12 +252,9 @@ struct RemoteHostEditor: View {
                         self.error = error.localizedDescription
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(actionTint)
+                .buttonStyle(FooterButton(width: draft.isNew ? 53 : 60, foreground: .white, background: actionTint))
                 .keyboardShortcut(.defaultAction)
             }
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
             .padding(.horizontal, 16)
             .frame(height: 63)
         }
@@ -220,10 +264,26 @@ struct RemoteHostEditor: View {
         .onAppear { urlFocused = true }
     }
 
-    private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 8) {
+    private struct FooterButton: ButtonStyle {
+        let width: CGFloat
+        let foreground: Color
+        let background: Color
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(foreground)
+                .frame(width: width, height: 30)
+                .background(background.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
+                .contentShape(Capsule())
+        }
+    }
+
+    private func field(_ title: String, trailing: CGFloat = 5, @ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: 13) {
             Text(title).frame(width: 64, alignment: .leading)
             content()
+                .padding(.trailing, trailing)
         }
         .font(.system(size: 13))
         .frame(height: 38)

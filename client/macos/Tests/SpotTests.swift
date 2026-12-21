@@ -1514,19 +1514,44 @@ final class SpotTests: XCTestCase {
         try hosts.save(draft)
         let host = try XCTUnwrap(hosts.hosts.first)
         XCTAssertEqual(host.title, "test@localhost")
+        XCTAssertEqual(host.displayIcon, .globe)
         XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, [host])
 
         draft = RemoteHosts.Draft(host)
         XCTAssertFalse(draft.isNew)
         draft.address = "ssh://test@localhost:2223"
         draft.name = "Loopback"
+        draft.icon = .macStudio
         try hosts.save(draft)
         let edited = try XCTUnwrap(RemoteHosts(defaults: defaults).hosts.first)
         XCTAssertEqual(edited.id, host.id)
         XCTAssertEqual(edited.title, "Loopback")
         XCTAssertEqual(edited.address.port, 2223)
+        XCTAssertEqual(edited.displayIcon, .macStudio)
+        XCTAssertEqual(RemoteHosts.Draft(edited).icon, .macStudio)
         XCTAssertEqual(hosts.hosts.count, 1)
         creditPaletteEffects("client.host.add")
+    }
+
+    @MainActor
+    func testRemoteHostOrderPersistsWithoutChangingHostIdentity() throws {
+        let suite = "SpotRemoteHostOrder.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hosts = RemoteHosts(defaults: defaults)
+        for name in ["one", "two", "three"] {
+            var draft = RemoteHosts.Draft()
+            draft.address = "ssh://\(name)@localhost"
+            try hosts.save(draft)
+        }
+        let original = hosts.hosts
+        hosts.recordFailure("offline", for: original[0])
+        try hosts.move(original[0].id, to: original[2].id)
+        XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, [original[1], original[2], original[0]])
+        XCTAssertEqual(hosts.failures[original[0].id]?.reason, "offline")
+        try hosts.move(original[0].id, to: original[1].id)
+        try hosts.move(original[0].id, to: UUID())
+        XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, original)
     }
 
     @MainActor
