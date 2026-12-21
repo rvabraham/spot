@@ -44,5 +44,5 @@ install_name_tool -rpath '@executable_path/../../Frameworks' '@executable_path/.
 /usr/bin/plutil -insert CFBundleVersion -string "$CURRENT_PROJECT_VERSION" "$helper/Contents/Info.plist"
 /usr/bin/plutil -insert CFBundleShortVersionString -string "${SPOT_SERVER_VERSION:-$MARKETING_VERSION}" "$helper/Contents/Info.plist"
 /usr/bin/plutil -insert SpotServerMinAPIRevision -integer 31 "$helper/Contents/Info.plist"
-/usr/bin/plutil -insert SpotServerAPIRevision -integer 31 "$helper/Contents/Info.plist"
+/usr/bin/plutil -insert SpotServerAPIRevision -integer 57 "$helper/Contents/Info.plist"
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$helper"

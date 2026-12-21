@@ -11,7 +11,7 @@ import (
 //go:embed command-reference.md
 var commandReference string
 
-func addReferenceCommands(root *cobra.Command) {
+func addReferenceCommands(root *cobra.Command, style func(*cobra.Command) helpStyle) {
 	for _, section := range strings.Split(commandReference, "\n## spot ")[1:] {
 		path, body, ok := strings.Cut(section, "\n")
 		if !ok {
@@ -42,7 +42,12 @@ func addReferenceCommands(root *cobra.Command) {
 			help := root.HelpFunc()
 			parent.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 				if cmd == parent {
-					fmt.Fprintln(cmd.OutOrStdout(), body)
+					s := style(cmd)
+					styled := body
+					for _, title := range []string{"Usage:", "Options:", "Global options:", "Commands:"} {
+						styled = strings.ReplaceAll(styled, "\n"+title+"\n", "\n"+s.wrap("1", title)+"\n")
+					}
+					fmt.Fprintln(cmd.OutOrStdout(), s.highlightOptions(styled))
 				} else {
 					help(cmd, args)
 				}

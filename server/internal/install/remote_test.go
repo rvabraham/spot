@@ -137,6 +137,27 @@ func TestSSHHostProbeParsing(t *testing.T) {
 	}
 }
 
+func TestSSHRunnerReportsUserInstall(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "ssh")
+	script := `#!/bin/sh
+for arg; do cmd=$arg; done
+case "$cmd" in
+  "'sh' '-s' '--' '--user' '--channel' 'preview'") cat >/dev/null;;
+  *'os=%s'*) printf 'os=Linux\nuid=1000\nuser=test\nuser_spot=/home/test/.local/bin/spot\n';;
+  "'/home/test/.local/bin/spot' 'server' 'install' '--json'") printf '{"units":"written"}';;
+  *) exit 2;;
+esac
+`
+	if err := os.WriteFile(file, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	runner := SSHRunner{SSHPath: file}
+	exe, raw, err := runner.Install(context.Background(), "fixture", HostInfo{}, User, "preview", []byte("fixture"), io.Discard)
+	if err != nil || exe != "/home/test/.local/bin/spot" || string(raw) != `{"units":"written"}` {
+		t.Fatalf("install = %q, %s, %v", exe, raw, err)
+	}
+}
+
 func TestSpotPackageSource(t *testing.T) {
 	t.Setenv("SPOT_PACKAGE_HOST", "")
 	if _, err := FetchScript(context.Background(), nil, ""); err == nil || !strings.Contains(err.Error(), "SPOT_PACKAGE_HOST") {

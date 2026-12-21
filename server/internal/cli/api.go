@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 type endpoint struct {
@@ -70,18 +70,18 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 	return client, nil
 }
 
-func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, error) {
+func (t *endpoint) openControl(ctx context.Context, revisions ...int) (*control.ControlClient, error) {
 	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
 		if !filepath.IsAbs(socket) {
 			return nil, errors.New("an absolute Unix socket path is required")
 		}
-		return control.OpenUnixControl(ctx, socket)
+		return control.OpenUnixControl(ctx, socket, revisions...)
 	}
 	address, err := t.url("/api/control")
 	if err != nil {
 		return nil, err
 	}
-	return control.OpenControl(ctx, address.String(), t.controlOptions())
+	return control.OpenControl(ctx, address.String(), t.controlOptions(), revisions...)
 }
 
 func (t *endpoint) newAPICommand() *cobra.Command {

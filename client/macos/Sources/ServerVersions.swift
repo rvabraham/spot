@@ -32,7 +32,8 @@ struct ServerHelperCatalog: Decodable {
     func verify(channel: Channel, key: Curve25519.Signing.PublicKey) throws -> URL {
         guard version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:preview|snapshot)\.[0-9]+)?$"#,
                             options: .regularExpression) != nil,
-              minimumAPI > 0, minimumAPI <= ControlConnection.apiRevision, maximumAPI >= ControlConnection.apiRevision,
+              minimumAPI > 0, minimumAPI <= maximumAPI, minimumAPI <= ControlConnection.apiRevision,
+              maximumAPI >= ControlConnection.minimumAPIRevision,
               sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
               !url.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains),
               let artifact = URL(string: url), artifact.host != nil, artifact.user == nil, artifact.password == nil,
@@ -161,7 +162,7 @@ struct ServerVersions {
               let info = Bundle(url: helper)?.infoDictionary,
               let minimum = info["SpotServerMinAPIRevision"] as? Int,
               let maximum = info["SpotServerAPIRevision"] as? Int,
-              minimum <= ControlConnection.apiRevision, maximum >= ControlConnection.apiRevision,
+              minimum <= maximum, minimum <= ControlConnection.apiRevision, maximum >= ControlConnection.minimumAPIRevision,
               let build = info["CFBundleVersion"] as? String,
               let version = info["CFBundleShortVersionString"] as? String,
               build.range(of: #"^[0-9]+(\.[0-9]+)*$"#, options: .regularExpression) != nil,

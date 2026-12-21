@@ -27,7 +27,7 @@ type forwardListRow struct {
 func (t *endpoint) newForwardListCommand() *cobra.Command {
 	var scope scopeOptions
 	var all, asJSON, quiet, short bool
-	cmd := &cobra.Command{Use: "ls", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if all && scope.session != "" {
 			return errors.New("--all conflicts with --session")
 		}
@@ -164,7 +164,11 @@ func renderForwardList(out io.Writer, rows []forwardListRow, all, quiet, short b
 }
 
 func renderForwardListJSON(out io.Writer, rows []forwardListRow) error {
-	return json.NewEncoder(out).Encode(rows)
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(struct {
+		Forwards []forwardListRow `json:"forwards"`
+	}{rows})
 }
 
 func (t *endpoint) warnOrphanedForwards(cmd *cobra.Command, rows []forwardListRow, selector string, all bool) error {

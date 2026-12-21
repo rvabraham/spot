@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 final class ControlConnection {
-    static let apiRevision = 31
+    static let minimumAPIRevision = 31
+    static let apiRevision = 57
     typealias Object = [String: Any]
     let path: String
     let expectedPeerPID: pid_t?
@@ -17,7 +18,9 @@ final class ControlConnection {
         self.expectedPeerPID = expectedPeerPID
         socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1",
                                    expectedPeerPID: expectedPeerPID)
-        try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": Self.apiRevision]))
+        try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: [
+            "type": "hello", "api_revision": Self.apiRevision, "api_min_revision": Self.minimumAPIRevision
+        ]))
         let (opcode, bytes) = try socket.receive()
         guard opcode == 1, let welcome = try JSONSerialization.jsonObject(with: bytes) as? Object,
               welcome["type"] as? String == "welcome" else {

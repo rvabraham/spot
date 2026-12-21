@@ -164,7 +164,26 @@ func (r SSHRunner) runInstaller(ctx context.Context, host string, method Method,
 	if method == User && after.UserSpot != "" {
 		executable = after.UserSpot
 	}
-	return executable, json.RawMessage("{}"), nil
+	if strings.EqualFold(after.OS, "darwin") {
+		return executable, json.RawMessage("{}"), nil
+	}
+	if method != User {
+		return executable, nil, nil
+	}
+	if !path.IsAbs(executable) {
+		return "", nil, errors.New("installer did not return an absolute executable path")
+	}
+	if log != nil {
+		fmt.Fprintln(log, "+ ssh", host, quoteArg(executable), "server install --json")
+	}
+	report, err := r.run(ctx, host, nil, log, executable, "server", "install", "--json")
+	if err != nil {
+		return "", nil, err
+	}
+	if !json.Valid(report) {
+		return "", nil, errors.New("invalid install response")
+	}
+	return executable, report, nil
 }
 
 func installError(host string, err error, detail string) error {

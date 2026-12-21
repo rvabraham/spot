@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -64,6 +65,43 @@ type ProcessResponse struct {
 }
 
 func DescribeProcess(ctx context.Context, child, group int, home string, exit *Exit) ProcessResponse {
+	return describeProcess(ctx, child, group, home, exit, ProcessTable)
+}
+
+const foregroundSampleTTL = 40 * time.Millisecond
+
+type ProcessSampler struct {
+	mu    sync.Mutex
+	table map[int]ProcessEntry
+	at    time.Time
+}
+
+func (s *ProcessSampler) Describe(ctx context.Context, child, group int, home string, exit *Exit) ProcessResponse {
+	return describeProcess(ctx, child, group, home, exit, s.sample)
+}
+
+func (s *ProcessSampler) sample(ctx context.Context) (map[int]ProcessEntry, error) {
+	return s.sampleWith(ctx, time.Now, ProcessTable)
+}
+
+func (s *ProcessSampler) sampleWith(ctx context.Context, now func() time.Time, load func(context.Context) (map[int]ProcessEntry, error)) (map[int]ProcessEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.table != nil && now().Sub(s.at) < foregroundSampleTTL {
+		return s.table, nil
+	}
+	table, err := load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.table, s.at = table, now()
+	return table, nil
+}
+
+func describeProcess(ctx context.Context, child, group int, home string, exit *Exit, load func(context.Context) (map[int]ProcessEntry, error)) ProcessResponse {
 	out := ProcessResponse{LastExit: exit, Home: home, ForegroundGroup: group}
 	if exit != nil || child == 0 {
 		return out
@@ -77,7 +115,7 @@ func DescribeProcess(ctx context.Context, child, group int, home string, exit *E
 			return out
 		}
 	}
-	table, err := ProcessTable(ctx)
+	table, err := load(ctx)
 	if err != nil {
 		return out
 	}

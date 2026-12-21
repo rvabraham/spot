@@ -53,7 +53,8 @@ func (t *endpoint) newServerCommand() *cobra.Command {
 		return cmd.Help()
 	}}
 	cmd.AddCommand(newServerRunCommand(), t.newServerStartCommand(), t.newServerStatusCommand(), t.newServerLogsCommand(),
-		t.newServerStopCommand(), t.newServerInstallCommand(), t.newServerUninstallCommand(), t.newServerTailscaleCommand())
+		t.newServerStopCommand(), t.newServerInstallCommand(), t.newServerUninstallCommand(), t.newServerTailscaleCommand(),
+		t.newServerDevicePolicyCommand())
 	return cmd
 }
 

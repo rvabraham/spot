@@ -41,6 +41,7 @@ type ServerTailscaleEnableInput struct {
 	AuthKey             string   `json:"auth_key,omitempty"`
 	AdvertiseTags       []string `json:"advertise_tags,omitempty"`
 	ControlURL          string   `json:"control_url,omitempty"`
+	Outbound            bool     `json:"outbound,omitempty"`
 }
 
 type TailscaleController interface {

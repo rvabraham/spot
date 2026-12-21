@@ -15,12 +15,14 @@ import (
 type ActionHandler func(context.Context, string) (bool, error)
 
 type Runtime struct {
-	mu       sync.Mutex
-	state    *lua.LState
-	bindings map[string]lua.LValue
-	keys     []string
-	action   ActionHandler
-	resume   *trust.Policy
+	mu                sync.Mutex
+	state             *lua.LState
+	bindings          map[string]lua.LValue
+	keys              []string
+	action            ActionHandler
+	resume            *trust.Policy
+	plugins           []PluginDeclaration
+	pluginDiagnostics []PluginDiagnostic
 }
 
 func New(action ActionHandler) *Runtime { return &Runtime{action: action} }
@@ -46,6 +48,10 @@ func (r *Runtime) ReloadScripts(ctx context.Context, scripts []Script) error {
 	bindings := make(map[string]lua.LValue)
 	r.resume = nil
 	rules := make(map[string]trust.Rule)
+	var plugins []PluginDeclaration
+	var pluginDiagnostics []PluginDiagnostic
+	pluginSources := make(map[string]string)
+	loading := true
 	spot := next.NewTable()
 	next.SetFuncs(spot, map[string]lua.LGFunction{
 		"bind": func(l *lua.LState) int {
@@ -59,6 +65,28 @@ func (r *Runtime) ReloadScripts(ctx context.Context, scripts []Script) error {
 			return 0
 		},
 		"unbind": func(l *lua.LState) int { delete(bindings, l.CheckString(1)); return 0 },
+		"plugin": func(l *lua.LState) int {
+			if !loading {
+				l.RaiseError("plugins can only be declared while the file loads")
+				return 0
+			}
+			p, err := parsePlugin(l.Get(1))
+			p.Source = strings.TrimSuffix(strings.TrimSpace(l.Where(1)), ":")
+			if err != nil {
+				suffix := ", so this entry is ignored"
+				if p.Name != "" {
+					suffix += fmt.Sprintf(" and plugin %q is kept as it was", p.Name)
+				}
+				pluginDiagnostics = append(pluginDiagnostics, PluginDiagnostic{p.Name, p.Source, "rex.plugin: " + err.Error() + suffix})
+			} else if first, exists := pluginSources[p.Name]; exists {
+				message := fmt.Sprintf("rex.plugin: the entry at %s already uses the name %q, so this entry is ignored", first, p.Name)
+				pluginDiagnostics = append(pluginDiagnostics, PluginDiagnostic{p.Name, p.Source, message})
+			} else {
+				pluginSources[p.Name] = p.Source
+				plugins = append(plugins, p)
+			}
+			return 0
+		},
 		"set": func(l *lua.LState) int {
 			key := l.CheckString(1)
 			if key == "resume.defaults" && l.Get(2) == lua.LFalse {
@@ -123,11 +151,13 @@ func (r *Runtime) ReloadScripts(ctx context.Context, scripts []Script) error {
 		return err
 	}
 	next.RemoveContext()
+	loading = false
 	if r.state != nil {
 		r.state.Close()
 	}
 	r.state, r.bindings = next, bindings
 	r.resume = policy
+	r.plugins, r.pluginDiagnostics = plugins, pluginDiagnostics
 	r.keys = nil
 	for key, value := range bindings {
 		if value.Type() == lua.LTFunction {
@@ -136,6 +166,17 @@ func (r *Runtime) ReloadScripts(ctx context.Context, scripts []Script) error {
 	}
 	sort.Strings(r.keys)
 	return nil
+}
+
+func (r *Runtime) Plugins() ([]PluginDeclaration, []PluginDiagnostic) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	plugins := slices.Clone(r.plugins)
+	for i := range plugins {
+		p := &plugins[i]
+		p.Command, p.Env, p.Settings = slices.Clone(p.Command), slices.Clone(p.Env), slices.Clone(p.Settings)
+	}
+	return plugins, slices.Clone(r.pluginDiagnostics)
 }
 
 func resumeStrings(l *lua.LState, value lua.LValue) []string {
@@ -242,6 +283,7 @@ func (r *Runtime) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.resume = nil
+	r.plugins, r.pluginDiagnostics = nil, nil
 	if r.state != nil {
 		r.state.Close()
 		r.state = nil

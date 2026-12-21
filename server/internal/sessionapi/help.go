@@ -23,33 +23,26 @@ type Descriptor struct {
 	} `json:"invoke"`
 }
 
-func DescribeBlock(record session.Record, id apitypes.BlockID, catalogs []BlockCatalog) (any, error) {
-	block, ok := BlockInfo(record, id)
+func DescribeBlock(record session.Record, id apitypes.BlockID, catalogs []BlockCatalog, presentation ...BlockPresentation) (any, error) {
+	block, ok := BlockInfo(record, id, presentation...)
 	if !ok {
 		return nil, session.ErrBlockNotFound
 	}
-	type methodInfo struct {
-		Description string          `json:"description,omitempty"`
-		Input       json.RawMessage `json:"input_schema,omitempty"`
-		Output      json.RawMessage `json:"output_schema,omitempty"`
-		Actions     json.RawMessage `json:"actions,omitempty"`
-	}
-	methods := make(map[string]methodInfo)
+	api := map[string]any{"methods": map[string]blockMethodInfo{}}
 	for _, catalog := range catalogs {
 		if catalog.Creator == block.Creator {
-			for _, desc := range catalog.Methods {
-				methods[desc.Name] = methodInfo{desc.Description, desc.Args, desc.Output, desc.Actions}
-			}
+			api = catalog.api()
+			break
 		}
 	}
 	return struct {
 		Block BlockView      `json:"block"`
 		API   map[string]any `json:"api"`
-	}{block, map[string]any{"methods": methods}}, nil
+	}{block, api}, nil
 }
 
-func BlockInfo(record session.Record, id apitypes.BlockID) (BlockView, bool) {
-	blocks := ListBlocks(record)
+func BlockInfo(record session.Record, id apitypes.BlockID, presentation ...BlockPresentation) (BlockView, bool) {
+	blocks := ListBlocks(record, presentation...)
 	for _, block := range blocks {
 		if block.ID == id {
 			return block, true
@@ -59,9 +52,29 @@ func BlockInfo(record session.Record, id apitypes.BlockID) (BlockView, bool) {
 }
 
 type BlockCatalog struct {
-	Creator string       `json:"creator"`
-	Flavors []string     `json:"flavors"`
-	Methods []Descriptor `json:"methods"`
+	Creator string          `json:"creator"`
+	Flavors []string        `json:"flavors"`
+	Methods []Descriptor    `json:"methods"`
+	Events  json.RawMessage `json:"events,omitempty"`
+}
+
+type blockMethodInfo struct {
+	Description string          `json:"description,omitempty"`
+	Input       json.RawMessage `json:"input_schema,omitempty"`
+	Output      json.RawMessage `json:"output_schema,omitempty"`
+	Actions     json.RawMessage `json:"actions,omitempty"`
+}
+
+func (b BlockCatalog) api() map[string]any {
+	methods := make(map[string]blockMethodInfo, len(b.Methods))
+	for _, desc := range b.Methods {
+		methods[desc.Name] = blockMethodInfo{desc.Description, desc.Args, desc.Output, desc.Actions}
+	}
+	result := map[string]any{"methods": methods}
+	if len(b.Events) != 0 {
+		result["events"] = b.Events
+	}
+	return result
 }
 
 func DescribeHelp(raw []byte, names []string) (any, error) {
@@ -94,14 +107,14 @@ func sessionHelpMethods(methods []json.RawMessage) []json.RawMessage {
 }
 
 // ? The wire catalog contains flavor IDs and methods, not native creator prose.
-func ListBlockCreators(blocks []BlockCatalog, creators []*session.Creator) any {
+func ListBlockCreators(blocks []BlockCatalog, creators []*session.Creator, details map[string]CreatorDetails, hostID string) any {
 	items := make([]map[string]any, 0, len(creators))
 	for _, creator := range creators {
 		name := creator.Name()
 		info := creator.Describe()
 		metadata := creator.Flavors()
 		flavors := []map[string]any{}
-		methods := map[string]any{}
+		api := map[string]any{"methods": map[string]blockMethodInfo{}}
 		for _, block := range blocks {
 			if block.Creator != name {
 				continue
@@ -117,18 +130,34 @@ func ListBlockCreators(blocks []BlockCatalog, creators []*session.Creator) any {
 				}
 				flavors = append(flavors, description)
 			}
-			for _, method := range block.Methods {
-				info := map[string]any{"description": method.Description, "input_schema": method.Args, "output_schema": method.Output}
-				if len(method.Actions) > 0 {
-					info["actions"] = method.Actions
-				}
-				methods[method.Name] = info
-			}
+			api = block.api()
 		}
 		if info.Title == "" {
 			info.Title = name
 		}
-		items = append(items, map[string]any{"name": name, "title": info.Title, "description": info.Description, "flavors": flavors, "api": map[string]any{"methods": methods}})
+		item := map[string]any{"name": name, "title": info.Title, "description": info.Description, "flavors": flavors, "api": api}
+		if detail, ok := details[name]; ok {
+			item["title"], item["description"], item["flavors"] = detail.Title, detail.Description, detail.Flavors
+			item["host_id"] = hostID
+		}
+		items = append(items, item)
 	}
 	return map[string]any{"creators": items}
+}
+
+type CreatorDetails struct {
+	Title       string         `json:"title"`
+	Description string         `json:"description"`
+	Flavors     []FlavorDetail `json:"flavors"`
+}
+
+type FlavorDetail struct {
+	Name        string          `json:"name"`
+	Flavor      string          `json:"flavor"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	Options     json.RawMessage `json:"options_schema,omitempty"`
+	UI          []string        `json:"ui,omitempty"`
+	Drag        bool            `json:"drag,omitempty"`
+	Drop        []string        `json:"drop,omitempty"`
 }

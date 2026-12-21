@@ -71,7 +71,9 @@ func DecodeArgs(raw json.RawMessage, out any) error {
 
 type MethodNotFoundError struct{ Method string }
 
-func (e *MethodNotFoundError) Error() string { return fmt.Sprintf("unknown method: %s", e.Method) }
+func (e *MethodNotFoundError) Error() string {
+	return fmt.Sprintf("netapi: no handler for method %q", e.Method)
+}
 
 type typedHandler[In, Out any] struct {
 	desc MethodDesc

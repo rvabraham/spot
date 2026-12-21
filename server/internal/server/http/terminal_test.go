@@ -469,6 +469,14 @@ func TestTerminalWrapsAcrossOutputChunks(t *testing.T) {
 	}
 }
 
+func TestTerminalCaptureASCIIControlWidths(t *testing.T) {
+	wraps := terminalWraps{columns: 3}
+	out := wraps.appendOutput(nil, []byte("abc\x7f\x01d\bEF\r\nA\tB"))
+	if got := string(wraps.capture(out, false)); got != "abc\x7f\x01\nd\bEF\nA\t\nB" {
+		t.Fatalf("wrapped output: %q", got)
+	}
+}
+
 func TestTerminalWrapsLimitsOversizedOutput(t *testing.T) {
 	wraps := terminalWraps{columns: 80}
 	out := wraps.appendOutput(nil, []byte("previous"))

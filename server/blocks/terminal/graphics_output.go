@@ -28,6 +28,7 @@ func (t *Emulator) NewOutputMux(observe func([]byte), guard func(func()), park f
 			mux.WithScrollbackCompression(250*time.Millisecond, func() uint64 { return t.compressionActivity() }, func() mux.CompressionResult { return t.compressScrollback() }, guard))
 	} else {
 		options = append(options, mux.WithVT(observe, nil))
+		return mux.New(nil, options...)
 	}
 	return mux.New(func() ([]byte, error) { return t.Snapshot() }, options...)
 }

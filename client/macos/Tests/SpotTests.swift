@@ -304,7 +304,7 @@ final class SpotTests: XCTestCase {
         }
         let status = try XCTUnwrap(workspace.localServerStatus)
         XCTAssertGreaterThan(status.pid, 0)
-        XCTAssertEqual(status.apiRevision, 31)
+        XCTAssertEqual(status.apiRevision, 57)
         XCTAssertEqual(SettingsInterfaceStyle.classic.rawValue, "")
         XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: true).rawValue, "blendTheme")
         XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: false).rawValue, "modern")

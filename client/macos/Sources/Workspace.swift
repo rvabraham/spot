@@ -810,7 +810,7 @@ final class Workspace: ObservableObject {
                 let connection = try next.connect(onEvent: onEvent)
                 do {
                     let status = try connection.request("server.status")
-                    guard status["api_revision"] as? Int == ControlConnection.apiRevision,
+                    guard let revision = status["api_revision"] as? Int, revision >= ControlConnection.minimumAPIRevision,
                           status["pid"] as? Int == next.pid else {
                         throw SpotError.message("Unexpected status from the selected Spot server")
                     }

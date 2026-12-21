@@ -2,12 +2,14 @@ package http
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/rvabraham/spot/server/internal/netapi"
 	"github.com/rvabraham/spot/server/internal/server"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
@@ -16,16 +18,158 @@ import (
 type Descriptor = sessionapi.Descriptor
 
 type Registry struct {
-	methods   map[string]Descriptor
-	creators  map[string]string
-	schema    []byte
-	discovery json.RawMessage
-	blocks    []blockCatalog
+	methods        map[string]Descriptor
+	creators       map[string]string
+	schema         []byte
+	discovery      json.RawMessage
+	blocks         []blockCatalog
+	creatorDetails map[string]sessionapi.CreatorDetails
+	flavorDetails  map[string]sessionapi.FlavorDetail
 }
 
 type blockCatalog = sessionapi.BlockCatalog
 
 func NewRegistry() (*Registry, error) { return parseRegistry(server.WireHelpSchema()) }
+
+//go:embed preview-audio.json
+var previewAudioCatalog json.RawMessage
+
+//go:embed preview-methods.json
+var previewMethods json.RawMessage
+
+//go:embed preview-creators.json
+var previewCreators json.RawMessage
+
+func newPreviewRegistry() (*Registry, error) {
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(server.WireHelpSchema(), &document); err != nil {
+		return nil, err
+	}
+	var blocks []map[string]json.RawMessage
+	if err := json.Unmarshal(document["block_types"], &blocks); err != nil {
+		return nil, err
+	}
+	var delta struct {
+		Methods []json.RawMessage            `json:"methods"`
+		Blocks  map[string][]json.RawMessage `json:"block_types"`
+	}
+	if err := json.Unmarshal(previewMethods, &delta); err != nil {
+		return nil, err
+	}
+	var top []json.RawMessage
+	if err := json.Unmarshal(document["methods"], &top); err != nil {
+		return nil, err
+	}
+	var err error
+	document["methods"], err = json.Marshal(append(top, delta.Methods...))
+	if err != nil {
+		return nil, err
+	}
+	delta.Blocks["com.superlogical.terminal"] = append(delta.Blocks["com.superlogical.terminal"], json.RawMessage(previewTerminalInputSchema))
+	var audio map[string]json.RawMessage
+	if err := json.Unmarshal(previewAudioCatalog, &audio); err != nil {
+		return nil, err
+	}
+	var details map[string]struct {
+		sessionapi.CreatorDetails
+		API struct {
+			Events  json.RawMessage                       `json:"events"`
+			Methods map[string]map[string]json.RawMessage `json:"methods"`
+		} `json:"api"`
+	}
+	if err := json.Unmarshal(previewCreators, &details); err != nil {
+		return nil, err
+	}
+	blocks = append(blocks, audio)
+	for _, block := range blocks {
+		name := strings.Trim(string(block["creator"]), `"`)
+		api := details[name].API
+		if len(api.Events) != 0 {
+			block["events"] = api.Events
+		}
+		var methods []json.RawMessage
+		if err := json.Unmarshal(block["methods"], &methods); err != nil {
+			return nil, err
+		}
+		methods = append(methods, delta.Blocks[name]...)
+		for i, raw := range methods {
+			var method map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &method); err != nil {
+				return nil, err
+			}
+			if override := api.Methods[strings.Trim(string(method["name"]), `"`)]; override != nil {
+				for key, value := range override {
+					if key == "input_schema" {
+						key = "args_schema"
+					}
+					method[key] = value
+				}
+				methods[i], err = json.Marshal(method)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		block["methods"], err = json.Marshal(methods)
+		if err != nil {
+			return nil, err
+		}
+	}
+	document["block_types"], err = json.Marshal(blocks)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := parseRegistry(raw)
+	if err != nil {
+		return nil, err
+	}
+	registry.creatorDetails = make(map[string]sessionapi.CreatorDetails, len(details))
+	registry.flavorDetails = make(map[string]sessionapi.FlavorDetail)
+	for name, detail := range details {
+		registry.creatorDetails[name] = detail.CreatorDetails
+		for _, flavor := range detail.Flavors {
+			registry.flavorDetails[flavor.Flavor] = flavor
+		}
+	}
+	return registry, nil
+}
+
+const previewTerminalInput = "com.superlogical.terminal.input"
+const previewTerminalInputSince = 35
+const previewTerminalInputSchema = `{
+  "name": "input",
+  "description": "Send text, pastes, and key presses to a terminal in one write.",
+  "invoke": {"method": "com.superlogical.terminal.input"},
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "parts": {
+        "type": ["null", "array"],
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {"type": ["null", "string"]},
+            "paste": {"type": ["null", "string"]},
+            "key": {"type": ["null", "string"]}
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["parts"],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {"bytes_written": {"type": "integer"}},
+    "required": ["bytes_written"],
+    "additionalProperties": false
+  }
+}`
 
 func parseRegistry(raw []byte) (*Registry, error) {
 	var catalog struct {
@@ -86,6 +230,11 @@ func (r *Registry) serveHelp(w http.ResponseWriter) {
 }
 
 func (h Control) dispatch(ctx context.Context, request ControlMessage, revision int, stream *server.Stream) (any, error) {
+	if h.APIRevision == PreviewRevision {
+		if since := previewMethodRevisions[request.Method]; since != 0 && revision < since {
+			return nil, previewRevisionError(request.Method, since, revision, h.APIRevision)
+		}
+	}
 	if stream != nil {
 		next := func(ctx context.Context, payload json.RawMessage) (any, error) {
 			return stream.APIHandler().ServeAPI(ctx, server.Request{Method: request.Method, Payload: payload})
@@ -106,7 +255,7 @@ func (h Control) dispatch(ctx context.Context, request ControlMessage, revision 
 			return nil, fmt.Errorf("method not implemented: %s", request.Method)
 		}
 	}
-	return nil, fmt.Errorf("unknown method")
+	return nil, &netapi.MethodNotFoundError{Method: request.Method}
 }
 
 func isWebSocketUpgrade(r *http.Request) bool {

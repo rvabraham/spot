@@ -12,21 +12,23 @@ import (
 
 func (t *endpoint) newBlockSendCommand() *cobra.Command {
 	var sel blockSelection
+	var submit bool
 	cmd := &cobra.Command{Use: "send [TEXT]", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var input io.Reader = cmd.InOrStdin()
 		if len(args) == 1 {
 			if args[0] == "" {
-				return errors.New("input must not be empty")
+				return commandUsageError(cmd, errors.New("input must not be empty"))
 			}
 			input = strings.NewReader(args[0])
 		}
-		return t.blockSend(cmd, sel, input)
+		return t.blockSend(cmd, sel, input, submit)
 	}}
 	sel.flags(cmd)
+	cmd.Flags().BoolVar(&submit, "submit", false, "press Enter after sending input")
 	return cmd
 }
 
-func (t *endpoint) blockSend(cmd *cobra.Command, sel blockSelection, input io.Reader) error {
+func (t *endpoint) blockSend(cmd *cobra.Command, sel blockSelection, input io.Reader, submit bool) error {
 	call, done, err := sel.terminalCall(t, cmd)
 	if err != nil {
 		return err
@@ -61,7 +63,10 @@ func (t *endpoint) blockSend(cmd *cobra.Command, sel blockSelection, input io.Re
 				return errors.New("incomplete UTF-8 terminal input")
 			}
 			if !sent {
-				return errors.New("input must not be empty")
+				return commandUsageError(cmd, errors.New("input must not be empty"))
+			}
+			if submit {
+				return call("write", map[string]string{"data": "\r"}, nil)
 			}
 			return nil
 		}

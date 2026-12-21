@@ -21,6 +21,7 @@ type Session struct {
 	id                      apitypes.SessionID
 	label                   apitypes.Label
 	defaultLabel            apitypes.Label
+	flavorBlockLabels       bool
 	viewRevision            uint64
 	blockLimiter            *BlockLimiter
 	mu                      sync.RWMutex
@@ -109,6 +110,8 @@ func sessionLoop(ctx context.Context, s *Session, actions <-chan sessionAction) 
 }
 
 func (s *Session) ID() apitypes.SessionID { return s.id }
+
+func (s *Session) Done() <-chan struct{} { return s.closed }
 
 func (s *Session) Label() apitypes.Label {
 	s.mu.RLock()

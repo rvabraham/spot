@@ -14,7 +14,7 @@ import (
 
 func (t *endpoint) newAPIListCommand() *cobra.Command {
 	var asJSON, quiet bool
-	cmd := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "list", Aliases: []string{"ls"}, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return t.listAPIMethods(cmd, asJSON, quiet)
 	}}
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "print names only")
