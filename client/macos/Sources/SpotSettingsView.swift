@@ -1933,11 +1933,15 @@ struct SpotSettingsView: View {
                     .frame(width: 76, height: 60)
                     .background {
                         ZStack {
-                            color(dark: (5, 59, 110), light: (10, 120, 220))
+                            LinearGradient(colors: [color(dark: (5, 59, 110), light: (10, 120, 220)),
+                                                    color(dark: (3, 38, 76), light: (5, 89, 194))],
+                                           startPoint: .top, endPoint: .bottom)
                             Ellipse().fill(color(dark: (3, 31, 71), light: (0, 95, 195)))
                                 .frame(width: 60, height: 80).rotationEffect(.degrees(36)).offset(x: -22, y: -12)
-                            Ellipse().fill(color(dark: (5, 79, 145), light: (15, 160, 252)))
-                                .frame(width: 78, height: 27).rotationEffect(.degrees(-38)).offset(y: 17)
+                            Capsule().fill(color(dark: (5, 79, 145), light: (15, 160, 252)).opacity(0.8))
+                                .frame(width: 91, height: 14).rotationEffect(.degrees(-36)).offset(x: -16, y: 11)
+                            Capsule().fill(color(dark: (5, 79, 145), light: (15, 160, 252)).opacity(0.5))
+                                .frame(width: 75, height: 16).rotationEffect(.degrees(-36)).offset(x: 14, y: 22)
                         }
                         .frame(width: 76, height: 60)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -2084,7 +2088,7 @@ struct SpotSettingsView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 11).padding(.horizontal, 5)
+                    .padding(.top, 13).padding(.bottom, 9).padding(.horizontal, 5)
                 }
                 .scrollIndicators(.hidden)
                 rule
@@ -2170,9 +2174,10 @@ struct SpotSettingsView: View {
                     }
                     .padding(.leading, 5).padding(.trailing, 9)
                     HStack(spacing: -2) {
-                        ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
+                        ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
                                 .overlay { Circle().strokeBorder(background, lineWidth: 0.75) }
+                                .zIndex(-Double(index))
                         }
                     }
                 }
