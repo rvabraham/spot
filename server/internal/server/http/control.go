@@ -169,10 +169,22 @@ func (h Control) handleControl(w http.ResponseWriter, r *http.Request) {
 
 func (h Control) initializeControl(ctx context.Context, r *http.Request, data []byte) (context.Context, control.Welcome, error) {
 	var hello ControlMessage
-	if err := json.Unmarshal(data, &hello); err != nil || hello.Type != "hello" || hello.APIRevision == nil || *hello.APIRevision < 0 ||
-		uint64(*hello.APIRevision) > uint64(^uint32(0)) ||
-		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > min(*hello.APIRevision, Revision))) {
+	if err := json.Unmarshal(data, &hello); err != nil || hello.Type != "hello" {
 		return ctx, control.Welcome{}, control.InvalidHello()
+	}
+	if hello.APIRevision == nil {
+		zero := 0
+		hello.APIRevision = &zero
+	}
+	if *hello.APIRevision < 0 ||
+		uint64(*hello.APIRevision) > uint64(^uint32(0)) ||
+		(hello.APIMinRevision != nil && (*hello.APIMinRevision < 0 || *hello.APIMinRevision > *hello.APIRevision)) {
+		return ctx, control.Welcome{}, control.InvalidHello()
+	}
+	if hello.APIMinRevision != nil && *hello.APIMinRevision > Revision {
+		return ctx, control.Welcome{}, &control.RefusedError{Reason: fmt.Sprintf(
+			"no common API revision: server speaks 0 to %d, client needs %d to %d; update the server",
+			Revision, *hello.APIMinRevision, *hello.APIRevision)}
 	}
 	revision := Revision
 	negotiated := min(*hello.APIRevision, revision)
@@ -200,6 +212,9 @@ func (h Control) initializeControl(ctx context.Context, r *http.Request, data []
 	if scope != nil && message.Client == nil {
 		// ? Fixture IDs are connection-scoped; this token does not support reconnect.
 		message.Client = &welcomeClient{ID: scope.id, Token: scope.token}
+	}
+	if negotiated == 0 {
+		message.APIRevision = nil
 	}
 	var err error
 	welcome.Data, err = json.Marshal(message)

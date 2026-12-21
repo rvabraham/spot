@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/rvabraham/spot/server/internal/netapi/control"
 	"github.com/rvabraham/spot/server/internal/server"
 )
 
@@ -164,21 +166,33 @@ func TestControlNegotiatesRevisionZero(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, srv.URL+"/api/control", &websocket.DialOptions{
-		Subprotocols: []string{ControlProtocol},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.CloseNow()
 	zero := 0
-	if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &zero}); err != nil {
-		t.Fatal(err)
+	for _, max := range []*int{nil, &zero} {
+		conn, _, err := websocket.Dial(ctx, srv.URL+"/api/control", &websocket.DialOptions{
+			Subprotocols: []string{ControlProtocol},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.CloseNow()
+		if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: max}); err != nil {
+			t.Fatal(err)
+		}
+		welcome, err := readControl(ctx, conn)
+		if err != nil || welcome.Type != "welcome" || welcome.APIRevision != nil ||
+			welcome.ServerRevision == nil || *welcome.ServerRevision != Revision {
+			t.Fatalf("unexpected welcome: %+v, %v", welcome, err)
+		}
+		conn.CloseNow()
 	}
-	welcome, err := readControl(ctx, conn)
-	if err != nil || welcome.Type != "welcome" || welcome.APIRevision == nil || *welcome.APIRevision != 0 ||
-		welcome.ServerRevision == nil || *welcome.ServerRevision != Revision {
-		t.Fatalf("unexpected welcome: %+v, %v", welcome, err)
+}
+
+func TestControlRefusesNonoverlappingRevision(t *testing.T) {
+	ctx := context.Background()
+	_, _, err := (Control{}).initializeControl(ctx, nil, []byte(`{"type":"hello","api_revision":32,"api_min_revision":32}`))
+	var refused *control.RefusedError
+	if !errors.As(err, &refused) || refused.WebSocketCloseStatus() != websocket.StatusPolicyViolation {
+		t.Fatalf("unexpected refusal: %v", err)
 	}
 }
 
