@@ -713,6 +713,11 @@ final class Workspace: ObservableObject {
         switchSession(sessions[(index + delta + sessions.count) % sessions.count].id)
     }
 
+    func renameSession(_ session: WorkspaceSession) {
+        sessionPicker = false
+        rename = .init(target: .session(session.id), label: session.label)
+    }
+
     func submitRename() {
         guard let rename, !modifying else { return }
         modifying = true
@@ -721,8 +726,7 @@ final class Workspace: ObservableObject {
         update(taking: { runtime in
             switch rename.target {
             case let .session(id):
-                guard runtime.session == id else { throw SpotError.message("The session is no longer active") }
-                _ = try runtime.request("session.set_label", ["label": label])
+                _ = try runtime.request("session.set_label", ["label": label], sessionID: id)
             case let .tab(id):
                 _ = try runtime.request("session.set_window_label", ["window_id": id, "label": label])
             case let .pane(id):
@@ -1369,10 +1373,10 @@ final class Workspace: ObservableObject {
             _ = try control.request("client.set_label", ["label": label])
         }
 
-        func request(_ method: String, _ args: [String: Any]) throws -> [String: Any] {
+        func request(_ method: String, _ args: [String: Any], sessionID: String? = nil) throws -> [String: Any] {
             guard let control else { throw SpotError.message("Spot is not connected") }
             var args = args
-            args["session_id"] = session
+            args["session_id"] = sessionID ?? session
             return try control.request(method, args)
         }
 

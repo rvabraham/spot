@@ -173,7 +173,8 @@ struct WorkspaceView: View {
         }
         .popover(isPresented: $workspace.sessionPicker) {
             SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
-                              select: workspace.switchSession, create: workspace.newSession)
+                              select: workspace.switchSession, create: workspace.newSession,
+                              rename: workspace.renameSession)
         }
         .sheet(item: $workspace.remoteHostEditor) { draft in
             RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
@@ -742,6 +743,7 @@ struct SessionPickerView: View {
     let selection: String?
     let select: (String) -> Void
     let create: () -> Void
+    let rename: (WorkspaceSession) -> Void
     @State private var search = ""
 
     var body: some View {
@@ -760,6 +762,9 @@ struct SessionPickerView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Rename Session…", systemImage: "pencil") { rename(session) }
+                        }
                         .accessibilityAddTraits(selection == session.id ? .isSelected : [])
                     }
                 }
