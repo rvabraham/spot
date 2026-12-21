@@ -410,7 +410,7 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 	if conn.Subprotocol() != ControlProtocol {
 		return nil, errors.New("control subprotocol not negotiated")
 	}
-	revision := Revision
+	revision := PreviewRevision
 	if len(revisions) > 0 {
 		revision = revisions[0]
 	}

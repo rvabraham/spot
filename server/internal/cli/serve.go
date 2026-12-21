@@ -73,7 +73,7 @@ func newServerRunCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.filesystem, "fixture-filesystem", false, "enable filesystem transfers with the server user's file permissions")
 	cmd.Flags().BoolVar(&opts.noFS, "no-fs", false, "disable filesystem transfers")
 	cmd.Flags().StringVar(&opts.config, "config", "", "read configuration from PATH")
-	cmd.Flags().IntVar(&opts.apiRevision, "api-revision", control.Revision, "advertise the Stable (31) or Preview (57) control API revision")
+	cmd.Flags().IntVar(&opts.apiRevision, "api-revision", control.PreviewRevision, "advertise the Stable (31) or Preview (57) control API revision")
 	return cmd
 }
 

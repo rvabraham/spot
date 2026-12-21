@@ -27,7 +27,7 @@ func TestAppRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version versionInfo
-	if err := json.Unmarshal(out.Bytes(), &version); err != nil || version.Revision != control.Revision {
+	if err := json.Unmarshal(out.Bytes(), &version); err != nil || version.Revision != control.PreviewRevision {
 		t.Fatalf("version: %s, error: %v", out.String(), err)
 	}
 }
@@ -388,6 +388,19 @@ func TestForegroundServerStop(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+	legacy, err := control.OpenUnixControl(ctx, socket, control.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	raw, err := legacy.Call(ctx, "server.version", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version versionInfo
+	if err := json.Unmarshal(raw, &version); err != nil || version.Revision != control.PreviewRevision {
+		t.Fatalf("legacy client server.version: %s: %v", raw, err)
 	}
 	if _, err := control.CallUnix(ctx, socket, "session.create", nil); err != nil {
 		t.Fatal(err)
@@ -2147,7 +2160,7 @@ func TestVersionCommand(t *testing.T) {
 		}
 		if asJSON {
 			var info versionInfo
-			if err := json.Unmarshal(output.Bytes(), &info); err != nil || info.Platform == "" || info.Revision != control.Revision {
+			if err := json.Unmarshal(output.Bytes(), &info); err != nil || info.Platform == "" || info.Revision != control.PreviewRevision {
 				t.Fatalf("unexpected version: %q (%v)", output.String(), err)
 			}
 		} else if !strings.Contains(output.String(), "api: revision ") {

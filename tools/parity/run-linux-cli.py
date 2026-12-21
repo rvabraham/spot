@@ -386,7 +386,7 @@ def main():
     print(f"Evidence: {root}", flush=True)
     spot_help = crawl(args.spot, env_for(root))
     results, matched = {}, True
-    for label, rex, flags in (("Stable", args.stable, ()), ("Preview", args.preview, ("--api-revision=57",))):
+    for label, rex, flags in (("Stable", args.stable, ("--api-revision=31",)), ("Preview", args.preview, ())):
         rex_help = crawl(rex, env_for(root))
         help_rows = compare_help(rex_help, spot_help)
         preview = label == "Preview"

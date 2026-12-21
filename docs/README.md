@@ -68,8 +68,9 @@ python3.12 -B tools/parity/run-linux-cli.py bin/spot "$STABLE" "$PREVIEW" --trac
 python3.12 -B tools/parity/bench-linux.py "$STABLE" "$STABLE" "$PREVIEW" bin/spot --trace-dir "$TRACE"
 ```
 
-The smoke checks launch Spot with `--api-revision=57` for the Preview comparison;
-the default is revision 31. The CLI run inventories the commands, aliases and
+Spot defaults to control API revision 57 and negotiates older revisions with
+clients that request them. The smoke checks exercise this default for Preview
+and pass `--api-revision=31` for the Stable comparison. The CLI run inventories the commands, aliases and
 flag spellings advertised by each Rex help tree, then compares workflow outcomes
 with both Rex and Spot as the client. A present help entry is not evidence that
 the underlying behavior is implemented.

@@ -128,7 +128,7 @@ def main():
         preview = label == "Preview"
         baseline_shell, baseline_wire, baseline_preview = probe(prefix, client.resolve(), client.resolve(), r,
                                                                  preview=preview, replay=args.preview_replay)
-        flags = ("--api-revision=57",) if preview else ()
+        flags = () if preview else ("--api-revision=31",)
         if preview and args.preview_replay:
             flags += ("--fixture-filesystem",)
         spot_shell, spot_wire, spot_preview = probe(prefix, client.resolve(), args.spot.resolve(), s, flags,
