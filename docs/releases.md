@@ -33,8 +33,9 @@ detached signature for the release checksums.
 To add a Sparkle feed item, upload a signed app archive and `sparkle.json`
 with `filename`, numeric `build`, base64 `signature` from `sign_update -p`,
 and optional `minimumSystemVersion`. Set the Pages workflow variable
-`SPARKLE_PUBLIC_KEY` to the app's public key. The generator verifies the
-enclosure signature; it does not sign the feed itself.
+`SPARKLE_PUBLIC_KEY` to the app's public key and secret
+`SPARKLE_FEED_SIGNING_KEY` to its Ed25519 private key in PEM format.
+The generator verifies enclosures and signs the combined and per-channel feeds.
 
 For a mirror, use `packaging/pages.py --release-base URL --tag vVERSION OUTPUT`
 and set `SPOT_RELEASE_BASE_URL` and `SPOT_PAGES_BASE_URL` to the two mirror roots.
@@ -43,3 +44,23 @@ Linux packages leave units disabled on first install. For multi-account login,
 edit `/etc/spot/accounts.jsonc` and enable `spot-login-server.socket` (on demand)
 or `spot-login-server.service`; run `systemctl reload spot-login-server` after
 policy edits.
+
+## macOS verification
+
+The Rex 1.0.1 DMG's helper CLI documents local `server install` as
+Linux/systemd and Windows only. Its detached server uses launchd; the DMG
+does not ship a server LaunchAgent plist (its embedded LaunchDaemon is for
+the microphone helper). Spot uses a per-socket GUI-domain job for
+`server start`, not a persistent `server install` service on macOS.
+
+Still needed on macOS: run `rex server install --user --json` and
+`rex server uninstall --json` and compare Spot's rejection; start both
+servers and compare `launchctl print gui/$(id -u)`, socket permissions,
+logs, and stop/restart behavior. Test the Spot formula on Intel and ARM
+with `brew install` and `spot version`; no upstream Rex Homebrew formula
+or cask was established. In the Rex app exercise **Update Server** and
+**Use Bundled Server**, checking the selected helper before and after
+restart. The Rex DMG embeds `Contents/Helpers/Rex Server.rex`; downloaded
+builds live under `~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current`.
+Spot's GUI source lives on a separate branch; its embedded-server update
+and rollback are not implemented here.
