@@ -858,6 +858,16 @@ final class Workspace: ObservableObject {
         guard event["type"] as? String == "block_event",
               let payload = data["payload"] as? ControlConnection.Object else { return }
         switch data["name"] as? String {
+        case "bell":
+            guard currentSession == sessionID,
+                  let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
+                  !mutedTabs.contains(tab.id),
+                  tab.id != selection || tab.focus != block,
+                  let item = TerminalActivity(["id": "bell", "state": "bell", "title": tab.title],
+                                              session: sessionID, block: block) else { return }
+            activity.removeAll { $0.id == item.id }
+            activity.append(item)
+            markTabUnread(tab.id)
         case "desktop_notification":
             guard currentSession == sessionID,
                   let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
