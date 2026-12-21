@@ -18,8 +18,45 @@ final class TerminalMetalRenderer {
         let background: SIMD4<UInt8> = .zero
     }
 
-    private struct TextUniforms {
-        let screen, cell, origin: SIMD2<Float>
+    struct TextUniforms {
+        struct SelectionPulseStyle {
+            var slant: Float = 0
+            var coreWidth: Float = 0
+            var bloomWidth: Float = 0
+            var rimLobeWidth: Float = 0
+            var spanScale: Float = 0
+            var coreStrength: Float = 0
+            var bloomStrength: Float = 0
+            var rimStrength: Float = 0
+            var rimGlowWidth: Float = 0
+            var rimHairline: Float = 0
+            var rimTopBias: Float = 0
+            var largeSelectionDimming: Float = 0
+            var lightFillBoost: Float = 0
+            var flankDeepening: Float = 0
+            var textStrength: Float = 0
+            var lightFillTintAmount: Float = 0
+            var lightFillTintRed: Float = 0
+            var lightFillTintGreen: Float = 0
+            var lightFillTintBlue: Float = 0
+            var reserved: Float = 0
+        }
+
+        let screen, cell: SIMD2<Float>
+        var gridSize: SIMD2<UInt16> = .zero
+        var cursorPosition: SIMD2<UInt16> = .zero
+        var cursorTextColor: SIMD4<UInt8> = .zero
+        var flags: UInt32 = 0
+        var strokeThickness: Float = 0
+        var selectionCornerRadius: Float = 0
+        let origin: SIMD2<Float>
+        var selectionPulseBounds: SIMD4<Float> = .zero
+        var selectionPulseScale: Float = 0
+        var selectionPulseSheen: Float = 0
+        var selectionPulseStyle = SelectionPulseStyle()
+        var contentClip: SIMD2<Float> = .zero
+        var extensionBottomLimit: Float = 0
+        var cursorGlideOffset: SIMD2<Float> = .zero
     }
 
     private let device: MTLDevice
@@ -56,7 +93,8 @@ final class TerminalMetalRenderer {
     }
 
     func renderOffscreen(surface: TerminalSurface, width: Int, height: Int, cellSize: CGSize, fontSize: CGFloat,
-                         origin: CGPoint = .zero, foreground: NSColor, background: NSColor) throws -> MTLTexture {
+                         origin: CGPoint = .zero, foreground: NSColor, background: NSColor,
+                         focused: Bool = true, blinkVisible: Bool = true) throws -> MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
                                                                     width: width, height: height, mipmapped: false)
         descriptor.storageMode = .shared
@@ -65,7 +103,8 @@ final class TerminalMetalRenderer {
             throw SpotError.message("Could not allocate an offscreen terminal frame")
         }
         let command = try encode(surface: surface, target: target, cellSize: cellSize, fontSize: fontSize,
-                                 origin: origin, foreground: foreground, background: background)
+                                 origin: origin, foreground: foreground, background: background,
+                                 focused: focused, blinkVisible: blinkVisible)
         command.commit()
         command.waitUntilCompleted()
         if let error = command.error { throw error }
@@ -73,7 +112,8 @@ final class TerminalMetalRenderer {
     }
 
     func present(surface: TerminalSurface?, drawable: CAMetalDrawable, cellSize: CGSize, fontSize: CGFloat,
-                 origin: CGPoint, foreground: NSColor, background: NSColor) throws -> Bool {
+                 origin: CGPoint, foreground: NSColor, background: NSColor,
+                 focused: Bool, blinkVisible: Bool) throws -> Bool {
         let target = drawable.texture
         let now = CACurrentMediaTime()
         if liveScene?.width != target.width || liveScene?.height != target.height {
@@ -90,7 +130,8 @@ final class TerminalMetalRenderer {
         }
         guard let scene = liveScene else { throw SpotError.message("Missing live terminal scene") }
         let command = try encode(surface: surface, target: scene, cellSize: cellSize, fontSize: fontSize,
-                                 origin: origin, foreground: foreground, background: background)
+                                 origin: origin, foreground: foreground, background: background,
+                                 focused: focused, blinkVisible: blinkVisible)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -98,15 +139,21 @@ final class TerminalMetalRenderer {
         } else {
             previousWeight = 0
         }
-        try compositor.resize(scene: scene, previous: previousScene?.texture ?? scene, target: target,
-                              command: command, offset: .zero, previousWeight: previousWeight)
+        if let previousScene, previousWeight > 0 {
+            try compositor.resize(scene: scene, previous: previousScene.texture, target: target,
+                                  command: command, offset: .zero, previousWeight: previousWeight)
+        } else {
+            try compositor.rows([.init(sourceY: 0, destinationY: 0, height: Float(scene.height), opacity: 1)],
+                                scene: scene, target: target, command: command, clearColor: Self.components(background))
+        }
         command.present(drawable)
         command.commit()
         return previousWeight > 0
     }
 
     private func encode(surface: TerminalSurface?, target: MTLTexture, cellSize: CGSize, fontSize: CGFloat,
-                        origin: CGPoint, foreground: NSColor, background: NSColor) throws -> MTLCommandBuffer {
+                        origin: CGPoint, foreground: NSColor, background: NSColor,
+                        focused: Bool, blinkVisible: Bool) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
         }
@@ -146,12 +193,15 @@ final class TerminalMetalRenderer {
                 cells.append(CellBackground(bounds: SIMD4(rect.x, rect.y + floor(rect.w / 2), rect.z, 1), color: color))
             }
         }
-        let cursor = surface?.cursor
+        let cursor = surface?.cursor.flatMap { cursor in
+            focused && cursor.blinking && !blinkVisible ? nil : cursor
+        }
+        let cursorStyle = focused ? cursor?.visual_style : GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW
         if let cursor {
             let rect = bounds(Int(cursor.viewport_x), Int(cursor.viewport_y))
             let color = Self.components(surface?.cursorColor ?? .systemBlue)
             func append(_ rect: SIMD4<Float>) { cells.append(CellBackground(bounds: rect, color: color)) }
-            switch cursor.visual_style {
+            switch cursorStyle {
             case GHOSTTY_CURSOR_STYLE_BLOCK: append(rect)
             case GHOSTTY_CURSOR_STYLE_UNDERLINE: append(SIMD4(rect.x, rect.y + rect.w - 2, rect.z, 2))
             case GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
@@ -164,7 +214,7 @@ final class TerminalMetalRenderer {
         }
         for glyph in glyphCells {
             guard let entry = glyphAtlas.glyph(glyph.string, flags: glyph.flags) else { continue }
-            let underBlock = cursor?.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK &&
+            let underBlock = cursorStyle == GHOSTTY_CURSOR_STYLE_BLOCK &&
                 Int(cursor?.viewport_x ?? .max) == glyph.column && Int(cursor?.viewport_y ?? .max) == glyph.row
             var color = Self.components(underBlock ? background : glyph.tint)
             if glyph.flags & 4 != 0 { color.w *= 0.6 }
@@ -259,7 +309,20 @@ final class TerminalMetalRenderer {
             uchar4 background;
         };
 
-        struct TextUniforms { float2 screen, cell, origin; };
+        struct TextUniforms {
+            float2 screen, cell;
+            ushort2 gridSize, cursorPosition;
+            uchar4 cursorTextColor;
+            uint flags;
+            float strokeThickness, selectionCornerRadius;
+            float2 origin;
+            float4 selectionPulseBounds;
+            float selectionPulseScale, selectionPulseSheen;
+            float selectionPulseStyle[20];
+            float2 contentClip;
+            float extensionBottomLimit;
+            float2 cursorGlideOffset;
+        };
         struct TextVertex {
             float4 position [[position]];
             float2 atlas;

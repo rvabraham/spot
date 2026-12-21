@@ -62,6 +62,8 @@ final class PlatformRenderView: NSView {
     private var focusTracking: NSTrackingArea?
     private var renderer: TerminalMetalRenderer?
     private var resizeUpdatePending = false
+    private var cursorTimer: Timer?
+    private var cursorBlinkVisible = true
 
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
@@ -78,16 +80,50 @@ final class PlatformRenderView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    deinit { cursorTimer?.invalidate() }
+
     private var font: NSFont { NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
     private var cell: CGSize {
         CGSize(width: ceil(("M" as NSString).size(withAttributes: [.font: font]).width),
                height: ceil(font.ascender - font.descender + font.leading))
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+        }
+        updateCursorTimer(blinking: false)
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowFocusChanged),
+                                                   name: NSWindow.didBecomeKeyNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowFocusChanged),
+                                                   name: NSWindow.didResignKeyNotification, object: window)
+        }
         if wantsFocus { window?.makeFirstResponder(self) }
         needsDisplay = true
+    }
+
+    @objc private func windowFocusChanged(_ notification: Notification) { needsDisplay = true }
+
+    private func updateCursorTimer(blinking: Bool) {
+        if blinking && cursorTimer == nil {
+            let timer = Timer(timeInterval: 0.575, repeats: true) { [weak self] _ in
+                self?.cursorBlinkVisible.toggle()
+                self?.needsDisplay = true
+            }
+            cursorTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        } else if !blinking {
+            cursorTimer?.invalidate()
+            cursorTimer = nil
+            cursorBlinkVisible = true
+        }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -140,7 +176,9 @@ final class PlatformRenderView: NSView {
                                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
                                                 fontSize: fontSize * scale,
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
-                                                foreground: fg, background: bg)
+                                                foreground: fg, background: bg,
+                                                focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible)
+            updateCursorTimer(blinking: wantsFocus && window.isKeyWindow && surface?.cursor?.blinking == true)
             if animating && !resizeUpdatePending {
                 resizeUpdatePending = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in

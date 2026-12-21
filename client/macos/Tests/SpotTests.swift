@@ -65,6 +65,20 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(rgba(rows, 0, 3), [0, 0, 255, 255])
     }
 
+    func testMetalTextUniformLayoutMatchesRecoveredShaderOffsets() {
+        typealias Uniforms = TerminalMetalRenderer.TextUniforms
+        XCTAssertEqual(MemoryLayout<Uniforms>.size, 176)
+        XCTAssertEqual(MemoryLayout<Uniforms>.alignment, 16)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.gridSize), 16)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.cursorPosition), 20)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.origin), 40)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.selectionPulseBounds), 48)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.selectionPulseStyle), 72)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.contentClip), 152)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.extensionBottomLimit), 160)
+        XCTAssertEqual(MemoryLayout<Uniforms>.offset(of: \.cursorGlideOffset), 168)
+    }
+
     func testGlyphAtlasSeparatesColorGlyphsFromTextMasks() throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let atlas = TerminalGlyphAtlas(device: device, fontSize: 16, cellSize: CGSize(width: 10, height: 22))
@@ -283,9 +297,9 @@ final class SpotTests: XCTestCase {
                                                          cellSize: CGSize(width: 8, height: 8), fontSize: 12,
                                                          origin: CGPoint(x: 2, y: 2),
                                                          foreground: .white, background: .black)
-        func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+        func pixel(_ x: Int, _ y: Int, in texture: MTLTexture = frameTexture) -> [UInt8] {
             var bytes = [UInt8](repeating: 0, count: 4)
-            frameTexture.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+            texture.getBytes(&bytes, bytesPerRow: 4, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
             return bytes
         }
         XCTAssertEqual(pixel(1, 2), [0, 0, 0, 255])
@@ -295,5 +309,18 @@ final class SpotTests: XCTestCase {
         XCTAssertNotEqual(pixel(18, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(20, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(2, 10), [0, 0, 0, 255])
+
+        try surface.append(Data("\u{1b}[1 q\u{1b}[?12h".utf8))
+        let hidden = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
+                                                   cellSize: CGSize(width: 8, height: 8), fontSize: 12,
+                                                   origin: CGPoint(x: 2, y: 2), foreground: .white, background: .black,
+                                                   blinkVisible: false)
+        XCTAssertEqual(pixel(18, 2, in: hidden), [0, 0, 0, 255])
+        let unfocused = try renderer.renderOffscreen(surface: surface, width: 32, height: 16,
+                                                      cellSize: CGSize(width: 8, height: 8), fontSize: 12,
+                                                      origin: CGPoint(x: 2, y: 2), foreground: .white, background: .black,
+                                                      focused: false, blinkVisible: false)
+        XCTAssertNotEqual(pixel(18, 2, in: unfocused), [0, 0, 0, 255])
+        XCTAssertEqual(pixel(20, 5, in: unfocused), [0, 0, 0, 255])
     }
 }
