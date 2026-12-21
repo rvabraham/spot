@@ -278,7 +278,12 @@ final class Workspace: ObservableObject {
     private var tabBack: [TabVisit] = []
     private var tabForward: [TabVisit] = []
     @Published private(set) var mutedTabs = Set<String>()
-    @Published private(set) var unreadTabs = Set<String>()
+    @Published private var unreadTabSessions: [String: String] = [:]
+    var unreadTabs: Set<String> { Set(unreadTabSessions.keys) }
+
+    func hasUnreadTabs(in session: String) -> Bool {
+        unreadTabSessions.values.contains(session)
+    }
     @Published var failure: String?
     @Published var sidebar = false
     @Published var tabFilter = ""
@@ -323,6 +328,7 @@ final class Workspace: ObservableObject {
             if oldValue != currentRemoteHost {
                 tabBack.removeAll()
                 tabForward.removeAll()
+                unreadTabSessions.removeAll()
             }
         }
     }
@@ -512,6 +518,7 @@ final class Workspace: ObservableObject {
             self.currentSession = nil
             self.connectedServerVersion = nil
             self.activity = []
+            self.unreadTabSessions.removeAll()
             self.sessions = []
             self.localServerStatus = nil
             self.serverStopped = true
@@ -572,13 +579,13 @@ final class Workspace: ObservableObject {
             _ = try runtime.request("session.destroy", args, sessionID: id)
         }, finish: { [weak self] _ in
             guard let self else { return }
+            self.unreadTabSessions = self.unreadTabSessions.filter { $0.value != id }
             guard self.currentSession == id else {
                 self.refreshSessions()
                 return
             }
             self.dismissFind()
             self.mutedTabs.subtract(self.tabs.map(\.id))
-            self.unreadTabs.subtract(self.tabs.map(\.id))
             self.activity.removeAll { $0.session == id }
             self.tabs = []
             self.selection = nil
@@ -974,6 +981,7 @@ final class Workspace: ObservableObject {
         dismissFind()
         tabs = opened.tabs
         selection = opened.active ?? tabs.first?.id
+        if let selection { unreadTabSessions.removeValue(forKey: selection) }
         zoom = false
         currentSession = opened.id
         connectedServerVersion = opened.serverVersion
@@ -1005,6 +1013,7 @@ final class Workspace: ObservableObject {
         if event["type"] as? String == "window_closed", let tab = data["window_id"] as? String {
             tabBack.removeAll { $0.session == sessionID && $0.tab == tab }
             tabForward.removeAll { $0.session == sessionID && $0.tab == tab }
+            unreadTabSessions.removeValue(forKey: tab)
             removeTerminalNotifications?(tab)
             return
         }
@@ -1054,6 +1063,9 @@ final class Workspace: ObservableObject {
             guard changed, let tab = source,
                   !mutedTabs.contains(tab.id),
                   let notification = ActivityNotificationEvent(rawValue: item.state), notification != .working else { return }
+            if notification == .done, notification.allows(.tabs), tab.id != selection {
+                markTabUnread(tab.id)
+            }
             deliverActivityEffects?(notification)
             if notification.allows(.alerts),
                UserDefaults.standard.object(forKey: NotificationPreference.activityAlerts) as? Bool ?? true {
@@ -1184,7 +1196,7 @@ final class Workspace: ObservableObject {
 
     func select(_ id: String, recordingVisit: Bool = true) {
         guard tabs.contains(where: { $0.id == id }) else { return }
-        unreadTabs.remove(id)
+        unreadTabSessions.removeValue(forKey: id)
         guard selection != id else { return }
         if recordingVisit { recordTabVisit() }
         dismissFind()
@@ -1199,8 +1211,8 @@ final class Workspace: ObservableObject {
     }
 
     func markTabUnread(_ id: String) {
-        guard tabs.contains(where: { $0.id == id }) else { return }
-        unreadTabs.insert(id)
+        guard let currentSession, tabs.contains(where: { $0.id == id }) else { return }
+        unreadTabSessions[id] = currentSession
     }
 
     func focus(_ id: String) {
@@ -1330,6 +1342,7 @@ final class Workspace: ObservableObject {
             guard let self else { return }
             let blocks = Set(moved.panes.map(\.id))
             self.activity.removeAll { $0.session == source && blocks.contains($0.block) }
+            if self.unreadTabSessions[id] != nil { self.unreadTabSessions[id] = destination }
             if let opened {
                 self.show(opened)
             } else if let index = self.tabs.firstIndex(where: { $0.id == id }) {
@@ -1337,6 +1350,7 @@ final class Workspace: ObservableObject {
                 if self.selection == id {
                     self.dismissFind()
                     self.selection = self.tabs[min(index, self.tabs.count - 1)].id
+                    if let selection = self.selection { self.unreadTabSessions.removeValue(forKey: selection) }
                     self.zoom = false
                 }
             }
@@ -1392,10 +1406,10 @@ final class Workspace: ObservableObject {
         send("session.close_window", args)
         tabs.remove(at: index)
         mutedTabs.remove(id)
-        unreadTabs.remove(id)
+        unreadTabSessions.removeValue(forKey: id)
         if selection == id {
             selection = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
-            if let selection { unreadTabs.remove(selection) }
+            if let selection { unreadTabSessions.removeValue(forKey: selection) }
             zoom = false
         }
     }
@@ -1409,7 +1423,7 @@ final class Workspace: ObservableObject {
         }, finish: { [weak self] _ in
             self?.tabs.removeAll { others.contains($0.id) }
             self?.mutedTabs.subtract(others)
-            self?.unreadTabs.subtract(others)
+            for tab in others { self?.unreadTabSessions.removeValue(forKey: tab) }
         })
     }
 

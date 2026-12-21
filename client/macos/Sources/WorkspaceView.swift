@@ -366,7 +366,9 @@ struct WorkspaceView: View {
         return layout {
             if toolbarPlacement == .above { Color.clear.frame(width: 69) }
             chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
-            chromeButton("rectangle.stack", label: "Change Session") { workspace.showSessionPicker() }
+            chromeButton("rectangle.stack", label: "Change Session", unread: !workspace.unreadTabs.isEmpty) {
+                workspace.showSessionPicker()
+            }
             if !workspace.sidebar {
                 ScrollView(toolbarPlacement.vertical ? .vertical : .horizontal) {
                     let tabsLayout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
@@ -380,7 +382,7 @@ struct WorkspaceView: View {
             }
             Spacer(minLength: 2)
             chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
-            chromeButton("eye", label: "Activity") {
+            chromeButton("eye", label: "Activity", unread: !workspace.unreadTabs.isEmpty) {
                 if workspace.sessionPicker && workspace.sessionPickerPage == .activity {
                     workspace.sessionPicker = false
                 } else {
@@ -561,7 +563,8 @@ struct WorkspaceView: View {
                 Text(tab.title)
                 Spacer(minLength: 0)
                 if workspace.unreadTabs.contains(tab.id) {
-                    Image(systemName: "circle.fill").font(.system(size: 6)).accessibilityLabel("Unread")
+                    Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(Color.accentColor)
+                        .accessibilityLabel("Unread")
                 }
                 if workspace.mutedTabs.contains(tab.id) {
                     Image(systemName: "speaker.slash").accessibilityLabel("Muted")
@@ -846,16 +849,20 @@ struct WorkspaceView: View {
         }
     }
 
-    private func chromeButton(_ image: String, label: String, action: @escaping () -> Void) -> some View {
+    private func chromeButton(_ image: String, label: String, unread: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: image)
                 .font(.system(size: 11, weight: .medium))
                 .frame(minWidth: 18, minHeight: 19)
                 .contentShape(Rectangle())
+                .overlay(alignment: .topTrailing) {
+                    if unread { Circle().fill(Color.accentColor).frame(width: 5, height: 5) }
+                }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
         .accessibilityLabel(label)
+        .accessibilityValue(unread ? "Unread" : "")
         .help(label)
     }
 }
@@ -1197,6 +1204,11 @@ struct SessionPickerView: View {
                     .frame(width: 14)
                     .accessibilityHidden(true)
                 Text(session.title).lineLimit(1)
+                if workspace.hasUnreadTabs(in: session.id) {
+                    Image(systemName: "circle.fill").font(.system(size: 6))
+                        .foregroundStyle(highlighted ? Color.white : Color.accentColor)
+                        .accessibilityLabel("Unread")
+                }
                 Spacer(minLength: 0)
             }
             .foregroundStyle(highlighted ? Color.white : Color.primary)

@@ -2814,6 +2814,40 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testBackgroundDoneMarksTabAndSessionUnreadUntilViewed() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let reportingTab = try XCTUnwrap(workspace.selection)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 && workspace.selection != reportingTab }
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;state=done\\007'\r"])
+        waitFor { workspace.unreadTabs.contains(reportingTab) }
+        XCTAssertTrue(workspace.hasUnreadTabs(in: session))
+        let report = try XCTUnwrap(workspace.activity.first { $0.block == pane && $0.state == "done" })
+
+        workspace.newSession(label: "Other session")
+        waitFor { workspace.currentSession != session }
+        XCTAssertTrue(workspace.hasUnreadTabs(in: session))
+        workspace.openActivity(report)
+        waitFor { workspace.currentSession == session && workspace.selection == reportingTab }
+        XCTAssertTrue(workspace.unreadTabs.isEmpty)
+        XCTAssertFalse(workspace.hasUnreadTabs(in: session))
+        XCTAssertTrue(workspace.activity.contains { $0.id == report.id && $0.state == "done" })
+    }
+
+    @MainActor
     func testWorkspacePresentsPrivateTerminalOutputInWindowDrawable() throws {
         let workspace = Workspace(bundle: try appBundle())
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
