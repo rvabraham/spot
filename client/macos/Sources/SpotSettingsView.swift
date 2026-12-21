@@ -808,10 +808,12 @@ struct SpotSettingsView: View {
                     } else {
                         Button("Stop Server…", role: .destructive) { confirmStopServer = true }
                             .buttonBorderShape(.capsule)
+                            .foregroundStyle(.red)
                             .disabled(stopServer == nil)
                     }
                 }
                 .frame(minHeight: 56)
+                .padding(.leading, 2)
             }
             section("Pair from Another Device") {
                 card {
@@ -835,12 +837,13 @@ struct SpotSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Installed").font(.system(size: 13))
-                            Text("Spot Server").foregroundStyle(.secondary)
+                            Text("Bundled with Spot.").foregroundStyle(.secondary)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(Color.accentColor)
+                            .font(.system(size: 12))
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
@@ -850,7 +853,7 @@ struct SpotSettingsView: View {
                             Button {
                                 showServerChannel = true
                             } label: {
-                                Image(systemName: "info.circle").frame(width: 17, height: 17)
+                                Image(systemName: "info.circle").font(.system(size: 16)).frame(width: 17, height: 17)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Server Channel")
@@ -872,8 +875,11 @@ struct SpotSettingsView: View {
                 card {
                     HStack(spacing: 10) {
                         Image(systemName: "circle.grid.3x3.fill")
+                            .font(.system(size: 15))
                             .frame(width: 32, height: 32)
-                            .background(.primary.opacity(0.08), in: Circle())
+                            .background(.black.opacity(scheme == .dark ? 0.65 : 0.8),
+                                        in: Circle())
+                            .foregroundStyle(.white)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Sign in to Tailscale").font(.system(size: 13, weight: .semibold))
@@ -887,6 +893,7 @@ struct SpotSettingsView: View {
                             .accessibilityLabel("Sign in to Tailscale")
                     }
                     .frame(minHeight: 56)
+                    .padding(.leading, 2)
                 }
             }
             if serverUpdateFailure != nil || showBundledServerManagement {
@@ -1461,7 +1468,7 @@ struct SpotSettingsView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                        Grid(horizontalSpacing: 3, verticalSpacing: 16) {
                             ForEach(0..<2) { row in
                                 GridRow {
                                     ForEach(Array(NoticePosition.allCases.dropFirst(row * 3).prefix(3)), id: \.self) { position in
@@ -1475,8 +1482,8 @@ struct SpotSettingsView: View {
                                                             .foregroundStyle(.white)
                                                     }
                                                 }
-                                                .frame(width: 27, height: 12)
-                                                .frame(width: 34, height: 27)
+                                                .frame(width: 28, height: 14)
+                                                .frame(width: 34, height: 24)
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -1486,7 +1493,6 @@ struct SpotSettingsView: View {
                                 }
                             }
                         }
-                        .padding(5)
                         .frame(width: 112)
                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.08)).allowsHitTesting(false) }
@@ -1524,12 +1530,32 @@ struct SpotSettingsView: View {
                         .buttonStyle(.plain)
                         .disabled(!notificationSound)
                     }
-                    ForEach(ActivityNotificationEvent.allCases, id: \.self) { event in
-                        rule
-                        row(event.rawValue.capitalized) {
-                            ForEach(event == .working ? [.tabs] : ActivityNotificationChannel.allCases, id: \.self) { channel in
-                                ActivityNotificationToggle(event: event, channel: channel)
+                }
+                card {
+                    ForEach(Array(ActivityNotificationEvent.allCases.enumerated()), id: \.element) { index, event in
+                        if index > 0 { rule }
+                        DisclosureGroup {
+                            HStack {
+                                ForEach(notificationChannels(for: event), id: \.self) { channel in
+                                    ActivityNotificationToggle(event: event, channel: channel)
+                                }
                             }
+                            .padding(.bottom, 8)
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(event.rawValue.capitalized).font(.system(size: 13))
+                                    Text(notificationChannels(for: event).map(\.rawValue).joined(separator: ", "))
+                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            } icon: {
+                                Image(systemName: notificationIcon(for: event))
+                                    .font(.system(size: 12)).foregroundStyle(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(notificationColor(for: event), in: Circle())
+                            }
+                            .frame(minHeight: 44)
                         }
                     }
                     rule
@@ -1562,6 +1588,28 @@ struct SpotSettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func notificationChannels(for event: ActivityNotificationEvent) -> [ActivityNotificationChannel] {
+        event == .working ? [.tabs] : ActivityNotificationChannel.allCases
+    }
+
+    private func notificationIcon(for event: ActivityNotificationEvent) -> String {
+        switch event {
+        case .working: "ellipsis"
+        case .blocked: "hand.raised.fill"
+        case .error: "exclamationmark"
+        case .done: "checkmark"
+        }
+    }
+
+    private func notificationColor(for event: ActivityNotificationEvent) -> Color {
+        switch event {
+        case .working: .blue
+        case .blocked: .orange
+        case .error: .red
+        case .done: .green
         }
     }
 
