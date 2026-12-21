@@ -218,6 +218,7 @@ struct LocalServerStatus {
 
 enum WorkspacePreference {
     static let paddingX = "Workspace.terminalPaddingX"
+    static let terminalFontName = "Workspace.terminalFontName"
     static let paddingY = "Workspace.terminalPaddingY"
     static let focusFollowsMouse = "Workspace.focusFollowsMouse"
     static let showsIdleActivity = "Workspace.showsIdleProgramsInActivity"
@@ -367,6 +368,7 @@ struct SpotSettingsView: View {
     @State private var history: [SettingsDestination] = []
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
+    @AppStorage(WorkspacePreference.terminalFontName) private var terminalFontName = TerminalFontOptions.defaultFace
     @AppStorage(WorkspacePreference.terminalBaseItalic) private var baseItalic = false
     @AppStorage(WorkspacePreference.terminalFontWeight) private var fontWeight = TerminalFontWeight.regular
     @AppStorage(WorkspacePreference.terminalLineHeight) private var lineHeight = 100.0
@@ -1067,7 +1069,7 @@ struct SpotSettingsView: View {
             section("Typography") {
                 card {
                     row("Terminal font") {
-                        Text(NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular).familyName ?? "")
+                        Text(TerminalFontOptions(fontName: terminalFontName).font(size: fontSize).familyName ?? "")
                             .monospaced()
                     }
                     rule
@@ -1550,7 +1552,7 @@ struct SpotSettingsView: View {
     }
 
     private var terminalPreview: some View {
-        let options = TerminalFontOptions(baseItalic: baseItalic, weight: fontWeight)
+        let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
         let font = options.font(size: fontSize)
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {

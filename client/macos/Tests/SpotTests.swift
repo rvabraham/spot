@@ -432,6 +432,49 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testBuiltAppStartsBundledServerWithAnOlderAdHocCopyOfTheSameBuild() throws {
+        let bundle = try appBundle()
+        let files = FileManager.default
+        let root = URL(fileURLWithPath: "/tmp/spot-upd-" + UUID().uuidString.prefix(8))
+        defer { try? files.removeItem(at: root) }
+        let bundled = ServerVersions.bundledHelper(in: bundle)
+        let versions = ServerVersions(directory: root.appendingPathComponent("Versions"), bundledHelper: bundled)
+        let current = versions.directory.appendingPathComponent("Current")
+        let info = try XCTUnwrap(Bundle(url: bundled)?.infoDictionary)
+        let build = try XCTUnwrap(info["CFBundleVersion"] as? String)
+        let legacyKey = "bundled-" + build
+        let legacy = versions.directory.appendingPathComponent(legacyKey)
+        try files.createDirectory(at: legacy, withIntermediateDirectories: true)
+        let oldHelper = legacy.appendingPathComponent(ServerVersions.helperName)
+        try files.copyItem(at: bundled, to: oldHelper)
+        var oldInfo = info
+        oldInfo["CFBundleName"] = "Previous Spot Server"
+        let plist = try PropertyListSerialization.data(fromPropertyList: oldInfo, format: .xml, options: 0)
+        try plist.write(to: oldHelper.appendingPathComponent("Contents/Info.plist"))
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", oldHelper.path]
+        try sign.run()
+        sign.waitUntilExit()
+        XCTAssertEqual(sign.terminationStatus, 0)
+        try files.createSymbolicLink(atPath: current.path, withDestinationPath: legacyKey)
+
+        let workspace = Workspace(bundle: bundle, serverRoot: root)
+        workspace.start()
+        let deadline = Date().addingTimeInterval(10)
+        while workspace.localServerStatus == nil, workspace.serverStartupFailure == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNil(workspace.serverStartupFailure)
+        XCTAssertNotNil(workspace.localServerStatus?.pid)
+        XCTAssertNotNil(workspace.activePane)
+        let selected = try files.destinationOfSymbolicLink(atPath: current.path)
+        XCTAssertTrue(selected.hasPrefix(legacyKey + "-"))
+        XCTAssertTrue(files.fileExists(atPath: oldHelper.path))
+        try versions.verifySelected()
+    }
+
+    @MainActor
     func testSignedServerCatalogDownloadSwitchAndBundledRollback() async throws {
         let bundle = try appBundle()
         let files = FileManager.default
@@ -594,6 +637,16 @@ final class SpotTests: XCTestCase {
         let boldBase = TerminalFontOptions(fontName: face.fontName, weight: .bold)
         XCTAssertEqual(boldBase.font(size: 14), face)
         XCTAssertEqual(boldBase.font(size: 14, style: 1), face)
+    }
+
+    @MainActor
+    func testLiveTerminalUsesMenloAtItsUnroundedAdvance() throws {
+        let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 306, height: 160))
+        let menlo = try XCTUnwrap(NSFont(name: "Menlo-Regular", size: view.fontSize))
+        XCTAssertEqual(view.fontOptions.font(size: view.fontSize), menlo)
+        let advance = ("M" as NSString).size(withAttributes: [.font: menlo]).width
+        let usableWidth = view.bounds.width - view.padding.width * 2
+        XCTAssertEqual(view.gridGeometry?["columns"], Int(usableWidth / advance))
     }
 
     private func assertBlockCursorOnlyChangesPixelsInItsOwnCell(

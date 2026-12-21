@@ -16,6 +16,8 @@ enum TerminalFontWeight: String, CaseIterable {
 }
 
 struct TerminalFontOptions: Equatable {
+    static let defaultFace = "Menlo-Regular"
+
     var ligatures = true
     var bold = true
     var italic = true
@@ -37,7 +39,8 @@ struct TerminalFontOptions: Equatable {
         }
         if !name.isEmpty, name != "Regular", let exact = NSFont(name: name, size: size) { return exact }
         let italic = baseItalic || style & 2 != 0
-        if let base = NSFont(name: fontName, size: size) {
+        if (fontName != Self.defaultFace || weight == .regular || weight == .bold),
+           let base = NSFont(name: fontName, size: size) {
             var traits = NSFontManager.shared.traits(of: base)
             if style & 1 != 0 || weight == .bold { traits.insert(.boldFontMask) }
             if italic { traits.insert(.italicFontMask) }
