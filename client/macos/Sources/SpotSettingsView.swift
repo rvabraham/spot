@@ -267,7 +267,7 @@ enum WorkspacePreference {
     static let undoCloseSeconds = "Workspace.undoCloseSeconds"
     static let vimListMotions = "Workspace.vimListMotions"
     static let trackpadGestures = "Workspace.trackpadGestures"
-    static let undoCloseTimes = [0, 15, 30, 60, 120, 300, 600]
+    static let undoCloseTimes = [0, 2, 15, 30, 60, 120, 300, 600]
 
     static func undoCloseArguments(_ defaults: UserDefaults) -> [String: Any] {
         let seconds = defaults.object(forKey: undoCloseSeconds) as? Int ?? 60
@@ -1171,7 +1171,7 @@ struct SpotSettingsView: View {
                     row("Undo Close time limit", subtitle: "Closed programs keep running until the time is up, so Undo Close can bring them back. Off ends them at once.") {
                         let times = WorkspacePreference.undoCloseTimes
                         Slider(value: Binding(
-                            get: { Double(times.firstIndex(of: undoCloseSeconds) ?? 3) },
+                            get: { Double(times.firstIndex(of: undoCloseSeconds) ?? times.firstIndex(of: 60) ?? 0) },
                             set: { undoCloseSeconds = times[Int($0)] }
                         ), in: 0...Double(times.count - 1), step: 1) {
                             Text("Undo Close time limit")
