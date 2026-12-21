@@ -105,13 +105,13 @@ def foreground(binary, root, flags):
                     server.wait()
 
 
-def workflows(client, server, root, flags=()):
+def workflows(client, server, root, flags=(), preview=False):
     rows = {}
     with foreground(server, root, flags) as (env, endpoint):
-        def probe(name, args, check=lambda result: True, code=0):
+        def probe(name, args, check=lambda result: True, code=0, extra_env=None):
             try:
                 proc = subprocess.run([client, "-S", endpoint, "--autostart=false", *args],
-                                      env=env, capture_output=True, text=True, timeout=4)
+                                      env=env | (extra_env or {}), capture_output=True, text=True, timeout=4)
                 try:
                     ok = (code is None and proc.returncode != 0 or proc.returncode == code) and bool(check(proc))
                 except (KeyError, TypeError, IndexError, ValueError):
@@ -145,6 +145,17 @@ def workflows(client, server, root, flags=()):
         probe("api-call-unknown", ("api", "call", "parity.unknown"), lambda p: "parity.unknown" in p.stderr, code=None)
         probe("whoami-json", ("whoami", "--json"), lambda p: isinstance(json.loads(p.stdout), dict))
         probe("version-json", ("version", "--json"), member("platform", "linux_" + os.uname().machine.replace("x86_64", "amd64").replace("aarch64", "arm64")))
+        probe("help-color-always", ("--color=always", "version", "--help"), has("\x1b[1mUsage:\x1b[0m"))
+        probe("help-color-never", ("version", "--color=never", "--help"),
+              lambda p: "\x1b[" not in p.stdout and "Usage:" in p.stdout)
+        probe("help-color-invalid", ("version", "--color=bad"),
+              lambda p: "invalid color mode" in p.stderr, code=None)
+        probe("verbose-count-json", ("-vv", "server", "status", "--json"), member("session_count", 0))
+        if preview:
+            probe("app-folder-found", ("app", str(root)), extra_env={"REX_APP": "/bin/true", "SPOT_APP": "/bin/true"})
+            probe("app-no-packaged-client", ("app",), lambda p: "no packaged" in p.stderr, code=1,
+                  extra_env={"REX_APP": "", "SPOT_APP": ""})
+            probe("app-missing-folder", ("app", str(root / "missing")), lambda p: "does not exist" in p.stderr, code=2)
         probe("client-list-json", ("client", "ls", "--json"), lambda p: bool(json.loads(p.stdout)))
         probe("actions-json", ("actions", "--json"), lambda p: bool(json.loads(p.stdout)))
 
@@ -203,6 +214,19 @@ def workflows(client, server, root, flags=()):
         probe("send-text", ("send", *b, "linux-parity"))
         probe("send-key-enter", ("send-key", *b, "enter"))
         probe("capture-input", ("block", "capture", *b, "--trim"), has("linux-parity"))
+        if preview:
+            marker = root / "received"
+            probe("submit-start-reader", ("new", "submit", "--shell=none", "--", "sh", "-c",
+                                          'IFS= read -r line && printf "%s" "$line" > "$1"', "--", str(marker)))
+
+            def submitted(_):
+                for _ in range(50):
+                    if marker.exists() and marker.read_text() == "entered":
+                        return True
+                    time.sleep(.02)
+                return False
+
+            probe("send-submit", ("block", "send", "-s", "submit", "--submit", "entered"), submitted)
         probe("block-call-size", ("block", "call", *b, "size"), has("columns"))
         probe("api-call-with-args", ("api", "call", "target.resolve", '{"queries":["renamed"],"kinds":["session"]}'),
               lambda p: json.loads(p.stdout)["results"][0]["target"]["session_id"] == session)
@@ -257,9 +281,10 @@ def main():
     for label, rex, flags in (("Stable", args.stable, ()), ("Preview", args.preview, ("--api-revision=57",))):
         rex_help = crawl(rex, env_for(root))
         help_rows = compare_help(rex_help, spot_help)
-        behavior = {"rex": workflows(rex, rex, root / f"{label[0]}r"),
-                    "interop": workflows(rex, args.spot, root / f"{label[0]}i", flags),
-                    "spot": workflows(args.spot, args.spot, root / f"{label[0]}s", flags)}
+        preview = label == "Preview"
+        behavior = {"rex": workflows(rex, rex, root / f"{label[0]}r", preview=preview),
+                    "interop": workflows(rex, args.spot, root / f"{label[0]}i", flags, preview),
+                    "spot": workflows(args.spot, args.spot, root / f"{label[0]}s", flags, preview)}
         baseline = {row for row, result in behavior["rex"].items() if result["ok"]}
         counts = [f"help {kind} {sum(rows.values())}/{len(rows)}" for kind, rows in help_rows.items()]
         for name in ("interop", "spot"):

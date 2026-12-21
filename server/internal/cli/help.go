@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -11,21 +12,29 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// ? The clean CLI uses plain headings rather than native color styling.
-func (t *endpoint) renderHelp(cmd *cobra.Command) {
+type helpStyle bool
+
+func (s helpStyle) wrap(code, value string) string {
+	if s {
+		return "\x1b[" + code + "m" + value + "\x1b[0m"
+	}
+	return value
+}
+
+func (s helpStyle) render(cmd *cobra.Command) {
 	out := cmd.OutOrStdout()
 	if description := strings.TrimSpace(cmd.Long); description != "" {
 		fmt.Fprintln(out, description)
 	} else if cmd.Short != "" {
 		fmt.Fprintln(out, cmd.Short)
 	}
-	fmt.Fprintf(out, "\nUsage:\n  %s\n", cmd.UseLine())
-	renderCommandGroups(out, cmd)
-	renderFlagGroup(out, "Options", cmd.LocalFlags())
-	renderFlagGroup(out, "Global options", cmd.InheritedFlags())
+	fmt.Fprintf(out, "\n%s\n  %s\n", s.wrap("1", "Usage:"), cmd.UseLine())
+	s.renderCommandGroups(out, cmd)
+	s.renderFlagGroup(out, "Options", cmd.LocalFlags())
+	s.renderFlagGroup(out, "Global options", cmd.InheritedFlags())
 }
 
-func renderCommandGroups(out io.Writer, cmd *cobra.Command) {
+func (s helpStyle) renderCommandGroups(out io.Writer, cmd *cobra.Command) {
 	var commands []*cobra.Command
 	for _, child := range cmd.Commands() {
 		if child.IsAvailableCommand() || (child.Name() == "help" && !child.Hidden && child.Deprecated == "") {
@@ -34,7 +43,7 @@ func renderCommandGroups(out io.Writer, cmd *cobra.Command) {
 	}
 	groups := cmd.Groups()
 	if len(groups) == 0 {
-		renderCommands(out, "Commands", commands, nil, false)
+		s.renderCommands(out, "Commands", commands, nil, false)
 		return
 	}
 	for _, group := range groups {
@@ -44,7 +53,7 @@ func renderCommandGroups(out io.Writer, cmd *cobra.Command) {
 				children = append(children, child)
 			}
 		}
-		renderCommands(out, group.Title, children, rootHelpOrder[group.ID], group.ID == "other")
+		s.renderCommands(out, group.Title, children, rootHelpOrder[group.ID], group.ID == "other")
 	}
 	var ungrouped []*cobra.Command
 	for _, child := range commands {
@@ -52,19 +61,26 @@ func renderCommandGroups(out io.Writer, cmd *cobra.Command) {
 			ungrouped = append(ungrouped, child)
 		}
 	}
-	renderCommands(out, "Additional commands", ungrouped, nil, false)
+	s.renderCommands(out, "Additional commands", ungrouped, nil, false)
 }
 
-func renderCommands(out io.Writer, title string, commands []*cobra.Command, order []string, other bool) {
+func (s helpStyle) renderCommands(out io.Writer, title string, commands []*cobra.Command, order []string, other bool) {
 	if len(commands) == 0 {
 		return
 	}
-	fmt.Fprintf(out, "\n%s:\n", title)
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(out, "\n%s\n", s.wrap("1", title+":"))
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', tabwriter.StripEscape)
 	for _, command := range commandsInDisplayOrder(commands, order, other) {
-		fmt.Fprintf(w, "  %s\t%s\n", commandDisplayName(command), command.Short)
+		fmt.Fprintf(w, "  %s%s%s\t%s\n", s.tabEscape("\x1b[36m"), commandDisplayName(command), s.tabEscape("\x1b[0m"), command.Short)
 	}
 	w.Flush()
+}
+
+func (s helpStyle) tabEscape(value string) string {
+	if s {
+		return string(tabwriter.Escape) + value + string(tabwriter.Escape)
+	}
+	return ""
 }
 
 func commandsInDisplayOrder(commands []*cobra.Command, order []string, other bool) []*cobra.Command {
@@ -95,8 +111,25 @@ func commandDisplayName(cmd *cobra.Command) string {
 }
 
 // ? Uses pflag's placeholder and default formatting.
-func renderFlagGroup(out io.Writer, title string, flags *pflag.FlagSet) {
+func (s helpStyle) renderFlagGroup(out io.Writer, title string, flags *pflag.FlagSet) {
 	if usage := flags.FlagUsages(); usage != "" {
-		fmt.Fprintf(out, "\n%s:\n%s", title, usage)
+		fmt.Fprintf(out, "\n%s\n%s", s.wrap("1", title+":"), s.highlightOptions(usage))
 	}
+}
+
+var helpOption = regexp.MustCompile(`^ {2,6}(?:-[\w], )?--[\w-]+`)
+
+func (s helpStyle) highlightOptions(usage string) string {
+	if !s {
+		return usage
+	}
+	lines := strings.Split(usage, "\n")
+	for i, line := range lines {
+		if helpOption.MatchString(line) {
+			indent := len(line) - len(strings.TrimLeft(line, " "))
+			option, desc, _ := strings.Cut(line[indent:], "  ")
+			lines[i] = s.wrap("36", line[:indent]+option) + "  " + desc
+		}
+	}
+	return strings.Join(lines, "\n")
 }
