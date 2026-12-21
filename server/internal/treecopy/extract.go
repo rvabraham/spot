@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -169,13 +168,9 @@ func syncDirPath(name string) error {
 	return syncDir(file)
 }
 
-func syncDir(file *os.File) (err error) {
+func syncDir(file *os.File) error {
 	defer file.Close()
-	err = file.Sync()
-	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) {
-		return nil
-	}
-	return osError(err)
+	return syncDirectory(file)
 }
 
 func (stage *Staged) Commit(ctx context.Context, tree, dst string) error {
