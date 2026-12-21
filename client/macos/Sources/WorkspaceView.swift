@@ -9,6 +9,7 @@ struct WorkspaceView: View {
     @State private var keyboardMonitor: Any?
     @State private var tabShortcutModifiers: NSEvent.ModifierFlags = []
     @State private var hoveringToolbar = false
+    @State private var hoveringHorizontalToolbar = false
     @State private var fullScreen = false
     @State private var hoveredPane: String?
     @State private var showReconnectDiagnostics = false
@@ -74,17 +75,17 @@ struct WorkspaceView: View {
             .accessibilityHidden(true)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .overlay(alignment: toolbarPlacement.alignment) {
+        .overlay {
             if effectiveToolbarBehavior == "onHover" && !toolbarPlacement.vertical {
-                Group {
-                    if hoveringToolbar || workspace.toolbarRevealed { toolbar.background(chrome) }
-                    else {
-                        Rectangle().fill(.clear)
-                            .frame(height: 8)
-                            .contentShape(Rectangle())
-                    }
-                }
-                .onHover { hoveringToolbar = $0 }
+                WorkspaceToolbarHover(placement: toolbarPlacement, hovering: $hoveringHorizontalToolbar)
+                    .ignoresSafeArea(.container, edges: .top)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: toolbarPlacement.alignment) {
+            if effectiveToolbarBehavior == "onHover" && !toolbarPlacement.vertical &&
+                (hoveringHorizontalToolbar || workspace.toolbarRevealed) {
+                toolbar.background(chrome)
             }
         }
         .overlay(alignment: .top) {
@@ -288,8 +289,13 @@ struct WorkspaceView: View {
             tabShortcutModifiers = []
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
-            if let window = notification.object as? NSWindow, window === workspace.window { tabShortcutModifiers = [] }
+            if let window = notification.object as? NSWindow, window === workspace.window {
+                tabShortcutModifiers = []
+                hoveringHorizontalToolbar = false
+            }
         }
+        .onChange(of: toolbarPlacement) { _, _ in hoveringHorizontalToolbar = false }
+        .onChange(of: effectiveToolbarBehavior) { _, _ in hoveringHorizontalToolbar = false }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { notification in
             if let window = notification.object as? NSWindow, window === workspace.window { fullScreen = true }
         }
@@ -897,6 +903,7 @@ struct WorkspaceView: View {
 
     private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
         let glassTint = PlatformRenderView.glassTint(scheme: scheme, style: effectiveInterfaceStyle, focused: focused)
+        let showsGlassBackdrop = effectiveInterfaceStyle.isGlass && !focused
         let paneBackground = glassTint > 0
             ? PlatformRenderView.tintedBackground(SettingsTheme.merinoDarkBackground, tint: glassTint)
             : TerminalColors.background
@@ -971,7 +978,8 @@ struct WorkspaceView: View {
                     }
                 }
             }
-            NativeTerminalView(pane: pane, workspace: workspace, focused: focused, glassTint: glassTint)
+            NativeTerminalView(pane: pane, workspace: workspace, focused: focused, glassTint: glassTint,
+                               showsGlassBackdrop: showsGlassBackdrop)
                 .overlay(alignment: .bottomLeading) {
                     if workspace.reconnectingHost == nil, let failure = pane.failure {
                         Text(failure).font(.caption).padding(8)
@@ -996,7 +1004,7 @@ struct WorkspaceView: View {
             if inside { hoveredPane = pane.id }
             else if hoveredPane == pane.id { hoveredPane = nil }
         }
-        .background(Color(nsColor: paneBackground))
+        .background(showsGlassBackdrop ? Color.clear : Color(nsColor: paneBackground))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .overlay {
             RoundedRectangle(cornerRadius: 7)
@@ -1485,6 +1493,51 @@ private struct WorkspaceChrome: NSViewRepresentable {
         view.style = style
         view.windowTitle = windowTitle
         view.trafficLightInset = trafficLightInset
+    }
+}
+
+private struct WorkspaceToolbarHover: NSViewRepresentable {
+    let placement: WorkspaceToolbarPlacement
+    @Binding var hovering: Bool
+
+    func makeNSView(context: Context) -> WorkspaceToolbarHoverView { WorkspaceToolbarHoverView() }
+
+    func updateNSView(_ view: WorkspaceToolbarHoverView, context: Context) {
+        view.placement = placement
+        view.hovering = hovering
+        view.onChange = { hovering = $0 }
+    }
+}
+
+final class WorkspaceToolbarHoverView: NSView {
+    var placement: WorkspaceToolbarPlacement = .above
+    var onChange: ((Bool) -> Void)?
+    private var tracking: NSTrackingArea?
+    var hovering = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited],
+                                  owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { updateHover(convert(event.locationInWindow, from: nil)) }
+    override func mouseMoved(with event: NSEvent) { updateHover(convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { updateHover(nil) }
+
+    func updateHover(_ point: CGPoint?) {
+        let next = point.map { point in
+            let distance = placement == .above ? bounds.maxY - point.y : point.y - bounds.minY
+            return bounds.contains(point) && distance <= (hovering ? 44 : 8)
+        } ?? false
+        guard next != hovering else { return }
+        hovering = next
+        onChange?(next)
     }
 }
 
