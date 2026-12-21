@@ -65,6 +65,25 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(rgba(rows, 0, 3), [0, 0, 255, 255])
     }
 
+    func testGlyphAtlasSeparatesColorGlyphsFromTextMasks() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let atlas = TerminalGlyphAtlas(device: device, fontSize: 16, cellSize: CGSize(width: 10, height: 22))
+        let text = try XCTUnwrap(atlas.glyph("A", flags: 0))
+        let emoji = try XCTUnwrap(atlas.glyph("😀", flags: 0))
+        XCTAssertFalse(text.color)
+        XCTAssertTrue(emoji.color)
+        XCTAssertEqual(atlas.texture(page: text.page, color: text.color).pixelFormat, .r8Unorm)
+        let texture = atlas.texture(page: emoji.page, color: emoji.color)
+        XCTAssertEqual(texture.pixelFormat, .rgba8Unorm)
+        var pixels = [UInt8](repeating: 0, count: Int(emoji.size.x * emoji.size.y) * 4)
+        texture.getBytes(&pixels, bytesPerRow: Int(emoji.size.x) * 4,
+                         from: MTLRegionMake2D(Int(emoji.origin.x), Int(emoji.origin.y),
+                                               Int(emoji.size.x), Int(emoji.size.y)), mipmapLevel: 0)
+        XCTAssertTrue(stride(from: 0, to: pixels.count, by: 4).contains {
+            pixels[$0 + 3] > 128 && pixels[$0] > pixels[$0 + 2]
+        })
+    }
+
     @MainActor
     func testSettingsActionsNavigateToTheirControls() throws {
         let workspace = Workspace()

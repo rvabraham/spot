@@ -14,7 +14,7 @@ final class TerminalMetalRenderer {
         let bearings: SIMD2<Int32>
         let grid: SIMD2<UInt16>
         let color: SIMD4<UInt8>
-        let mode: UInt32 = 0
+        let mode: UInt32
         let background: SIMD4<UInt8> = .zero
     }
 
@@ -169,9 +169,11 @@ final class TerminalMetalRenderer {
             var color = Self.components(underBlock ? background : glyph.tint)
             if glyph.flags & 4 != 0 { color.w *= 0.6 }
             let bytes = SIMD4<UInt8>(clamping: SIMD4<Int32>((color * 255).rounded(.toNearestOrAwayFromZero)))
-            text[entry.page, default: []].append(TextInstance(atlasOrigin: entry.origin, size: entry.size,
+            let batch = entry.page * 2 + (entry.color ? 1 : 0)
+            text[batch, default: []].append(TextInstance(atlasOrigin: entry.origin, size: entry.size,
                                                                bearings: SIMD2(0, Int32(cellSize.height)),
-                                                               grid: SIMD2(UInt16(glyph.column), UInt16(glyph.row)), color: bytes))
+                                                               grid: SIMD2(UInt16(glyph.column), UInt16(glyph.row)),
+                                                               color: bytes, mode: entry.color ? 1 : 0))
         }
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
             throw SpotError.message("Could not encode terminal backgrounds")
@@ -195,7 +197,7 @@ final class TerminalMetalRenderer {
                                         origin: SIMD2(Float(origin.x), Float(origin.y)))
             encoder.setRenderPipelineState(textPipeline)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<TextUniforms>.stride, index: 1)
-            for (page, instances) in text.sorted(by: { $0.key < $1.key }) {
+            for (batch, instances) in text.sorted(by: { $0.key < $1.key }) {
                 guard let buffer = instances.withUnsafeBytes({ bytes in
                     bytes.baseAddress.flatMap { device.makeBuffer(bytes: $0, length: bytes.count) }
                 }) else {
@@ -203,7 +205,10 @@ final class TerminalMetalRenderer {
                     throw SpotError.message("Could not allocate terminal text instances")
                 }
                 encoder.setVertexBuffer(buffer, offset: 0, index: 0)
-                encoder.setFragmentTexture(glyphAtlas.texture(page: page), index: 0)
+                let color = batch % 2 != 0
+                let texture = glyphAtlas.texture(page: batch / 2, color: color)
+                encoder.setFragmentTexture(texture, index: 0)
+                encoder.setFragmentTexture(texture, index: 1)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
             }
         }
@@ -259,6 +264,7 @@ final class TerminalMetalRenderer {
             float4 position [[position]];
             float2 atlas;
             float4 color [[flat]];
+            uint mode [[flat]];
         };
 
         vertex TextVertex text_vertex(uint corner [[vertex_id]], uint instance [[instance_id]],
@@ -269,10 +275,15 @@ final class TerminalMetalRenderer {
             float2 pixel = u.origin + float2(glyph.grid) * u.cell
                          + float2(glyph.bearings.x, u.cell.y - glyph.bearings.y) + extent;
             float2 clip = pixel / u.screen * float2(2, -2) + float2(-1, 1);
-            return { float4(clip, 0, 1), float2(glyph.atlasOrigin) + extent, float4(glyph.color) / 255.0 };
+            return { float4(clip, 0, 1), float2(glyph.atlasOrigin) + extent, float4(glyph.color) / 255.0, glyph.mode };
         }
 
-        fragment float4 text_fragment(TextVertex in [[stage_in]], texture2d<float, access::read> atlas [[texture(0)]]) {
+        fragment float4 text_fragment(TextVertex in [[stage_in]], texture2d<float, access::read> atlas [[texture(0)]],
+                                      texture2d<float, access::read> colorAtlas [[texture(1)]]) {
+            if (in.mode == 1) {
+                float4 sample = colorAtlas.read(uint2(in.atlas));
+                return float4(sample.a > 0 ? sample.rgb / sample.a : float3(0), in.color.a * sample.a);
+            }
             return float4(in.color.rgb, in.color.a * atlas.read(uint2(in.atlas)).r);
         }
         """
