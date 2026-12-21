@@ -1,0 +1,260 @@
+import AppKit
+import SwiftUI
+
+struct WorkspaceView: View {
+    @ObservedObject var workspace: Workspace
+    @State private var keyboardMonitor: Any?
+    @Environment(\.colorScheme) private var scheme
+
+    private var chrome: Color {
+        scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(nsColor: .windowBackgroundColor)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            HStack(spacing: 0) {
+                if workspace.sidebar { sidebar }
+                content.padding(.horizontal, 5).padding(.bottom, 5)
+            }
+        }
+        .frame(minWidth: 640, minHeight: 420)
+        .background(chrome)
+        .overlay(alignment: .top) {
+            if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 64) }
+        }
+        .onAppear {
+            workspace.start()
+            if keyboardMonitor == nil {
+                keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    if workspace.palette {
+                        if event.keyCode == 53 { workspace.palette = false; return nil }
+                        guard ActionCatalog.chord(event) == "cmd+shift+p" else { return event }
+                    }
+                    guard let chord = ActionCatalog.chord(event), let bindings = ActionCatalog.byChord[chord] else { return event }
+                    return bindings.contains(where: { workspace.perform($0.action, chord: chord) }) ? nil : event
+                }
+            }
+        }
+        .onDisappear {
+            if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
+            keyboardMonitor = nil
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 9) {
+            Color.clear.frame(width: 69)
+            chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
+            if !workspace.sidebar {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(workspace.tabs) { tab in tabButton(tab, width: 175) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+            Spacer(minLength: 2)
+            chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
+            chromeButton("plus", label: "New Tab") { workspace.newTab() }
+        }
+        .padding(.trailing, 8)
+        .frame(height: 36)
+        .background(WindowChrome())
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Local").font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 9).padding(.top, 6)
+            ForEach(workspace.tabs) { tab in tabButton(tab, width: 168) }
+            Spacer()
+        }
+        .frame(width: 178)
+        .accessibilityLabel("Sidebar")
+    }
+
+    private func tabButton(_ tab: WorkspaceTab, width: CGFloat) -> some View {
+        Button { workspace.select(tab.id) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "terminal")
+                Text("zsh ~")
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 11))
+            .padding(.horizontal, 9)
+            .frame(width: width, height: 24)
+            .background(.primary.opacity(tab.id == workspace.selection ? 0.09 : 0), in: Capsule())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(tab.id == workspace.selection ? .isSelected : [])
+    }
+
+    @ViewBuilder private var content: some View {
+        if let tab = workspace.tab {
+            Group {
+                if workspace.zoom, let pane = workspace.activePane {
+                    paneView(pane, focused: true)
+                } else {
+                    tree(tab.tree, focus: tab.focus)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottomLeading) {
+                if let error = workspace.failure {
+                    Text(error).font(.caption).padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                }
+            }
+        } else if let error = workspace.failure {
+            ContentUnavailableView("Could Not Open Spot", systemImage: "exclamationmark.triangle", description: Text(error))
+        } else {
+            ProgressView("Connecting to Spot…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func tree(_ node: PaneTree, focus: String) -> AnyView {
+        switch node {
+        case let .terminal(pane): return AnyView(paneView(pane, focused: focus == pane.id))
+        case let .split(horizontal, a, b):
+            if horizontal {
+                return AnyView(HSplitView { tree(a, focus: focus); tree(b, focus: focus) })
+            }
+            return AnyView(VSplitView { tree(a, focus: focus); tree(b, focus: focus) })
+        }
+    }
+
+    private func paneView(_ pane: TerminalPane, focused: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Label("zsh ~", systemImage: "chevron.right")
+                    .font(.system(size: 10, weight: .medium))
+                Spacer()
+                if focused {
+                    chromeButton("rectangle.split.2x1", label: "Split Right") { workspace.split(.right) }
+                    chromeButton("rectangle.split.1x2", label: "Split Down") { workspace.split(.down) }
+                    chromeButton("xmark", label: "Close Pane") { workspace.closePane() }
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+            .onTapGesture { workspace.focus(pane.id) }
+            NativeTerminalView(pane: pane, workspace: workspace, focused: focused)
+                .overlay(alignment: .bottomLeading) {
+                    if let failure = pane.failure { Text(failure).font(.caption).padding(8) }
+                }
+        }
+        .frame(minWidth: 135, minHeight: 105)
+        .background(Color(nsColor: TerminalColors.background))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(.primary.opacity(focused ? 0.11 : 0.07))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func chromeButton(_ image: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: image)
+                .font(.system(size: 11, weight: .medium))
+                .frame(minWidth: 18, minHeight: 19)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+private struct WindowChrome: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in view?.window?.isMovableByWindowBackground = true }
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private struct ActionPalette: View {
+    @ObservedObject var workspace: Workspace
+    @State private var query = ""
+    @State private var index = 0
+    @FocusState private var searchFocused: Bool
+
+    private var rows: [ClientAction] {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        return ActionCatalog.actions.filter { action in
+            let haystack = "\(action.title) \(action.group) \(action.id)"
+            return terms.allSatisfy { haystack.localizedCaseInsensitiveContains(String($0)) }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass")
+                TextField("Search Actions", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onSubmit { performSelection() }
+            }
+            .padding(13)
+            Divider()
+            ScrollViewReader { scroll in
+                ScrollView {
+                    if rows.isEmpty {
+                        Text("No Results").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(22)
+                    } else {
+                        LazyVStack(spacing: 2) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
+                                Button { workspace.perform(row.id) } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: row.group == "Pane" ? "rectangle.split.2x1" : "command")
+                                            .foregroundStyle(.secondary)
+                                        Text(row.title)
+                                        Spacer()
+                                        if let chord = ActionCatalog.byAction[row.id]?.first?.chord {
+                                            Text(ActionCatalog.display(chord)).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 9).padding(.vertical, 5)
+                                    .background(.primary.opacity(offset == index ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 5))
+                                    .contentShape(Rectangle())
+                                }
+                                .id(offset)
+                                .buttonStyle(.plain)
+                                .disabled(!workspace.supports(row.id))
+                                .opacity(workspace.supports(row.id) ? 1 : 0.48)
+                            }
+                        }
+                        .padding(6)
+                    }
+                }
+                .frame(maxHeight: 315)
+                .onChange(of: index) { _, value in scroll.scrollTo(value, anchor: .center) }
+            }
+        }
+        .frame(width: 458)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false) }
+        .shadow(radius: 18, y: 8)
+        .onAppear { searchFocused = true }
+        .onChange(of: query) { _, _ in index = 0 }
+        .onMoveCommand {
+            switch $0 {
+            case .up: index = max(0, index - 1)
+            case .down: index = min(max(0, rows.count - 1), index + 1)
+            default: break
+            }
+        }
+        .accessibilityLabel("Command Palette")
+    }
+
+    private func performSelection() {
+        if rows.indices.contains(index) { workspace.perform(rows[index].id) }
+    }
+}
