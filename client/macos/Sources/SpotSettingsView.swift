@@ -2520,9 +2520,9 @@ struct SpotSettingsView: View {
 
     private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
-        let top = appIcon ? color(dark: (0, 68, 132), light: (0, 171, 255))
+        let top = appIcon ? color(dark: (0, 68, 132), light: (0, 160, 255))
             : color(dark: (0, 70, 136), light: (0, 165, 255))
-        let bottom = appIcon ? color(dark: (0, 39, 89), light: (0, 89, 193))
+        let bottom = appIcon ? color(dark: (0, 39, 89), light: (0, 80, 183))
             : color(dark: (0, 41, 91), light: (0, 87, 197))
         let highlight = appIcon ? color(dark: (0, 117, 187), light: (0, 194, 255))
             : color(dark: (0, 115, 191), light: (0, 193, 255))
@@ -2873,11 +2873,11 @@ struct SpotSettingsView: View {
                             }
                     }
                     .padding(.leading, 5).padding(.trailing, 9)
-                    HStack(spacing: -1.5) {
+                    HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
                             Circle().fill(Color(nsColor: SettingsTheme.color(rgb)))
                                 .frame(width: 14, height: 14)
-                                .background(Circle().fill(background).padding(-1))
+                                .background(Circle().fill(background).padding(-2))
                                 .zIndex(-Double(index))
                         }
                     }
