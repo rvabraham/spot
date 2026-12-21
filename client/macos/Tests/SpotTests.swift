@@ -856,10 +856,17 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), panes)
         XCTAssertFalse(workspace.sessionPicker)
         let renderer = ImageRenderer(content: SessionPickerView(sessions: workspace.sessions, selection: first,
-                                                               select: { _ in }, create: {}))
+                                                               select: { _ in }, create: {}, rename: workspace.renameSession))
         XCTAssertNotNil(renderer.cgImage)
         creditPaletteEffects("session.new", "session.switch")
         let other = try XCTUnwrap(workspace.sessions.first { $0.id != first }?.id)
+        workspace.showSessionPicker()
+        workspace.renameSession(try XCTUnwrap(workspace.sessions.first { $0.id == other }))
+        XCTAssertFalse(workspace.sessionPicker)
+        workspace.rename?.label = "Other session"
+        workspace.submitRename()
+        waitFor { workspace.sessions.contains { $0.id == other && $0.label == "Other session" } }
+        XCTAssertEqual(workspace.currentSession, first)
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         XCTAssertTrue(workspace.perform("session.collapse"))
         XCTAssertTrue(workspace.sidebarTabs.isEmpty)

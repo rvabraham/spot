@@ -173,7 +173,8 @@ struct WorkspaceView: View {
         }
         .popover(isPresented: $workspace.sessionPicker) {
             SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
-                              select: workspace.switchSession, create: workspace.newSession)
+                              select: workspace.switchSession, create: workspace.newSession,
+                              rename: workspace.renameSession)
         }
         .sheet(item: $workspace.remoteHostEditor) { draft in
             RemoteHostEditor(draft: draft, save: workspace.remoteHosts.save)
@@ -302,18 +303,22 @@ struct WorkspaceView: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($sidebarFilterFocused)
                 .padding(.horizontal, 9).padding(.top, 6)
-            Button("Local", action: workspace.returnToLocalSession)
-                .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 9).padding(.top, 6)
-            if workspace.currentRemoteHost == nil { sidebarSessions }
-            RemoteHostRows(hosts: workspace.remoteHosts, active: workspace.currentRemoteHost,
-                           connecting: workspace.connectingHost, connect: { workspace.connectHost($0) },
-                           edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
-            if workspace.currentRemoteHost != nil { sidebarSessions }
-            Spacer()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 5) {
+                    Button("Local", action: workspace.returnToLocalSession)
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 9).padding(.top, 6)
+                    if workspace.currentRemoteHost == nil { sidebarSessions }
+                    RemoteHostRows(hosts: workspace.remoteHosts, active: workspace.currentRemoteHost,
+                                   connecting: workspace.connectingHost, connect: { workspace.connectHost($0) },
+                                   edit: { workspace.remoteHostEditor = RemoteHosts.Draft($0) })
+                    if workspace.currentRemoteHost != nil { sidebarSessions }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityLabel("Sidebar")
         }
         .frame(width: sidebarWidth)
-        .accessibilityLabel("Sidebar")
     }
 
     private var sidebarSessions: some View {
@@ -742,6 +747,7 @@ struct SessionPickerView: View {
     let selection: String?
     let select: (String) -> Void
     let create: () -> Void
+    let rename: (WorkspaceSession) -> Void
     @State private var search = ""
 
     var body: some View {
@@ -760,6 +766,9 @@ struct SessionPickerView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Rename Session…", systemImage: "pencil") { rename(session) }
+                        }
                         .accessibilityAddTraits(selection == session.id ? .isSelected : [])
                     }
                 }
