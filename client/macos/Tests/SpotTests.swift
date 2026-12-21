@@ -41,6 +41,29 @@ final class SpotTests: XCTestCase {
         return try XCTUnwrap(Bundle(url: products.appendingPathComponent("Spot.app")))
     }
 
+    @MainActor
+    func testWorkspaceGlassSwitchesWindowCompositing() {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 420),
+                              styleMask: .titled, backing: .buffered, defer: true)
+        let backdrop = WorkspaceChromeView()
+        window.contentView?.addSubview(backdrop)
+
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertTrue(backdrop.isHidden)
+        backdrop.style = .glass
+        XCTAssertFalse(window.isOpaque)
+        XCTAssertEqual(window.backgroundColor, .clear)
+        XCTAssertEqual(backdrop.blendingMode, .behindWindow)
+        XCTAssertFalse(backdrop.isHidden)
+        backdrop.style = .untintedGlass
+        XCTAssertFalse(window.isOpaque)
+        XCTAssertFalse(backdrop.isHidden)
+        backdrop.style = .classic
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertTrue(backdrop.isHidden)
+        XCTAssertTrue(window.isMovableByWindowBackground)
+    }
+
     func testBundledCatalogIncludesAllObservedRegistrations() throws {
         let bundle = try appBundle()
         func read<T: Decodable>(_ name: String, as type: T.Type) throws -> T {

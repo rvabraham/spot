@@ -17,7 +17,8 @@ def capture(args, directory):
     paths = [prefix.with_suffix(ext) for ext in (".png", ".window.png", ".ax.json", ".bounds.json")]
     if any(path.exists() for path in paths):
         raise ValueError(f"Capture already exists: {prefix}")
-    frame = json.loads(subprocess.check_output([args.window_tool, "bounds", bundle]))
+    anchor = [str(dimension) for dimension in args.anchor_size or ()]
+    frame = json.loads(subprocess.check_output([args.window_tool, "bounds", bundle, *anchor]))
     ax = subprocess.check_output([args.window_tool, "ax", bundle], text=True)
     region = ",".join(str(frame[key]) for key in ("x", "y", "width", "height"))
     subprocess.run(["screencapture", "-x", "-R", region, paths[0]], check=True)
@@ -65,6 +66,7 @@ def main():
     capture_cmd.add_argument("mode", choices=MODES)
     capture_cmd.add_argument("state")
     capture_cmd.add_argument("phase", choices=APPS)
+    capture_cmd.add_argument("--anchor-size", nargs=2, type=int, metavar=("WIDTH", "HEIGHT"))
     compare_cmd = commands.add_parser("compare")
     compare_cmd.add_argument("comparator")
     compare_cmd.add_argument("output", type=argparse.FileType("w"))
