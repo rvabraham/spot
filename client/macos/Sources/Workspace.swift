@@ -208,12 +208,13 @@ final class Workspace: ObservableObject {
     @Published private(set) var reconnectFailures = 0
     @Published private(set) var reconnectError: String?
     @Published private(set) var localServerStatus: LocalServerStatus?
-    @Published private(set) var serverUpdateMessage: String?
+    @Published private(set) var serverStartupFailure: String?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     var openNewWindow: (() -> Void)?
     weak var window: NSWindow?
     private var starting = false
+    private weak var sharedServerWorkspace: Workspace?
     private var modifying = false
     private var toolbarRevealTask: DispatchWorkItem?
     private var paneHeaderRevealTask: DispatchWorkItem?
@@ -295,17 +296,44 @@ final class Workspace: ObservableObject {
     func start(sharingLocalServerWith primary: Workspace? = nil) {
         guard !starting else { return }
         starting = true
-        update(taking: { runtime in
-            let onEvent: (ControlConnection.Object) -> Void = { [weak self] event in
-                DispatchQueue.main.async { self?.receiveActivity(event) }
-            }
+        sharedServerWorkspace = primary
+        startSelectedServer(retry: false)
+    }
+
+    func retryServerStartup() {
+        guard serverStartupFailure != nil, !modifying else { return }
+        startSelectedServer(retry: true)
+    }
+
+    private func startSelectedServer(retry: Bool) {
+        let primary = sharedServerWorkspace
+        performServerStartup { runtime, onEvent in
             if let primary {
                 let server = primary.worker.sync { primary.runtime.server }
                 guard let server else { throw SpotError.message("The local bundled server is not available") }
                 return try runtime.startAdditionalWindow(on: server, onEvent: onEvent)
             }
-            return try runtime.newSession(onEvent: onEvent)
-        }, finish: { [weak self] opened in self?.show(opened) })
+            return try runtime.newSession(retrySelected: retry, onEvent: onEvent)
+        }
+    }
+
+    private func performServerStartup(
+        _ operation: @escaping (Runtime, @escaping (ControlConnection.Object) -> Void) throws -> Runtime.OpenedSession
+    ) {
+        modifying = true
+        serverStartupFailure = nil
+        update(taking: { runtime in
+            let onEvent: (ControlConnection.Object) -> Void = { [weak self] event in
+                DispatchQueue.main.async { self?.receiveActivity(event) }
+            }
+            return try operation(runtime, onEvent)
+        }, onFailure: { [weak self] error in
+            self?.serverStartupFailure = error.localizedDescription
+            self?.refreshLocalServerStatus()
+        }, finish: { [weak self] opened in
+            self?.show(opened)
+            self?.refreshLocalServerStatus()
+        })
     }
 
     func newSession() {
@@ -457,17 +485,7 @@ final class Workspace: ObservableObject {
 
     func useBundledServer() {
         guard !modifying, currentRemoteHost == nil else { return }
-        modifying = true
-        serverUpdateMessage = nil
-        update(taking: { [weak self] runtime in
-            try runtime.useBundledServer { [weak self] event in
-                DispatchQueue.main.async { self?.receiveActivity(event) }
-            }
-        }, finish: { [weak self] result in
-            self?.show(result.0)
-            self?.serverUpdateMessage = result.1.map { "Restored the previous server: \($0.localizedDescription)" }
-            self?.refreshLocalServerStatus()
-        })
+        performServerStartup { try $0.useBundledServer(onEvent: $1) }
     }
 
     func showSessionPicker() {
@@ -798,14 +816,17 @@ final class Workspace: ObservableObject {
         zoom = false
     }
 
-    private func update<T>(taking operation: @escaping (Runtime) throws -> T, finish: @escaping (T) -> Void) {
+    private func update<T>(taking operation: @escaping (Runtime) throws -> T,
+                           onFailure: ((Error) -> Void)? = nil, finish: @escaping (T) -> Void) {
         worker.async { [weak self, runtime] in
             let result = Result { try operation(runtime) }
             DispatchQueue.main.async {
                 self?.modifying = false
                 switch result {
                 case let .success(value): finish(value)
-                case let .failure(error): self?.failure = error.localizedDescription
+                case let .failure(error):
+                    if let onFailure { onFailure(error) }
+                    else { self?.failure = error.localizedDescription }
                 }
             }
         }
@@ -857,28 +878,29 @@ final class Workspace: ObservableObject {
             }
         }
 
-        func useBundledServer(onEvent: @escaping (ControlConnection.Object) -> Void) throws -> (OpenedSession, Error?) {
+        func useBundledServer(onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
             guard let serverRoot, let versions, control === localControl else {
                 throw SpotError.message("The local bundled server is not available")
             }
             let staged = try versions.stageBundled()
-            let previousSession = session
             return try versions.switchTo(staged, stop: {
-                localControl?.close()
-                server?.stop()
-                control = nil
-                localControl = nil
-                server = nil
-                session = ""
+                close()
             }, start: {
-                try startLocal(executable: versions.executable, root: serverRoot.appendingPathComponent("run"), onEvent: onEvent)
-                do {
-                    return try previousSession.isEmpty ? createSession() : attach(previousSession)
-                } catch {
-                    close()
-                    throw error
-                }
+                try openSelectedServer(versions, root: serverRoot, onEvent: onEvent)
             })
+        }
+
+        private func openSelectedServer(_ versions: ServerVersions, root: URL,
+                                        onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
+            try startLocal(executable: versions.executable, root: root.appendingPathComponent("run"), onEvent: onEvent)
+            do {
+                if !session.isEmpty { return try attach(session) }
+                if let saved = try listSessions().first { return try attach(saved.id) }
+                return try createSession()
+            } catch {
+                close()
+                throw error
+            }
         }
 
         func readLocalServerStatus() -> LocalServerStatus? {
@@ -887,12 +909,13 @@ final class Workspace: ObservableObject {
             return LocalServerStatus(pid: pid, apiRevision: revision)
         }
 
-        func newSession(onEvent: @escaping (ControlConnection.Object) -> Void = { _ in }) throws -> OpenedSession {
+        func newSession(retrySelected: Bool = false,
+                        onEvent: @escaping (ControlConnection.Object) -> Void = { _ in }) throws -> OpenedSession {
             if control == nil {
                 if let serverRoot, let versions {
-                    try versions.prepare()
-                    try startLocal(executable: versions.executable, root: serverRoot.appendingPathComponent("run"), onEvent: onEvent)
-                    if let saved = try listSessions().first { return try attach(saved.id) }
+                    if retrySelected { try versions.verifySelected() }
+                    else { try versions.prepare() }
+                    return try openSelectedServer(versions, root: serverRoot, onEvent: onEvent)
                 } else {
                     let server = try LocalSpotServer(bundle: bundle)
                     control = try server.connect(onEvent: onEvent)

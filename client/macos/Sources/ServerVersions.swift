@@ -80,20 +80,16 @@ struct ServerVersions {
         }
     }
 
-    func switchTo<T>(_ version: String, stop: () throws -> Void, start: () throws -> T) throws -> (T, Error?) {
-        let previous = try selection()
+    func verifySelected() throws {
+        guard let selected = try selection() else { throw SpotError.message("No Spot server selected") }
+        _ = try verifyStaged(selected)
+    }
+
+    func switchTo<T>(_ version: String, stop: () throws -> Void, start: () throws -> T) throws -> T {
         _ = try verifyStaged(version)
-        guard let previous else { throw SpotError.message("No known-good Spot server to replace") }
-        _ = try verifyStaged(previous)
         try stop()
-        do {
-            try select(version)
-            return (try start(), nil)
-        } catch {
-            let updateError = error
-            try select(previous)
-            return (try start(), updateError)
-        }
+        try select(version)
+        return try start()
     }
 
     private func selection() throws -> String? {

@@ -121,7 +121,7 @@ struct SpotApp: App {
                              remoteHosts: workspace.remoteHosts, serverStatus: workspace.localServerStatus,
                              retryRemoteHost: { workspace.connectHost($0) },
                              useBundledServer: workspace.useBundledServer,
-                             serverUpdateMessage: workspace.serverUpdateMessage)
+                             serverStartupFailure: workspace.serverStartupFailure)
                 .preferredColorScheme(appearance.colorScheme)
                 .ignoresSafeArea(.container, edges: .top)
         }

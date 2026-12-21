@@ -116,7 +116,7 @@ struct WorkspaceView: View {
                     LabeledContent("Host", value: host.address.absoluteString).textSelection(.enabled)
                     LabeledContent("Failed attempts", value: String(workspace.reconnectFailures))
                 }
-                if let reason = workspace.reconnectError {
+                if let reason = workspace.serverStartupFailure ?? workspace.reconnectError {
                     LabeledContent("Reason") { Text(reason).textSelection(.enabled) }
                 }
                 HStack {
@@ -341,7 +341,14 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let tab = workspace.tab {
+        if workspace.serverStartupFailure != nil {
+            ContentUnavailableView {
+                Label("Spot Server Failed", systemImage: "exclamationmark.triangle")
+            } actions: {
+                Button("Start Again", action: workspace.retryServerStartup)
+                Button("Open Diagnostics…") { showReconnectDiagnostics = true }
+            }
+        } else if let tab = workspace.tab {
             Group {
                 if workspace.zoom, let pane = workspace.activePane {
                     paneView(pane, focused: true)

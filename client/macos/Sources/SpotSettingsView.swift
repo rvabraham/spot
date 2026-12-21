@@ -224,7 +224,7 @@ struct SpotSettingsView: View {
     var serverStatus: LocalServerStatus? = nil
     var retryRemoteHost: ((SSHRemoteHost) -> Void)? = nil
     var useBundledServer: (() -> Void)? = nil
-    var serverUpdateMessage: String? = nil
+    var serverStartupFailure: String? = nil
     @State private var hostEditor: RemoteHosts.Draft?
     @State private var showServerDetails = false
     @State private var confirmBundledServer = false
@@ -467,7 +467,7 @@ struct SpotSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(serverUpdateMessage ?? "Bundled with Spot.").foregroundStyle(.secondary)
+                        Text("Bundled with Spot.").foregroundStyle(.secondary)
                         Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
                     }
                     .font(.caption)
@@ -477,7 +477,7 @@ struct SpotSettingsView: View {
                         rule
                         row("Bundled with Spot") {
                             Button("Use Bundled Server") { confirmBundledServer = true }
-                                .disabled(serverStatus == nil)
+                                .disabled(serverStatus == nil && serverStartupFailure == nil)
                         }
                     }
                 }
