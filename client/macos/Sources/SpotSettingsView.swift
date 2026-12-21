@@ -146,6 +146,42 @@ struct AboutWindowAnchor: NSViewRepresentable {
     }
 }
 
+private struct PanePaddingColorPicker: NSViewRepresentable {
+    @Binding var extendsColors: Bool
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 13)
+        button.addItems(withTitles: ["Automatic", "Always"])
+        button.setAccessibilityLabel("Fill with program colors")
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.select(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.extendsColors = $extendsColors
+        button.selectItem(at: extendsColors ? 1 : 0)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(extendsColors: $extendsColors)
+    }
+
+    final class Coordinator: NSObject {
+        var extendsColors: Binding<Bool>
+
+        init(extendsColors: Binding<Bool>) {
+            self.extendsColors = extendsColors
+        }
+
+        @objc func select(_ sender: NSPopUpButton) {
+            extendsColors.wrappedValue = sender.indexOfSelectedItem == 1
+        }
+    }
+}
+
 private struct SettingsWindowTitle: NSViewRepresentable {
     let destination: SettingsDestination
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1411,7 +1447,11 @@ struct SpotSettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         card {
                             ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
-                                if index > 0 { rule }
+                                if index > 0 {
+                                    Rectangle()
+                                        .fill(color(dark: (41, 45, 50), light: (225, 226, 228)))
+                                        .frame(height: 1)
+                                }
                                 row(title) {
                                     if title == "Toggle Quick Terminal" {
                                         quickTerminalShortcutEditor
@@ -1448,7 +1488,7 @@ struct SpotSettingsView: View {
                                     recordingShortcut = entry.binding
                                 }
                                     .buttonStyle(.plain)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 13, weight: scheme == .light ? .medium : .semibold))
                                     .frame(width: 160, height: 24)
                                     .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
                                                 in: RoundedRectangle(cornerRadius: 5))
@@ -1924,11 +1964,11 @@ struct SpotSettingsView: View {
             }
         }
         .padding(.leading, 10).padding(.trailing, outlined ? 6 : 10).frame(height: 28)
-        .background(outlined ? color(dark: (30, 32, 35), light: (249, 250, 251)) : .primary.opacity(0.07),
+        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
                     in: Capsule())
         .overlay {
             if outlined {
-                Capsule().strokeBorder(color(dark: (48, 51, 54), light: (218, 219, 220)))
+                Capsule().strokeBorder(color(dark: (48, 51, 54), light: (229, 231, 233)))
                     .allowsHitTesting(false)
             }
         }
@@ -2287,8 +2327,13 @@ struct SpotSettingsView: View {
                     ), range: 0...40, symbol: "arrow.up.and.down")
                 }
                 rule
-                menu("Fill with program colors", $paddingColor, [("Automatic", ""), ("Always", "extend-always")],
-                     subtitle: "Extends background colors into the padding area.", borderless: true)
+                row("Fill with program colors", subtitle: "Extends background colors into the padding area.") {
+                    PanePaddingColorPicker(extendsColors: Binding(
+                        get: { paddingColor == "extend-always" },
+                        set: { paddingColor = $0 ? "extend-always" : "" }
+                    ))
+                    .frame(width: 110, height: 24)
+                }
                 rule
                 toggleRow("Include pane header", value: $tintPaneHeader,
                           subtitle: "Extends the background color into the pane headers.", controlSize: .mini)
@@ -2370,19 +2415,40 @@ struct SpotSettingsView: View {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], borderless: true)
                 rule
                 row("Pane style", minHeight: 40) {
-                    Picker("Pane style", selection: $quickDensity) {
-                        Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("")
-                        Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
+                    HStack(spacing: 1) {
+                        quickDensityOption("Comfortable", icon: "rectangle.grid.2x2", value: "", width: 116)
+                        quickDensityOption("Compact", icon: "rectangle.split.2x2", value: "compact", width: 95)
                     }
-                    .labelsHidden().pickerStyle(.segmented)
-                    .frame(width: 212)
+                    .background(.primary.opacity(0.05), in: Capsule())
                     .disabled(quickStyle != "custom")
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Pane style")
                 }
                 rule
                 percent("Transparency", Binding(get: { Double(quickTransparency) / 100 },
                                                  set: { quickTransparency = Int(($0 * 100).rounded()) }))
             }
         }
+    }
+
+    private func quickDensityOption(_ title: String, icon: String, value: String, width: CGFloat) -> some View {
+        let selected = quickDensity == value
+        let enabled = quickStyle == "custom"
+        return Button {
+            quickDensity = value
+        } label: {
+            Label(title, systemImage: icon)
+                .foregroundStyle(.primary.opacity(enabled ? 1 : selected ? 0.32 : 0.18))
+                .frame(width: width, height: 28)
+                .background {
+                    if selected {
+                        Capsule().fill(Color.accentColor.opacity(enabled ? 0.65 : 0.24))
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func quickTerminalSize(_ stored: Binding<Int>, default fallback: Int) -> Binding<Double> {
