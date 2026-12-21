@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rvabraham/spot/server/internal/netapi"
 	"github.com/rvabraham/spot/server/internal/server"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
@@ -106,7 +107,7 @@ func (h Control) dispatch(ctx context.Context, request ControlMessage, revision 
 			return nil, fmt.Errorf("method not implemented: %s", request.Method)
 		}
 	}
-	return nil, fmt.Errorf("unknown method")
+	return nil, &netapi.MethodNotFoundError{Method: request.Method}
 }
 
 func isWebSocketUpgrade(r *http.Request) bool {

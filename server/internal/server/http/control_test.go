@@ -154,7 +154,8 @@ func TestControlNegotiatesRevisionAndReturnsStructuredErrors(t *testing.T) {
 		t.Fatalf("unexpected welcome: %+v, %v", welcome, err)
 	}
 	_, err = exchange(ctx, conn, "1", "missing.method", nil)
-	if wire, ok := err.(*controlError); !ok || wire.Code != "method_not_found" || wire.Status != http.StatusNotFound {
+	if wire, ok := err.(*controlError); !ok || wire.Code != "method_not_found" || wire.Status != http.StatusNotFound ||
+		wire.Message != `netapi: no handler for method "missing.method"` {
 		t.Fatalf("unexpected error: %#v", err)
 	}
 }
