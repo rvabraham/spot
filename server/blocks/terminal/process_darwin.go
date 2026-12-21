@@ -32,6 +32,8 @@ import "C"
 import (
 	"bytes"
 	"encoding/binary"
+	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -85,4 +87,30 @@ func processShortStat(pid int) (int, string, bool) {
 	}
 	name, _, _ := strings.Cut(C.GoStringN(&info.pbsi_comm[0], C.int(len(info.pbsi_comm))), "\x00")
 	return int(info.pbsi_ppid), name, true
+}
+
+func darwinProcessCwd(pid int) (string, bool) {
+	var info C.struct_proc_vnodepathinfo
+	if C.proc_pidinfo(C.int(pid), C.PROC_PIDVNODEPATHINFO, 0, unsafe.Pointer(&info), C.sizeof_struct_proc_vnodepathinfo) != C.sizeof_struct_proc_vnodepathinfo {
+		return "", true
+	}
+	return C.GoString(&info.pvi_cdir.vip_path[0]), true
+}
+
+func darwinProcessGroupLeader(pid int) (ProcessInfo, bool) {
+	var info C.struct_proc_bsdinfo
+	if C.proc_pidinfo(C.int(pid), C.PROC_PIDTBSDINFO, 0, unsafe.Pointer(&info), C.sizeof_struct_proc_bsdinfo) != C.sizeof_struct_proc_bsdinfo ||
+		int(info.pbi_pgid) != pid {
+		return ProcessInfo{}, false
+	}
+	path := processExecutable(pid)
+	if path == "" {
+		return ProcessInfo{}, false
+	}
+	uid := int(info.pbi_uid)
+	name := strconv.Itoa(uid)
+	if account, err := user.LookupId(name); err == nil {
+		name = account.Username
+	}
+	return ProcessInfo{PID: pid, UID: uid, User: name, Path: path, Name: filepath.Base(path)}, true
 }

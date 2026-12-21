@@ -125,6 +125,12 @@ func scanNativePorts(ctx context.Context, root int, previous []PortOwner) PortsR
 	result := PortsResp{Status: "ok", Ports: []ListeningPort{}, Processes: []ProcessInfo{}}
 	var scanner portscan.Scanner
 	scan := scanner.Scan(ctx, []portscan.Target{{PID: root}})[0]
+	if len(scan.Listeners) == 0 && len(scan.Unreadable) == 0 {
+		if scan.Err != nil {
+			result.Status = "partial"
+		}
+		return result
+	}
 	table, err := ProcessTable(ctx)
 	if err != nil || scan.Err != nil || !scanComplete(scan.Unreadable, root, func() bool { return childIsLogin(table[root]) }) {
 		result.Status = "partial"

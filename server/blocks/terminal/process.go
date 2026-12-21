@@ -70,6 +70,13 @@ func DescribeProcess(ctx context.Context, child, group int, home string, exit *E
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
+	if group == child {
+		if info, ok := darwinProcessGroupLeader(child); ok {
+			info = info.Describe(ctx)
+			out.Child, out.Foreground = &info, &info
+			return out
+		}
+	}
 	table, err := ProcessTable(ctx)
 	if err != nil {
 		return out
@@ -296,11 +303,15 @@ func (p ProcessInfo) Describe(ctx context.Context) ProcessInfo {
 		argv0, script = readProcessArgs(base+"/cmdline", executable)
 	} else if runtime.GOOS == "darwin" {
 		p.verifiedExecutable = processExecutable(p.PID)
-		out, _ := exec.CommandContext(ctx, "/usr/sbin/lsof", "-a", "-p", strconv.Itoa(p.PID), "-d", "cwd", "-Fn").Output()
-		for _, line := range strings.Split(string(out), "\n") {
-			if strings.HasPrefix(line, "n/") {
-				p.Cwd = line[1:]
-				break
+		if cwd, supported := darwinProcessCwd(p.PID); supported {
+			p.Cwd = cwd
+		} else {
+			out, _ := exec.CommandContext(ctx, "/usr/sbin/lsof", "-a", "-p", strconv.Itoa(p.PID), "-d", "cwd", "-Fn").Output()
+			for _, line := range strings.Split(string(out), "\n") {
+				if strings.HasPrefix(line, "n/") {
+					p.Cwd = line[1:]
+					break
+				}
 			}
 		}
 	}

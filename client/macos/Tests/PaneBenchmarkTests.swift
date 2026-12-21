@@ -7,6 +7,15 @@ final class PaneBenchmarkTests: XCTestCase {
     private let workload = "LC_ALL=C awk 'BEGIN {for (i=1;i<=2048;i++) printf \"%05d Spot pane benchmark: abcdefghijklmnopqrstuvwxyz0123456789\\n\",i}'; printf '\\nSPOT_%s\\n' THROUGHPUT_DONE"
     private let input = "printf '\\nSPOT_%s\\n' INPUT_DONE"
     private let layout = ["block": ["flavor": "com.superlogical.terminal.shell"]]
+    private struct Timing {
+        var bytes = 0
+        var frames = 0
+        var control: Double = 0
+        var read: Double = 0
+        var decode: Double = 0
+        var render: Double = 0
+        var total: Double = 0
+    }
 
     func testTerminalAdmission() throws {
         let (_, server) = try startServer()
@@ -59,49 +68,68 @@ final class PaneBenchmarkTests: XCTestCase {
             }
         }
 
-        func renderCommand(in index: Int, command: String, marker: String) throws -> (bytes: Int, seconds: Double) {
+        func renderCommand(in index: Int, command: String, marker: String) throws -> Timing {
             let (block, stream, surface) = panes[index]
             let timeout = DispatchWorkItem { stream.shutdown() }
             DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timeout)
             defer { timeout.cancel() }
             let completion = Data(marker.utf8)
             var tail = Data()
-            var byteCount = 0
+            var timing = Timing()
             let start = clock.systemUptime
             _ = try control.request("com.superlogical.terminal.write",
                                     ["session_id": session, "block_id": block, "args": ["data": command + "\r"]])
+            timing.control = clock.systemUptime - start
             repeat {
+                let receiving = clock.systemUptime
                 let bytes = try stream.receive()
-                byteCount += bytes.count
+                let received = clock.systemUptime
+                timing.read += received - receiving
+                timing.bytes += bytes.count
+                timing.frames += 1
                 try surface.append(bytes)
                 tail.append(bytes)
-                if tail.range(of: completion) != nil { break }
-                tail = Data(tail.suffix(completion.count - 1))
+                let done = tail.range(of: completion) != nil
+                if !done { tail = Data(tail.suffix(completion.count - 1)) }
+                timing.decode += clock.systemUptime - received
+                if done { break }
             } while true
+            let rendering = clock.systemUptime
             _ = try renderer.renderOffscreen(surface: surface, width: 656, height: 400,
                                               cellSize: CGSize(width: 8, height: 16), fontSize: 12,
                                               origin: CGPoint(x: 8, y: 8), foreground: .white, background: .black)
-            return (byteCount, clock.systemUptime - start)
+            timing.total = clock.systemUptime - start
+            timing.render = timing.total - (rendering - start)
+            return timing
         }
 
         func measure() throws {
             var bytes = 0
-            var elapsed = 0.0
+            var totals = Timing()
             var latency: [Double] = []
             for index in panes.indices {
                 let burst = try renderCommand(in: index, command: workload, marker: "SPOT_THROUGHPUT_DONE")
                 XCTAssertGreaterThan(burst.bytes, 120_000)
                 bytes += burst.bytes
-                elapsed += burst.seconds
-                latency.append(1000 * (try renderCommand(in: index, command: input, marker: "SPOT_INPUT_DONE")).seconds)
+                totals.total += burst.total
+                totals.control += burst.control
+                totals.read += burst.read
+                totals.decode += burst.decode
+                totals.render += burst.render
+                totals.frames += burst.frames
+                for _ in 0..<(panes.count == 1 ? 200 : 1) {
+                    latency.append(1000 * (try renderCommand(in: index, command: input, marker: "SPOT_INPUT_DONE")).total)
+                }
             }
             latency.sort()
             let resident = try footprint()
             let average = Int64(resident) - Int64(baseline)
             print(String(format: "SPOT_PANE_BENCH backend=\(backend) panes=%d samples=%d wire_bytes=%d throughput_Bps=%.0f p50_input_to_frame_ms=%.2f p95_input_to_frame_ms=%.2f client_footprint_delta_bytes=%lld client_delta_bytes_per_pane=%lld",
-                         panes.count, latency.count, bytes, Double(bytes) / elapsed,
+                         panes.count, latency.count, bytes, Double(bytes) / totals.total,
                          latency[(latency.count - 1) / 2], latency[Int(ceil(Double(latency.count) * 0.95)) - 1],
                          average, average / Int64(panes.count)))
+            print(String(format: "SPOT_PANE_PHASES backend=\(backend) panes=%d data_messages=%d control_s=%.4f receive_s=%.4f decode_s=%.4f render_s=%.4f",
+                         panes.count, totals.frames, totals.control, totals.read, totals.decode, totals.render))
         }
 
         try open(anchor)
