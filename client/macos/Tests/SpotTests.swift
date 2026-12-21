@@ -1486,6 +1486,7 @@ final class SpotTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = Workspace(bundle: try appBundle(), serverRoot: root, sidebarPreferences: defaults)
+        defer { workspace.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -1575,10 +1576,6 @@ final class SpotTests: XCTestCase {
 
         workspace.refreshLocalServerStatus()
         waitFor { workspace.localServerStatus != nil }
-        defer {
-            workspace.stopLocalServer()
-            waitFor { workspace.localServerStatus == nil }
-        }
         let pid = try XCTUnwrap(workspace.localServerStatus?.pid)
         let control = try ControlConnection(path: root.appendingPathComponent("run/s").path,
                                             expectedPeerPID: pid_t(pid), onEvent: { _ in })
