@@ -1,4 +1,48 @@
 import SwiftUI
+import UserNotifications
+
+private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var actions: [String: () -> Void] = [:]
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func deliver(_ title: String, _ body: String, open: @escaping () -> Void) {
+        let center = UNUserNotificationCenter.current()
+        let id = UUID().uuidString
+        actions[id] = open
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else {
+                DispatchQueue.main.async { self.actions.removeValue(forKey: id) }
+                return
+            }
+            center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+                if error != nil { DispatchQueue.main.async { self.actions.removeValue(forKey: id) } }
+            }
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            let open = self.actions.removeValue(forKey: response.notification.request.identifier)
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                NSApp.activate()
+                open?()
+            }
+            completionHandler()
+        }
+    }
+}
 
 private struct WorkspaceFocusKey: FocusedValueKey {
     typealias Value = Workspace
@@ -13,6 +57,7 @@ extension FocusedValues {
 
 @main
 struct SpotApp: App {
+    @NSApplicationDelegateAdaptor(TerminalNotifications.self) private var notifications
     @StateObject private var workspace = Workspace(serverRoot: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/spot/Server"))
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
@@ -165,6 +210,7 @@ struct SpotApp: App {
                 target.fontSize = fontSize
                 target.openSettings = showSettings
                 target.openNewWindow = { openWindow(id: "additional-workspace") }
+                target.deliverTerminalNotification = notifications.deliver
             }
             .onChange(of: fontSize) { _, size in target.fontSize = size }
     }
