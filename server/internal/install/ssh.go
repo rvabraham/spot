@@ -208,12 +208,19 @@ func (r SSHRunner) CheckServer(ctx context.Context, host, executable string, aut
 	return &status, nil
 }
 
-// ? Keep the fixture's status command rather than negotiating a native server transport.
 func (r SSHRunner) serverCommand(host, executable string, autostart bool) (sshtunnel.Command, error) {
 	if !path.IsAbs(executable) {
 		return sshtunnel.Command{}, errors.New("absolute Spot executable path required")
 	}
-	return r.command(host, executable, "server", "status", "--json", fmt.Sprintf("--autostart=%t", autostart)), nil
+	const verify = `set -eu
+state=${XDG_STATE_HOME:-"$HOME/.local/state"}/spot
+socket=unix://$state/run/server.sock
+if [ "$2" = true ]; then
+    (umask 077; mkdir -p "$state/run")
+    exec "$1" -S "$socket" server start --state-dir "$state" --json
+fi
+exec "$1" -S "$socket" server status --autostart=false --json`
+	return r.command(host, "sh", "-c", verify, "spot-verify", executable, strconv.FormatBool(autostart)), nil
 }
 
 func (r SSHRunner) Remove(ctx context.Context, host string, info HostInfo, log io.Writer) (json.RawMessage, error) {

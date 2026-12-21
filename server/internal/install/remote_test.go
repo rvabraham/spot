@@ -157,7 +157,10 @@ func TestSSHRunnerStatusAndRemoteFailure(t *testing.T) {
 	script := `#!/bin/sh
 for arg; do cmd=$arg; done
 case "$cmd" in
-  "'/bin/spot' 'server' 'status' '--json' '--autostart=false'") printf '{"host_id":"fixture"}';;
+  "'sh' '-c' "*"'spot-verify' '/bin/spot' 'false'")
+    case "$cmd" in *'server status --autostart=false --json'*) printf '{"host_id":"fixture"}';; *) exit 22;; esac;;
+  "'sh' '-c' "*"'spot-verify' '/bin/spot' 'true'")
+    case "$cmd" in *'server start --state-dir'*) printf 'unexpected command\n' >&2; exit 23;; *) exit 22;; esac;;
   *) printf 'unexpected command\n' >&2; exit 23;;
 esac
 `
