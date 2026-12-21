@@ -1903,14 +1903,19 @@ struct SpotSettingsView: View {
     }
 
     private func menu(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
-                      subtitle: String? = nil) -> some View {
+                      subtitle: String? = nil, borderless: Bool = false) -> some View {
         row(title, subtitle: subtitle) {
-            Picker(title, selection: selection) {
+            let picker = Picker(title, selection: selection) {
                 ForEach(choices, id: \.1) { choice in
                     Text(choice.0).tag(choice.1)
                 }
             }
             .labelsHidden().fixedSize()
+            if borderless {
+                picker.buttonStyle(.borderless)
+            } else {
+                picker
+            }
         }
     }
 
@@ -2125,6 +2130,8 @@ struct SpotSettingsView: View {
                 terminalSample.padding(.top, 6)
                 row("Character spacing") {
                     HStack(spacing: 4) {
+                        Image(systemName: "character.textbox")
+                            .foregroundStyle(.secondary).accessibilityHidden(true)
                         TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
                             .labelsHidden().textFieldStyle(.plain).frame(width: 28)
                         Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
@@ -2148,14 +2155,14 @@ struct SpotSettingsView: View {
                         Text("Bold").tag(1)
                         Text("Italic").tag(2)
                         Text("Neither").tag(0)
-                    }.labelsHidden().fixedSize()
+                    }.labelsHidden().fixedSize().buttonStyle(.borderless)
                 }
                 rule
-                menu("Bold face", $boldFace, [("Automatic (Bold)", ""), ("Regular", "Regular")])
+                menu("Bold face", $boldFace, [("Automatic (Bold)", ""), ("Regular", "Regular")], borderless: true)
                 rule
-                menu("Italic face", $italicFace, [("Automatic (Italic)", ""), ("Regular", "Regular")])
+                menu("Italic face", $italicFace, [("Automatic (Italic)", ""), ("Regular", "Regular")], borderless: true)
                 rule
-                menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")])
+                menu("Bold italic face", $boldItalicFace, [("Automatic (Bold Italic)", ""), ("Regular", "Regular")], borderless: true)
             }
             card {
                 row("Font smoothing") {
@@ -2217,7 +2224,7 @@ struct SpotSettingsView: View {
                 }
                 rule
                 menu("Fill with program colors", $paddingColor, [("Automatic", ""), ("Always", "extend-always")],
-                     subtitle: "Extends background colors into the padding area.")
+                     subtitle: "Extends background colors into the padding area.", borderless: true)
                 rule
                 toggleRow("Include pane header", value: $tintPaneHeader,
                           subtitle: "Extends the background color into the pane headers.", controlSize: .mini)
@@ -2267,9 +2274,11 @@ struct SpotSettingsView: View {
     @ViewBuilder private var quickTerminalSettings: some View {
         section("Window") {
             card {
-                menu("Open on", $quickDisplay, [("Display containing mouse", ""), ("Primary display", "primary")])
+                menu("Open on", $quickDisplay, [("Display containing mouse", ""), ("Primary display", "primary")],
+                     borderless: true)
                 rule
-                menu("Toolbar", $quickToolbar, [("Always show", ""), ("Show on hover", "onHover"), ("Hidden", "hidden")])
+                menu("Toolbar", $quickToolbar, [("Always show", ""), ("Show on hover", "onHover"), ("Hidden", "hidden")],
+                     borderless: true)
                 rule
                 row("Hide during screen sharing",
                     subtitle: "Leave the quick terminal out of screen sharing, recordings, and screenshots.") {
@@ -2280,7 +2289,8 @@ struct SpotSettingsView: View {
         }
         section("Position") {
             card {
-                menu("Pin to", $quickPin, [("Off", ""), ("Top", "top"), ("Left", "left"), ("Right", "right"), ("Bottom", "bottom")])
+                menu("Pin to", $quickPin, [("Off", ""), ("Top", "top"), ("Left", "left"), ("Right", "right"), ("Bottom", "bottom")],
+                     borderless: true)
                 if !quickPin.isEmpty {
                     let vertical = quickPin == "top" || quickPin == "bottom"
                     rule
@@ -2292,15 +2302,15 @@ struct SpotSettingsView: View {
         }
         section("Style") {
             card {
-                menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")])
+                menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], borderless: true)
                 rule
                 row("Pane style") {
                     Picker("Pane style", selection: $quickDensity) {
                         Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("")
                         Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
                     }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
-                    .controlSize(.small)
+                    .labelsHidden().pickerStyle(.segmented)
+                    .frame(width: 212)
                     .disabled(quickStyle != "custom")
                 }
                 rule
