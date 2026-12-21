@@ -100,6 +100,7 @@ struct ActivityView: View {
     let sessions: [WorkspaceSession]
     @Binding var grouping: ActivityGrouping
     var window: NSWindow?
+    var embedded = false
     let activate: (TerminalActivity) -> Void
     @State private var filter = ""
     @State private var selection: String?
@@ -111,7 +112,7 @@ struct ActivityView: View {
     var body: some View {
         VStack(spacing: 4) {
             if filteredActivity.isEmpty {
-                Text(activity.isEmpty ? "No processes are reporting activity" : "No matching processes")
+                Text(activity.isEmpty ? (embedded ? "No Activity" : "No processes are reporting activity") : "No matching processes")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -169,7 +170,7 @@ struct ActivityView: View {
             .background(.primary.opacity(0.08), in: Capsule())
         }
         .padding(5)
-        .frame(width: 300, height: 141)
+        .frame(width: embedded ? nil : 300, height: embedded ? nil : 141)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
         .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) }
         .shadow(radius: 4, y: 2)
@@ -192,7 +193,8 @@ struct ActivityView: View {
     private func installMonitor() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let window, event.window === window, filterFocused else { return event }
+            guard let window, filterFocused,
+                  embedded ? event.window?.parent === window : event.window === window else { return event }
             if let delta = Self.movement(for: event) {
                 let ids = groups.flatMap { $0.items.map(\.id) }
                 selection = Self.move(selection, by: delta, in: ids)

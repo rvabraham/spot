@@ -340,7 +340,13 @@ struct WorkspaceView: View {
             }
             Spacer(minLength: 2)
             chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
-            chromeButton("eye", label: "Activity") { workspace.perform("client.sidebar.activity.toggle") }
+            chromeButton("eye", label: "Activity") {
+                if workspace.sessionPicker && workspace.sessionPickerPage == .activity {
+                    workspace.sessionPicker = false
+                } else {
+                    workspace.showSessionPicker(page: .activity)
+                }
+            }
             chromeButton("plus", label: "New Tab") { workspace.newTab() }
         }
         .padding(.trailing, toolbarPlacement.vertical ? 0 : 8)
@@ -948,11 +954,17 @@ private struct SessionPickerPresenter: NSViewRepresentable {
     }
 }
 
+enum SessionPickerPage: String, CaseIterable {
+    case sessions = "Sessions"
+    case activity = "Activity"
+}
+
 struct SessionPickerView: View {
     @ObservedObject var workspace: Workspace
     @State private var search = ""
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
 
     static func panelFrame(in window: CGRect) -> CGRect {
         CGRect(x: window.minX + 82, y: window.maxY - 43 - 377, width: 194, height: 377)
@@ -965,6 +977,30 @@ struct SessionPickerView: View {
     }
 
     var body: some View {
+        VStack(spacing: 5) {
+            Picker("Workspace Picker", selection: $workspace.sessionPickerPage) {
+                ForEach(SessionPickerPage.allCases, id: \.self) { page in
+                    Text(page.rawValue).tag(page)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            if workspace.sessionPickerPage == .activity {
+                ActivityView(activity: workspace.activity.filter { showsIdle || $0.state != "idle" },
+                             sessions: workspace.sessions, grouping: $workspace.activityGrouping,
+                             window: workspace.window, embedded: true, activate: workspace.openActivity)
+            } else {
+                sessionsPage
+            }
+        }
+        .font(.system(size: 12))
+        .padding(5)
+        .frame(width: 194, height: 377)
+        .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.97), in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
+    }
+
+    private var sessionsPage: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -1018,11 +1054,6 @@ struct SessionPickerView: View {
             .padding(.horizontal, 9)
             .frame(height: 26)
         }
-        .font(.system(size: 12))
-        .padding(5)
-        .frame(width: 194, height: 377)
-        .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.97), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.16)).allowsHitTesting(false) }
         .defaultFocus($searchFocused, true)
         .onAppear {
             DispatchQueue.main.async { searchFocused = true }

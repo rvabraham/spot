@@ -231,6 +231,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var sessions: [WorkspaceSession] = []
     @Published private(set) var currentSession: String?
     @Published var sessionPicker = false
+    @Published var sessionPickerPage: SessionPickerPage = .sessions
     @Published var activityVisible = false
     @Published var activityGrouping = ActivityGrouping.session
     @Published var activityPane: String?
@@ -746,7 +747,9 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func showSessionPicker() {
+    func showSessionPicker(page: SessionPickerPage = .sessions) {
+        sessionPickerPage = page
+        activityVisible = false
         sessionPicker = true
         refreshSessions()
     }
@@ -770,6 +773,7 @@ final class Workspace: ObservableObject {
         zoom = false
         focus(item.block)
         activityVisible = false
+        sessionPicker = false
     }
 
     func revealToolbar() {

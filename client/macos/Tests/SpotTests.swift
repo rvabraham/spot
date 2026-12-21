@@ -2370,10 +2370,15 @@ final class SpotTests: XCTestCase {
         workspace.newTab()
         waitFor { workspace.tabs.count == 2 }
         XCTAssertNotEqual(workspace.selection, reportingTab)
+        workspace.showSessionPicker(page: .activity)
+        XCTAssertTrue(workspace.sessionPicker)
+        XCTAssertEqual(workspace.sessionPickerPage, .activity)
+        XCTAssertNotNil(ImageRenderer(content: SessionPickerView(workspace: workspace)).cgImage)
         workspace.openActivity(try XCTUnwrap(workspace.activity.first))
         XCTAssertEqual(workspace.selection, reportingTab)
         XCTAssertEqual(workspace.activePane?.id, pane)
         XCTAssertFalse(workspace.activityVisible)
+        XCTAssertFalse(workspace.sessionPicker)
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=blocked:kind=question\\007'\r"])
         waitFor { workspace.activity.first?.state == "blocked" }
         XCTAssertEqual(workspace.activity.first?.tabStatus, "Waiting for you")
