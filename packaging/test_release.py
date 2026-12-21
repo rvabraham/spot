@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 
 from appcast import SPARKLE, appcast, verify, verify_feed, write_feed
 from build import arch_hooks, freebsd, index, msi_version, systemd_files
-from manifests import manifests
+from manifests import brew_cask, manifests
 from pages import PACKAGE_ASSETS, pages, select
 
 
@@ -45,7 +45,7 @@ class ReleaseTest(unittest.TestCase):
                     archive.add(binary, arcname="spot")
                 index(SimpleNamespace(version=version, output=release, base="https://mirror.test"))
                 manifests(json.loads((release / "release.json").read_text()), release)
-                self.assertIn(hashlib.sha256(asset.read_bytes()).hexdigest(), (release / "Formula/spot.rb").read_text())
+                self.assertFalse((release / "Formula").exists())
             command = ["sh", script, "--user", "--release-base", "https://mirror.test"]
             installed = home / ".local/bin/spot"
             for channel, version in (("stable", "1.0.0"), ("preview", "1.1.0-preview.1"), ("stable", "1.0.0")):
@@ -58,25 +58,25 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(subprocess.check_output([installed], text=True).strip(), "1.0.0")
 
-    def test_homebrew_formula_includes_both_macos_architectures(self):
+    def test_homebrew_cask_links_bundled_cli_without_installing_a_service(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
-            base = "https://github.com/rvabraham/spot/releases/download/v1.0.0"
-            release = dict(channel="stable", version="1.0.0", artifacts=[
-                dict(os="darwin", arch=arch, format="tar.gz", sha256=sha,
-                     downloadUrl=f"{base}/spot-darwin-{arch}.tar.gz")
-                for arch, sha in (("amd64", "a" * 64), ("arm64", "b" * 64))
-            ])
-            manifests(release, output)
-            formula = (output / "Formula/spot.rb").read_text()
-            self.assertIn(
-                f'  on_macos do\n'
-                f'    on_intel do\n      url "{base}/spot-darwin-amd64.tar.gz"\n'
-                f'      sha256 "{"a" * 64}"\n    end\n'
-                f'    on_arm do\n      url "{base}/spot-darwin-arm64.tar.gz"\n'
-                f'      sha256 "{"b" * 64}"\n    end\n  end\n',
-                formula,
-            )
+            url = "https://github.com/rvabraham/spot/releases/download/v1.0.0/Spot.dmg"
+            sha = hashlib.sha256(b"fixture").hexdigest()
+            brew_cask(output, "stable", "1.0.0", 123, url, sha)
+            cask = (output / "Casks/spot-app.rb").read_text()
+            for line in (
+                'cask "spot-app" do', 'version "1.0.0,123"', f'sha256 "{sha}"', f'url "{url}"',
+                'url "https://rvabraham.github.io/spot/channel-stable/appcast.xml"',
+                'strategy :sparkle', 'auto_updates true', 'depends_on macos: :sequoia',
+                'app "Spot.app"', 'binary "#{appdir}/Spot.app/Contents/Helpers/Spot Server.app/Contents/MacOS/spot"',
+                'generate_completions_from_executable "#{HOMEBREW_PREFIX}/bin/spot", "completion"',
+                'uninstall launchctl: "com.rvabraham.spot.server.*"',
+                'zap trash: [', 'conflicts_with cask: "spot-app@snapshot"',
+            ):
+                self.assertIn(line, cask)
+            self.assertNotIn("service do", cask)
+            self.assertNotIn("postflight", cask)
 
     def test_windows_manifests_include_both_architectures(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,10 +120,8 @@ class ReleaseTest(unittest.TestCase):
                     generate.assert_called_once()
                     site = root / "site"
                     self.assertEqual((site / "channel-stable/version.txt").read_text(), "1.0.2\n")
-                    formula = site / "manifests/stable/Formula/spot.rb"
-                    self.assertIn('generate_completions_from_executable(bin/"spot", "completion")',
-                                  formula.read_text())
-                    self.assertIn(f"{base}/v1.0.2/spot-linux-amd64.tar.gz", formula.read_text())
+                    self.assertFalse((site / "Casks").exists())
+                    self.assertFalse((site / "manifests/stable/Formula").exists())
                     self.assertTrue((site / "appcast.xml").is_file())
                     (source / "spot-linux-amd64.deb").write_bytes(b"changed")
                     with self.assertRaisesRegex(ValueError, "checksum mismatch"):
@@ -182,6 +180,29 @@ class ReleaseTest(unittest.TestCase):
             output.write_bytes(output.read_bytes().replace(b"Spot for Mac", b"Spot for PC!"))
             with self.assertRaises(subprocess.CalledProcessError):
                 verify_feed(output, public)
+
+            base = "https://github.com/rvabraham/spot/releases/download"
+            for name in PACKAGE_ASSETS:
+                (root / name).write_bytes(name.encode())
+            index(SimpleNamespace(version="1.2.3", output=root, base=base))
+
+            def read_asset(url):
+                name = url.rsplit("/", 1)[1]
+                if name == "sparkle.json":
+                    return json.dumps(dict(filename=archive.name, build=123, signature=signature)).encode()
+                return (root / name).read_bytes()
+
+            def download_asset(url, target):
+                target.write_bytes(read_asset(url))
+
+            site = root / "site"
+            with patch("pages.read", side_effect=read_asset), patch("pages.download", side_effect=download_asset), \
+                 patch("pages.repositories"):
+                pages({"stable": "1.2.3"}, site, base, sparkle_key=public, sparkle_signing_key=key)
+            cask = (site / "Casks/spot-app.rb").read_text()
+            self.assertIn(f'url "{base}/v1.2.3/Spot.dmg"', cask)
+            self.assertIn(f'sha256 "{hashlib.sha256(archive.read_bytes()).hexdigest()}"', cask)
+            verify_feed(site / "channel-stable/appcast.xml", public)
 
 
 if __name__ == "__main__":

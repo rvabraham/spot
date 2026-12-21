@@ -11,7 +11,7 @@ from pathlib import Path
 
 from appcast import appcast, verify, write_feed
 from build import HOST, RELEASE, VERSION, channel_for, digest
-from manifests import manifests
+from manifests import brew_cask, manifests
 from repositories import repositories
 
 CHANNELS = ("stable", "preview", "snapshot")
@@ -120,6 +120,8 @@ def pages(versions, output, base, key=None, sparkle_key=None, sparkle_signing_ke
             feed = appcast(archive, archive_url, version, sparkle["build"], channel,
                            sparkle["signature"], minimum=sparkle.get("minimumSystemVersion"))
             write_feed(feed, pointer / "appcast.xml", sparkle_signing_key, sparkle_key)
+            if archive.suffix == ".dmg":
+                brew_cask(output, channel, version, sparkle["build"], archive_url, digest(archive))
             feed_channel.append(feed.find("./channel/item"))
 
     ET.indent(combined)

@@ -21,7 +21,8 @@ Under `https://rvabraham.github.io/spot/`:
 | --- | --- |
 | `apt/` | APT suite `stable`, `preview` or `snapshot`, component `main` |
 | `rpm/CHANNEL/ARCH/`, `arch/CHANNEL/ARCH/` | DNF/Zypper and pacman (database `spot`); use `x86_64` or `aarch64` |
-| `manifests/CHANNEL/` | Homebrew formula, pinned Nix flake, AUR recipe, Scoop bucket files and WinGet submission manifests; these refer to Release assets |
+| `Casks/` | Homebrew casks for Stable and Snapshot when the corresponding release contains a signed app DMG |
+| `manifests/CHANNEL/` | Pinned Nix flake, AUR recipe, Scoop bucket files and WinGet submission manifests; these refer to Release assets |
 | `appcast.xml` | Sparkle feed for all channels; item enclosures point to Releases |
 
 Set `SPOT_REPO_SIGNING_KEY` to an armored signing key usable noninteractively
@@ -94,20 +95,15 @@ for the Preview server lifecycle.
   lifecycle under its own namespace and data root, `~/Library/Application
   Support/spot`. The Stable helper started a detached process without that
   job when invoked directly from the terminal; the Stable app did use launchd.
-  Spot still reports API revision 31 (Preview reports 57) and does not
-  implement Preview's device-policy status or native snapshot format.
+  Spot now defaults to API revision 57; native terminal snapshots require a
+  Ghostty-enabled build.
 - On both Rex helpers, local `server install --user --json` and
   `server uninstall --json` exit 1 without JSON or changes, and direct
   users to `server start`. Spot does the same. It does not install a job
   that loads on login or boot. Logout and reboot were not tested.
-- The generated Spot formula was installed, upgraded and tested from a
-  local Apple silicon Homebrew tap. It installs `spot`, `spot-open` and
-  Bash, Zsh and Fish completions. Intel archives were built but not
-  installed or executed. The Rex cask is `brew install --cask rex-app`;
-  `rex-app@snapshot` also exists. The Homebrew formula named `rex` is a
-  different project. The Rex cask links the CLI out of the app's helper
-  bundle and generates completions, as verified by installing the Stable
-  cask; it does not install a server service.
+- Like Rex's cask, `spot-app` links the bundled CLI, generates completions
+  and does not install a server service. It replaces the old Spot formula;
+  the Homebrew formula named `rex` is a different project.
 - The Rex app requires a signed Sparkle feed and verifies archives before
   extraction. Both official feed signatures and their latest downloaded
   DMG enclosures verified with the app's public key. No Spot app archive

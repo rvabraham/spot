@@ -7,21 +7,41 @@ from pathlib import Path
 
 from build import HOST, DESCRIPTION, arch_hooks, digest, systemd_files
 
-BREW = '''class Spot < Formula
-  desc "Spot terminal multiplexer server and CLI"
+BREW = '''# frozen_string_literal: true
+
+cask "{token}" do
+  version "{version},{build}"
+  sha256 "{sha256}"
+
+  url {url}
+  name "Spot"
+  desc "Terminal multiplexer with persistent sessions"
   homepage "https://github.com/rvabraham/spot"
-  license "MIT"
-  version "{version}"
-{platforms}
-  def install
-    bin.install "spot"
-    bin.install_symlink "spot" => "spot-open"
-    generate_completions_from_executable(bin/"spot", "completion")
+
+  livecheck do
+    url "https://rvabraham.github.io/spot/channel-{channel}/appcast.xml"
+    strategy :sparkle
   end
 
-  test do
-    assert_match version.to_s, shell_output("#{bin}/spot version")
-  end
+  auto_updates true
+  conflicts_with cask: "{conflict}"
+  depends_on macos: :sequoia
+
+  app "Spot.app"
+  binary "#{appdir}/Spot.app/Contents/Helpers/Spot Server.app/Contents/MacOS/spot"
+  generate_completions_from_executable "#{HOMEBREW_PREFIX}/bin/spot", "completion"
+
+  uninstall launchctl: "com.rvabraham.spot.server.*",
+            quit:      "com.rvabraham.spot"
+
+  zap trash: [
+    "~/.config/spot",
+    "~/Library/Application Support/com.rvabraham.spot",
+    "~/Library/Application Support/spot",
+    "~/Library/Caches/com.rvabraham.spot",
+    "~/Library/HTTPStorages/com.rvabraham.spot",
+    "~/Library/Preferences/com.rvabraham.spot.plist",
+  ]
 end
 '''
 
@@ -59,23 +79,34 @@ def write(path, data):
     path.write_text(data)
 
 
+def brew_cask(output, channel, version, build, url, sha256):
+    tokens = {"stable": "spot-app", "snapshot": "spot-app@snapshot"}
+    if channel not in tokens:
+        return
+    token = tokens[channel]
+    values = dict(token=token, version=version, build=build, channel=channel,
+                  conflict=tokens["snapshot" if channel == "stable" else "stable"],
+                  url=json.dumps(url).replace("#{", r"\#{"), sha256=sha256)
+    if type(build) is not int or build <= 0:
+        raise ValueError("Homebrew app build must be a positive integer")
+    text = BREW
+    for key, value in values.items():
+        text = text.replace("{" + key + "}", str(value))
+    write(output / "Casks" / f"{token}.rb", text)
+
+
 def manifests(release, output):
     version, channel = release["version"], release["channel"]
     assets = {(a["os"], a["arch"], a["format"]): a for a in release["artifacts"]}
     get = lambda os, arch, kind: assets.get((os, arch, kind))
-    formula, sources = [], {}
-    for os_name, brew_os in (("darwin", "macos"), ("linux", "linux")):
-        block = []
-        for arch, brew_cpu, nix_cpu in (("amd64", "intel", "x86_64"), ("arm64", "arm", "aarch64")):
+    sources = {}
+    for os_name in ("darwin", "linux"):
+        for arch, nix_cpu in (("amd64", "x86_64"), ("arm64", "aarch64")):
             asset = get(os_name, arch, "tar.gz")
             if asset:
                 url, sha = asset["downloadUrl"], asset["sha256"]
-                block.append(f'    on_{brew_cpu} do\n      url "{url}"\n      sha256 "{sha}"\n    end')
                 sources[f"{nix_cpu}-{os_name}"] = dict(url=url, sha256=sha, version=version)
-        if block:
-            formula.append(f"  on_{brew_os} do\n" + "\n".join(block) + "\n  end\n")
     if sources:
-        write(output / "Formula/spot.rb", BREW.replace("{version}", version).replace("{platforms}", "\n".join(formula)))
         nix = output / "nix"
         write(nix / "flake.nix", FLAKE)
         write(nix / "sources.json", json.dumps(sources, indent=2) + "\n")
