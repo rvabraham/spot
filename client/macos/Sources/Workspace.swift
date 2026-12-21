@@ -325,6 +325,8 @@ final class Workspace: ObservableObject {
     }
     @Published var failure: String?
     @Published var sidebar = false
+    @Published private(set) var sidebarFolded = false
+    static let sidebarWidth: CGFloat = 232
     @Published var tabFilter = ""
     @Published private(set) var tabFilterFocus: UInt = 0
     @Published private(set) var toolbarRevealed = false
@@ -446,7 +448,34 @@ final class Workspace: ObservableObject {
         else { switchSession(session, selecting: tab.id) }
     }
 
-    func focusTabFilter() {
+    func toggleSidebar(preferences: UserDefaults = .standard) {
+        let placement = preferences.string(forKey: WorkspacePreference.toolbarPlacement)
+            .flatMap(WorkspaceToolbarPlacement.init(rawValue:)) ?? .above
+        guard placement.vertical else { sidebar.toggle(); return }
+        setSidebarFolded(!sidebarFolded, placement: placement, preferences: preferences)
+    }
+
+    private func setSidebarFolded(_ folded: Bool, placement: WorkspaceToolbarPlacement, preferences: UserDefaults) {
+        guard sidebarFolded != folded else { return }
+        sidebarFolded = folded
+        guard preferences.object(forKey: WorkspacePreference.preserveSidebarWindowWidth) as? Bool == false,
+              let window, !window.styleMask.contains(.fullScreen) else { return }
+        var frame = window.frame
+        let adjustment = folded ? -Self.sidebarWidth : Self.sidebarWidth
+        let minimum = window.minSize.width
+        let maximum = max(minimum, window.screen?.visibleFrame.width ?? frame.width + Self.sidebarWidth)
+        frame.size.width = min(maximum, max(minimum, frame.width + adjustment))
+        if placement == .left { frame.origin.x = window.frame.maxX - frame.width }
+        if let visible = window.screen?.visibleFrame {
+            frame.origin.x = min(max(visible.minX, frame.minX), max(visible.minX, visible.maxX - frame.width))
+        }
+        window.setFrame(frame, display: true)
+    }
+
+    func focusTabFilter(preferences: UserDefaults = .standard) {
+        let placement = preferences.string(forKey: WorkspacePreference.toolbarPlacement)
+            .flatMap(WorkspaceToolbarPlacement.init(rawValue:)) ?? .above
+        if placement.vertical { setSidebarFolded(false, placement: placement, preferences: preferences) }
         sidebar = true
         tabFilterFocus &+= 1
     }

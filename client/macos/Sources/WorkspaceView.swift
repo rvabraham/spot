@@ -41,6 +41,7 @@ struct WorkspaceView: View {
     @AppStorage(QuickTerminal.transparencyKey) private var quickTerminalTransparency = 40
     @AppStorage(WorkspacePreference.toolbarPlacement) private var toolbarPlacement = WorkspaceToolbarPlacement.above
     @AppStorage(WorkspacePreference.sidebarTextSize) private var sidebarTextSize = 0.0
+    @AppStorage(WorkspacePreference.sidebarSwipe) private var sidebarSwipe = SidebarSwipe.swipe
     @AppStorage("NSTableViewDefaultSizeMode") private var systemSidebarSizeMode = 2
     @AppStorage(WorkspacePreference.paneDensity) private var paneDensity = "comfortable"
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
@@ -55,7 +56,8 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.paneBorderTransition) private var paneBorderTransition = PaneHighlightTransition.fade
     @Namespace private var paneHighlightNamespace
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
-    private let sidebarWidth: CGFloat = 232
+    private let sidebarWidth = Workspace.sidebarWidth
+    private var sidebarVisible: Bool { toolbarPlacement.vertical ? !workspace.sidebarFolded : workspace.sidebar }
     private var sidebarPointSize: CGFloat {
         SidebarTypography.pointSize(sidebarTextSize, system: SidebarTypography.systemPointSize(mode: systemSidebarSizeMode))
     }
@@ -117,6 +119,16 @@ struct WorkspaceView: View {
             }
         }
         .overlay(alignment: toolbarPlacement.alignment) {
+            if toolbarPlacement.vertical && workspace.sidebarFolded && effectiveToolbarBehavior != "hidden" {
+                VStack {
+                    chromeButton(toolbarPlacement == .left ? "sidebar.leading" : "sidebar.trailing", label: "Show Sidebar") {
+                        workspace.toggleSidebar()
+                    }
+                    .padding(.top, toolbarPlacement == .left && !fullScreen ? 38 : 8)
+                    .padding(.horizontal, 12)
+                    Spacer()
+                }
+            }
             if effectiveToolbarBehavior == "onHover" && !toolbarPlacement.vertical &&
                 (hoveringHorizontalToolbar || workspace.toolbarRevealed) {
                 toolbar.background { if interfaceStyle != .glass || customQuickTerminalStyle { chrome } }
@@ -297,9 +309,17 @@ struct WorkspaceView: View {
                     }
                     guard let window = workspace.window, event.window === window else { return event }
                     if event.type == .swipe {
+                        let delta = Self.tabSwipeDelta(event.deltaX, event.deltaY)
                         guard trackpadGestures, !workspace.palette, !workspace.sessionPicker, workspace.rename == nil,
-                              workspace.tabs.count > 1, Self.tabSwipeDelta(event.deltaX, event.deltaY) != 0 else { return event }
-                        workspace.cycleTab(Self.tabSwipeDelta(event.deltaX, event.deltaY), acrossSessions: false)
+                              delta != 0 else { return event }
+                        if toolbarPlacement.vertical {
+                            guard sidebarSwipe.matches(option: event.modifierFlags.contains(.option)) else { return event }
+                            let reveal = toolbarPlacement == .left ? delta < 0 : delta > 0
+                            if reveal != sidebarVisible { workspace.toggleSidebar() }
+                        } else {
+                            guard workspace.tabs.count > 1 else { return event }
+                            workspace.cycleTab(delta, acrossSessions: false)
+                        }
                         return nil
                     }
                     (window.firstResponder as? PlatformRenderView)?.resetCursorBlink()
@@ -464,16 +484,16 @@ struct WorkspaceView: View {
 
     private var workspaceBody: some View {
         let paneInsets = Self.paneHorizontalInsets(placement: toolbarPlacement)
-        return WorkspaceSidebarLayout(width: toolbarPlacement.vertical || workspace.sidebar ? sidebarWidth : 0,
+        return WorkspaceSidebarLayout(width: sidebarVisible ? sidebarWidth : 0,
                                trailing: toolbarPlacement == .right) {
             sidebar
-                .disabled(!toolbarPlacement.vertical && !workspace.sidebar)
-                .accessibilityHidden(!toolbarPlacement.vertical && !workspace.sidebar)
+                .disabled(!sidebarVisible)
+                .accessibilityHidden(!sidebarVisible)
             content.padding(.leading, paneInsets.leading).padding(.trailing, paneInsets.trailing).padding(.bottom, 5)
                 .padding(.top, Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen))
         }
         .clipped()
-        .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: workspace.sidebar)
+        .animation(animationStyle.effective(reduceMotion: reduceMotion).sidebarAnimation, value: sidebarVisible)
     }
 
     static func paneHorizontalInsets(placement: WorkspaceToolbarPlacement) -> (leading: CGFloat, trailing: CGFloat) {
@@ -559,13 +579,13 @@ struct WorkspaceView: View {
                         HStack(spacing: 10) {
                             if toolbarPlacement == .left && !fullScreen { Color.clear.frame(width: 80) }
                             if toolbarPlacement == .left {
-                                chromeButton("sidebar.leading", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
+                                chromeButton("sidebar.leading", label: "Toggle Sidebar") { workspace.toggleSidebar() }
                                 Spacer(minLength: 0)
                                 workspaceControls()
                             } else {
                                 workspaceControls()
                                 Spacer(minLength: 0)
-                                chromeButton("sidebar.trailing", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
+                                chromeButton("sidebar.trailing", label: "Toggle Sidebar") { workspace.toggleSidebar() }
                             }
                         }
                         .padding(.horizontal, 12)

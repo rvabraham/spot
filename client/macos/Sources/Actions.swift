@@ -329,7 +329,7 @@ extension Workspace {
             activityPane = nil
             activityGrouping = action == "client.sidebar.activity.by_session" ? .session : .priority
             showSessionPicker(page: .activity)
-        case "client.sidebar.filter.focus": focusTabFilter()
+        case "client.sidebar.filter.focus": focusTabFilter(preferences: preferences)
         case "client.toolbar.reveal": revealToolbar()
         case "client.pane_header.reveal": revealPaneHeader()
         case "pane.view_activity":
@@ -420,7 +420,12 @@ extension Workspace {
         case "client.pair_device": openPairing?()
         case "client.setting.server.channel": openServerChannel?()
         case "client.theme.change": openSettings?(.themes)
-        case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
+        case "client.sidebar.toggle": toggleSidebar(preferences: preferences)
+        case "client.tab_style.toggle":
+            let current = preferences.string(forKey: WorkspacePreference.toolbarPlacement)
+                .flatMap(WorkspaceToolbarPlacement.init(rawValue:)) ?? .above
+            preferences.set(current.vertical ? WorkspaceToolbarPlacement.above.rawValue : WorkspaceToolbarPlacement.left.rawValue,
+                            forKey: WorkspacePreference.toolbarPlacement)
         case "client.window.new": openNewWindow?()
         case "client.window.close": window?.performClose(nil)
         case "client.window.fullscreen.toggle": window?.toggleFullScreen(nil)
@@ -882,6 +887,10 @@ private struct PalettePreference {
         },
         "client.setting.interface.pane_padding.color": cycle(WorkspacePreference.terminalPaddingColor, ["", "extend-always"]),
         "client.setting.interface.active_panes.active_border": toggle(WorkspacePreference.paneBorder, initial: false, acceptsValue: true),
+        "client.setting.interface.window.window_width": toggle(WorkspacePreference.preserveSidebarWindowWidth, initial: true, acceptsValue: true),
+        "client.setting.interface.window.sidebar_swipe":
+            cycle(WorkspacePreference.sidebarSwipe, SidebarSwipe.allCases.map(\.rawValue),
+                  values: Dictionary(uniqueKeysWithValues: SidebarSwipe.allCases.map { ($0.actionValue, $0.rawValue) })),
         "client.setting.interface.active_panes.active_border_color":
             select(WorkspacePreference.paneBorderColor, PaneHighlightColor.allCases.map(\.rawValue)),
         "client.setting.interface.active_panes.active_border_animation":

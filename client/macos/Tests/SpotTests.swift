@@ -4170,6 +4170,49 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testSidebarFoldKeepsWindowWidthUnlessDisabled() throws {
+        let suite = "SpotTests.Sidebar.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        let window = NSWindow(contentRect: CGRect(x: 300, y: 220, width: 850, height: 420),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        workspace.window = window
+        let placement = WorkspacePreference.toolbarPlacement
+        defaults.set("left", forKey: placement)
+        let initial = window.frame.width
+        let toggle = "client.sidebar.toggle"
+        XCTAssertTrue(workspace.perform(toggle, preferences: defaults))
+        XCTAssertTrue(workspace.sidebarFolded)
+        XCTAssertEqual(window.frame.width, initial)
+        XCTAssertTrue(workspace.perform(toggle, preferences: defaults))
+        XCTAssertFalse(workspace.sidebarFolded)
+
+        let width = "client.setting.interface.window.window_width"
+        XCTAssertTrue(workspace.perform(width, value: "false", preferences: defaults))
+        XCTAssertTrue(workspace.perform(toggle, preferences: defaults))
+        XCTAssertEqual(window.frame.width, initial - Workspace.sidebarWidth)
+        XCTAssertTrue(workspace.perform("client.sidebar.filter.focus", preferences: defaults))
+        XCTAssertFalse(workspace.sidebarFolded)
+        XCTAssertEqual(window.frame.width, initial)
+
+        let swipe = "client.setting.interface.window.sidebar_swipe"
+        XCTAssertTrue(workspace.perform(swipe, value: "option_swipe", preferences: defaults))
+        let mode = try XCTUnwrap(defaults.string(forKey: WorkspacePreference.sidebarSwipe).flatMap(SidebarSwipe.init(rawValue:)))
+        XCTAssertTrue(mode.matches(option: true))
+        XCTAssertFalse(mode.matches(option: false))
+        XCTAssertTrue(workspace.perform(swipe, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.sidebarSwipe), "off")
+        XCTAssertFalse(SidebarSwipe.off.matches(option: true))
+
+        XCTAssertTrue(workspace.perform("client.tab_style.toggle", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: placement), "above")
+        XCTAssertTrue(workspace.perform("client.tab_style.toggle", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: placement), "left")
+    }
+
+    @MainActor
     func testSidebarTypographyAndActivePaneHighlightPalettePreferences() throws {
         let suite = "SpotTests.Interface.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
