@@ -1091,7 +1091,7 @@ struct SpotSettingsView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Spot Server").font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(serverTitleColor)
+                            .foregroundStyle(settingsPrimaryLabelColor)
                         HStack(spacing: 6) {
                             Group {
                                 if startServer != nil {
@@ -1136,7 +1136,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(tailscaleStatus?.isRunning == true ? "Tailscale Connected" : "Set Up Required")
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(serverTitleColor)
+                                .foregroundStyle(settingsPrimaryLabelColor)
                             Text(tailscaleStatus?.isRunning == true
                                  ? "This doesn’t publish Spot Server to your tailnet."
                                  : "Sign in to Tailscale to get a remote address.")
@@ -1160,7 +1160,7 @@ struct SpotSettingsView: View {
                 card {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Installed").font(.system(size: 13)).foregroundStyle(serverTitleColor)
+                            Text("Installed").font(.system(size: 13)).foregroundStyle(settingsPrimaryLabelColor)
                             Text("Bundled with Spot.").foregroundStyle(settingsSecondaryLabelColor)
                             Button("What’s new") {
                                 NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
@@ -1203,7 +1203,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(tailscaleStatus?.isRunning == true ? "Tailscale is connected" : "Sign in to Tailscale")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(serverTitleColor)
+                                .foregroundStyle(settingsPrimaryLabelColor)
                             Text(tailscaleStatus?.isRunning == true
                                  ? tailscaleStatus?.address ?? "This Mac is on your tailnet."
                                  : "Access Spot securely from your other devices.")
@@ -1253,9 +1253,10 @@ struct SpotSettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
                         Text(version.map { "Spot \($0)" } ?? "Spot").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(settingsPrimaryLabelColor)
                         if let appUpdates {
                             let status = appUpdateStatus(appUpdates)
-                            Text(status).font(.caption).foregroundStyle(.secondary).help(status)
+                            Text(status).font(.caption).foregroundStyle(settingsSecondaryLabelColor).help(status)
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -1375,7 +1376,9 @@ struct SpotSettingsView: View {
                         }
                     }
                     .coordinateSpace(name: "remoteHostRows")
-                    Button("Add Remote Host…") { hostEditor = .init() }
+                    Button { hostEditor = .init() } label: {
+                        Text("Add Remote Host…").padding(.horizontal, -2)
+                    }
                         .buttonBorderShape(.capsule)
                 }
             }
@@ -1975,7 +1978,7 @@ struct SpotSettingsView: View {
                         let description = Text("Default").foregroundStyle(settingsFootnoteColor)
                         Text("\(name) – \(description)")
                     } else {
-                        Text(icon.rawValue).foregroundStyle(selected ? .primary : .secondary)
+                        Text(icon.rawValue).foregroundStyle(selected ? settingsPrimaryLabelColor : settingsSecondaryLabelColor)
                     }
                 }
                 .font(.caption)
@@ -2213,7 +2216,6 @@ struct SpotSettingsView: View {
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
             }
-            .padding(.top, 2)
             .frame(width: 76)
             .fixedSize(horizontal: true, vertical: true)
             .contentShape([.interaction, .accessibility], Rectangle())
@@ -2221,6 +2223,7 @@ struct SpotSettingsView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .padding(.top, 2)
     }
 
     private var shortcutGroups: [(name: String, rows: [(title: String, binding: DefaultShortcut)])] {
@@ -2539,16 +2542,20 @@ struct SpotSettingsView: View {
     private var terminalSample: some View {
         let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
         let font = options.font(size: fontSize)
+        let spacing = CGFloat(Int(characterSpacing) ?? 0)
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
+            (Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
                 + Text(" ⑂ main").foregroundColor(scheme == .dark ? Color(red: 188/255, green: 140/255, blue: 1) : .purple)
-                + Text(" $ swift build && swift test")
-            Text("main.swift:4: ") + Text("warning:")
+                + Text(" $ swift build && swift test"))
+                .tracking(spacing)
+            (Text("main.swift:4: ") + Text("warning:")
                 .foregroundColor(scheme == .dark ? Color(red: 210/255, green: 153/255, blue: 34/255) : .orange)
-                + Text(" 'run() -> Bool' is deprecated")
-            Text("Build complete!").bold().foregroundColor(color(dark: (63, 185, 80), light: (0, 104, 48)))
-                + Text(" (1.24 sec)").italic().foregroundColor(settingsFootnoteColor)
+                + Text(" 'run() -> Bool' is deprecated"))
+                .tracking(spacing)
+            (Text("Build complete!").bold().foregroundColor(color(dark: (63, 185, 80), light: (0, 104, 48)))
+                + Text(" (1.24 sec)").italic().foregroundColor(settingsFootnoteColor))
+                .tracking(spacing)
         }
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3001,7 +3008,7 @@ struct SpotSettingsView: View {
                 }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(host.title).font(.system(size: 13)).lineLimit(1)
+                Text(host.title).font(.system(size: 13)).foregroundStyle(settingsPrimaryLabelColor).lineLimit(1)
                 HStack(spacing: 4) {
                     Text(host.address.absoluteString)
                         .foregroundStyle(settingsSecondaryLabelColor)
@@ -3011,7 +3018,7 @@ struct SpotSettingsView: View {
                     if let failure {
                         Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
                         Button("Couldn’t connect") { remoteHosts.selectedFailure = failure }
-                            .buttonStyle(.plain).foregroundStyle(color(dark: (255, 150, 50), light: (146, 77, 14)))
+                            .buttonStyle(.plain).foregroundStyle(color(dark: (232, 161, 0), light: (146, 77, 14)))
                             .accessibilityLabel("Couldn’t connect, connection details for \(host.title)")
                     }
                 }
@@ -3024,7 +3031,7 @@ struct SpotSettingsView: View {
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.orange)
                         .frame(width: 42, height: 20)
-                        .background(.orange.opacity(0.16), in: Capsule())
+                        .background(color(dark: (52, 39, 29), light: (252, 232, 213)), in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -3125,7 +3132,7 @@ struct SpotSettingsView: View {
 
     private var serverActionForeground: Color { scheme == .dark ? sidebarColor : .white }
 
-    private var serverTitleColor: Color {
+    private var settingsPrimaryLabelColor: Color {
         scheme == .dark ? Color(red: 230/255, green: 237/255, blue: 243/255) : .primary
     }
 
