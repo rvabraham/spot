@@ -905,6 +905,38 @@ final class Workspace: ObservableObject {
         send("session.move_window", args)
     }
 
+    var tabDestinations: [WorkspaceSession] {
+        guard currentSession != nil, !modifying else { return [] }
+        return sessions.filter { $0.id != currentSession }
+    }
+
+    func transferTab(_ id: String, to destination: String) {
+        guard let source = currentSession, tabDestinations.contains(where: { $0.id == destination }),
+              let moved = tabs.first(where: { $0.id == id }) else { return }
+        modifying = true
+        let movingLastTab = tabs.count == 1
+        update(taking: { runtime -> Runtime.OpenedSession? in
+            _ = try runtime.request("session.transfer_window", [
+                "window_id": id, "to_session_id": destination, "focus": movingLastTab
+            ])
+            return movingLastTab ? try runtime.attach(destination) : nil
+        }, finish: { [weak self] opened in
+            guard let self else { return }
+            let blocks = Set(moved.panes.map(\.id))
+            self.activity.removeAll { $0.session == source && blocks.contains($0.block) }
+            if let opened {
+                self.show(opened)
+            } else if let index = self.tabs.firstIndex(where: { $0.id == id }) {
+                self.tabs.remove(at: index)
+                if self.selection == id {
+                    self.dismissFind()
+                    self.selection = self.tabs[min(index, self.tabs.count - 1)].id
+                    self.zoom = false
+                }
+            }
+        })
+    }
+
     func closePane() {
         guard let tab, activePane != nil, !modifying, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         dismissFind()

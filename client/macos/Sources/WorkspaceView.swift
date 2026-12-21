@@ -383,6 +383,7 @@ struct WorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(tab.id == workspace.selection ? .isSelected : [])
+        .background(TabHoverCard(title: tab.title))
         .contextMenu {
             Button("Rename Tab…", systemImage: "pencil") {
                 workspace.rename = .init(target: .tab(tab.id), label: tab.label)
@@ -404,6 +405,12 @@ struct WorkspaceView: View {
                 workspace.moveTab(1)
             }
             .disabled(workspace.tabs.last?.id == tab.id)
+            Menu("Move to Session") {
+                ForEach(workspace.tabDestinations) { session in
+                    Button(session.title) { workspace.transferTab(tab.id, to: session.id) }
+                }
+            }
+            .disabled(workspace.tabDestinations.isEmpty)
             Divider()
             Button("Close Tab", systemImage: "xmark") {
                 workspace.select(tab.id)
@@ -626,6 +633,86 @@ struct WorkspaceView: View {
         .foregroundStyle(.secondary)
         .accessibilityLabel(label)
         .help(label)
+    }
+}
+
+private struct TabHoverCard: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ view: Anchor, context: Context) {
+        if view.title != title {
+            view.dismiss()
+            view.title = title
+        }
+    }
+
+    final class Anchor: NSView {
+        var title = ""
+        private var tracking: NSTrackingArea?
+        private var pending: DispatchWorkItem?
+        private var panel: NSPanel?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let tracking = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
+                                          owner: self)
+            addTrackingArea(tracking)
+            self.tracking = tracking
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            dismiss()
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            dismiss()
+            let pending = DispatchWorkItem { [weak self] in self?.show() }
+            self.pending = pending
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: pending)
+        }
+
+        override func mouseExited(with event: NSEvent) { dismiss() }
+
+        func dismiss() {
+            pending?.cancel()
+            pending = nil
+            if let panel {
+                panel.parent?.removeChildWindow(panel)
+                panel.orderOut(nil)
+                self.panel = nil
+            }
+        }
+
+        private func show() {
+            guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor,
+                  visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
+            let anchor = window.convertToScreen(convert(bounds, to: nil))
+            let frame = CGRect(x: anchor.minX, y: anchor.minY - 26, width: anchor.width, height: 22)
+            let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.ignoresMouseEvents = true
+            panel.hidesOnDeactivate = true
+            panel.setAccessibilitySubrole(.systemDialog)
+            panel.appearance = window.effectiveAppearance
+            panel.contentView = NSHostingView(rootView:
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(width: frame.width, height: frame.height, alignment: .leading)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+            )
+            window.addChildWindow(panel, ordered: .above)
+            self.panel = panel
+        }
     }
 }
 
