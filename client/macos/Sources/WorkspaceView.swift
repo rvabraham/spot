@@ -13,9 +13,7 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
 
     private var chrome: Color {
-        if interfaceStyle == .untintedGlass { return Color(nsColor: .windowBackgroundColor) }
-        if interfaceStyle == .glass { return Color(nsColor: TerminalColors.background) }
-        return scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(nsColor: .windowBackgroundColor)
+        return scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(white: 249.0 / 255)
     }
 
     var body: some View {
@@ -31,7 +29,18 @@ struct WorkspaceView: View {
             }
         }
         .frame(minWidth: 640, minHeight: 420)
-        .background(chrome)
+        .background {
+            ZStack {
+                WorkspaceChrome(style: interfaceStyle)
+                if interfaceStyle == .glass {
+                    Color(nsColor: TerminalColors.background).opacity(0.22)
+                } else if !interfaceStyle.isGlass {
+                    chrome
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
             if toolbarBehavior == "onHover" {
                 Group {
@@ -151,8 +160,7 @@ struct WorkspaceView: View {
             chromeButton("plus", label: "New Tab") { workspace.newTab() }
         }
         .padding(.trailing, 8)
-        .frame(height: 36)
-        .background(WindowChrome())
+        .frame(height: 46)
     }
 
     private var sidebar: some View {
@@ -377,13 +385,37 @@ struct SessionPickerView: View {
     }
 }
 
-private struct WindowChrome: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { [weak view] in view?.window?.isMovableByWindowBackground = true }
-        return view
+private struct WorkspaceChrome: NSViewRepresentable {
+    let style: SettingsInterfaceStyle
+
+    func makeNSView(context: Context) -> WorkspaceChromeView {
+        WorkspaceChromeView()
     }
-    func updateNSView(_ view: NSView, context: Context) {}
+
+    func updateNSView(_ view: WorkspaceChromeView, context: Context) {
+        view.style = style
+    }
+}
+
+final class WorkspaceChromeView: NSVisualEffectView {
+    var style: SettingsInterfaceStyle = .classic {
+        didSet { applyStyle() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyStyle()
+    }
+
+    private func applyStyle() {
+        blendingMode = .behindWindow
+        material = .underWindowBackground
+        state = .followsWindowActiveState
+        isHidden = !style.isGlass
+        window?.isMovableByWindowBackground = true
+        window?.isOpaque = !style.isGlass
+        window?.backgroundColor = style.isGlass ? .clear : .windowBackgroundColor
+    }
 }
 
 private struct ActionPalette: View {
