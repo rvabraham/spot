@@ -2043,7 +2043,7 @@ struct SpotSettingsView: View {
                                 .frame(width: 158)
                                 .tint(settingsControlTint)
                             Button { notificationVolume = min(1, notificationVolume + 0.1) } label: {
-                                Image(systemName: "speaker.wave.2.fill").frame(width: 18)
+                                Image(systemName: "speaker.wave.2.fill").font(.system(size: 14)).frame(width: 19)
                             }
                             .accessibilityLabel("Volume Higher")
                         }
@@ -2234,7 +2234,9 @@ struct SpotSettingsView: View {
             .disabled(updates.idleInstallRequested)
             Button("Install and Relaunch") { updates.install() }
         default:
-            Button("Check Now") { updates.check(quiet: false) }
+            Button { updates.check(quiet: false) } label: {
+                Text("Check Now").font(.system(size: 12))
+            }
                 .buttonBorderShape(.capsule)
                 .disabled(!updates.canCheck)
         }
@@ -2582,9 +2584,13 @@ struct SpotSettingsView: View {
                 themeImportError = nil
                 creatingTheme = true
             } label: {
-                Label("New", systemImage: "plus.circle")
+                HStack(spacing: 3) {
+                    Image(systemName: "plus.circle")
+                    Text("New")
+                }
                     .font(.system(size: 13))
                     .foregroundStyle(Color.accentColor)
+                    .frame(width: 45, alignment: .trailing)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(dark ? "New Dark Theme" : "New Light Theme")
@@ -2881,7 +2887,7 @@ struct SpotSettingsView: View {
                             Stepper(spacingLabel, value: spacing, in: characterSpacingUnit.range)
                                 .labelsHidden().controlSize(.mini)
                         }
-                        .padding(.leading, 8)
+                        .padding(.leading, 9)
                         .frame(width: 79, height: 24, alignment: .leading)
                         .background(color(dark: (30, 32, 35), light: (250, 251, 252)), in: RoundedRectangle(cornerRadius: 5))
                         .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
