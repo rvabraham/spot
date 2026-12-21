@@ -79,6 +79,37 @@ class PixelComparisonTest(unittest.TestCase):
         self.assertIn("Cannot decode image", result.stderr)
         self.assertFalse(self.diff.exists())
 
+    def test_perceptual_threshold_and_ssim(self):
+        write_png(self.actual, self.white, self.white)
+        exact = subprocess.run(
+            [self.executable, "--perceptual", self.golden, self.actual, self.diff],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(exact.returncode, 0, exact.stderr)
+        self.assertIn("0/2 (0.0000%); SSIM: 1.000000", exact.stdout)
+        self.assertTrue(self.diff.is_file())
+        self.diff.unlink()
+
+        write_png(self.actual, b"\xfe\xfe\xfe\xff", self.black)
+        changed = subprocess.run(
+            [self.executable, "--perceptual", self.golden, self.actual, self.diff],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertIn("1/2 (50.0000%); SSIM:", changed.stdout)
+        self.assertLess(float(changed.stdout.split("SSIM:")[1]), 0.95)
+
+    def test_perceptual_detects_color_change_at_equal_luma(self):
+        write_png(self.golden, bytes([255, 0, 0, 255]))
+        write_png(self.actual, bytes([0, 76, 0, 255]))
+        result = subprocess.run(
+            [self.executable, "--perceptual", self.golden, self.actual, self.diff],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1/1 (100.0000%); SSIM:", result.stdout)
+        self.assertGreater(float(result.stdout.split("SSIM:")[1]), 0.9999)
+
 
 if __name__ == "__main__":
     unittest.main()
