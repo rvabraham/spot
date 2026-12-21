@@ -57,7 +57,7 @@ func (s *FixtureStore) Load() ([]*session.Record, error) {
 	return records, nil
 }
 
-func (s *FixtureStore) Save(records []session.Record) error {
+func (s *FixtureStore) Save(records []session.Record, _ bool) error {
 	file, err := os.CreateTemp(s.dir, ".sessions-*")
 	if err != nil {
 		return err

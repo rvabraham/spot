@@ -124,10 +124,15 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		address = local.String()
 	} else if runtime.GOOS == "darwin" {
 		address = local.String()
-		opts.stateDir, opts.logPath, err = macOSServerPaths(local, opts.stateDir)
+		opts.stateDir, err = serverStateRoot(opts.stateDir)
 		if err != nil {
 			return err
 		}
+		jobDir, logPath, err := macOSServerPaths(local, opts.stateDir)
+		if err != nil {
+			return err
+		}
+		opts.logPath = logPath
 		if err := os.MkdirAll(filepath.Dir(local.Address), 0700); err != nil {
 			return err
 		}
@@ -137,7 +142,7 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		if _, err := inspectServerSocket(local.Address); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.MkdirAll(opts.stateDir, 0700); err != nil {
+		if err := os.MkdirAll(jobDir, 0700); err != nil {
 			return err
 		}
 	} else {
@@ -291,7 +296,11 @@ func startDetachedServer(ctx context.Context, local localendpoint.Endpoint, opts
 	}
 	defer log.Close()
 	if runtime.GOOS == "darwin" {
-		return startLaunchdServer(ctx, local, child.Args, child.Env, logPath, opts.stateDir)
+		jobDir, _, err := macOSServerPaths(local, opts.stateDir)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return startLaunchdServer(ctx, local, child.Args, child.Env, logPath, jobDir)
 	}
 	if err := detachFixtureServer(child); err != nil {
 		return nil, nil, nil, err

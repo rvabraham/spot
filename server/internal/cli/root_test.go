@@ -636,13 +636,15 @@ func TestForegroundServerRestoresState(t *testing.T) {
 	}
 	done := start(socket, "--state-dir", dir)
 	list(done)
-	select {
-	case err := <-start(filepath.Join(dir, "other.sock"), "--state-dir", dir):
-		if err == nil || !strings.Contains(err.Error(), "lock fixture state") {
-			t.Fatal(err)
+	if runtime.GOOS != "darwin" {
+		select {
+		case err := <-start(filepath.Join(dir, "other.sock"), "--state-dir", dir):
+			if err == nil || !strings.Contains(err.Error(), "lock fixture state") {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
 		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
 	}
 	if _, err := control.CallUnix(ctx, socket, "session.create", json.RawMessage(`{"label":"saved"}`)); err != nil {
 		t.Fatal(err)

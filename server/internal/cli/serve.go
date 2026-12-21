@@ -20,6 +20,7 @@ import (
 
 	"github.com/rvabraham/spot/server/blocks/onboarding"
 	"github.com/rvabraham/spot/server/blocks/terminal"
+	"github.com/rvabraham/spot/server/internal/buildversion"
 	"github.com/rvabraham/spot/server/internal/cgroup"
 	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/script"
@@ -329,6 +330,13 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		}
 		options = append(options, control.FilesystemCreator(root))
 	}
+	endpointStateDir := stateDir
+	if runtime.GOOS == "darwin" && stateDir != "" {
+		endpointStateDir, _, err = macOSServerPaths(endpoint, stateDir)
+		if err != nil {
+			return err
+		}
+	}
 	creator := new(terminal.Creator)
 	creator.StateDir, creator.ResumeLogger = stateDir, logger
 	creator.RexExecutable, _ = os.Executable()
@@ -385,11 +393,12 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	home, _ := os.UserHomeDir()
 	id := sha256.Sum256([]byte(hostname + "\x00" + home))
 	id[6], id[8] = (id[6]&15)|0x80, (id[8]&63)|0x80
-	store.SetLocalStatus(endpoint, fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16]))
+	hostID := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:16])
+	store.SetLocalStatus(endpoint, hostID)
 	if _, err := handler.Methods["server.config_reload"](ctx, nil); err != nil {
 		return err
 	}
-	var state *persist.FixtureStore
+	var state persist.StateStore
 	removeSocket := false
 	defer func() {
 		if state != nil {
@@ -400,7 +409,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		}
 	}()
 	if stateDir != "" {
-		state, err = persist.OpenFixtureStore(stateDir)
+		state, err = persist.OpenState(endpointStateDir, hostID, buildversion.Or("development"))
 		if err != nil {
 			return err
 		}
@@ -416,6 +425,11 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		}
 	}
 	if listener == nil {
+		if runtime.GOOS == "darwin" {
+			if err := removeStaleServerSocket(ctx, endpoint); err != nil {
+				return err
+			}
+		}
 		listener, err = endpoint.Listen(mode)
 		if err != nil {
 			return err
@@ -469,25 +483,40 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	if err := localendpoint.NotifyReady(); err != nil {
 		return err
 	}
-	select {
-	case err := <-served:
-		return err
-	case <-ctx.Done():
-		mu.Lock()
-		stopping = true
-		mu.Unlock()
-		_ = server.Close()
-		handlers.Wait()
-		if state != nil {
-			saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			records, err := store.Records(saveCtx)
-			if err != nil {
-				return err
+	var checkpoints <-chan time.Time
+	if state != nil && runtime.GOOS == "darwin" {
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		checkpoints = ticker.C
+	}
+	for {
+		select {
+		case <-checkpoints:
+			if err := state.Save(store.TerminalStateRecords(false), false); err != nil {
+				logger.Warn("could not save server snapshot", "error", err)
 			}
-			return state.Save(records)
+		case err := <-served:
+			return err
+		case <-ctx.Done():
+			mu.Lock()
+			stopping = true
+			mu.Unlock()
+			_ = server.Close()
+			handlers.Wait()
+			if state != nil {
+				if runtime.GOOS == "darwin" {
+					return state.Save(store.TerminalStateRecords(true), true)
+				}
+				saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				records, err := store.Records(saveCtx)
+				if err != nil {
+					return err
+				}
+				return state.Save(records, true)
+			}
+			return nil
 		}
-		return nil
 	}
 }
 
