@@ -284,7 +284,8 @@ final class SpotTests: XCTestCase {
         workspace.connectHost(host)
         func hostKeyRejected() -> Bool {
             if case let .failed(rejected, message) = workspace.remoteSignIn {
-                return rejected.id == host.id && message == "Host key verification failed."
+                return rejected.id == host.id && message.components(separatedBy: "\n").first
+                    == "Host key verification failed."
             }
             return false
         }
@@ -317,8 +318,18 @@ final class SpotTests: XCTestCase {
             pane.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
             return text.contains("SPOT_SSH_REMOTE_OUTPUT")
         }
+        let remoteSession = workspace.currentSession
+        fixture.terminate()
+        waitFor { workspace.reconnectingHost?.id == host.id }
+        XCTAssertEqual(workspace.currentSession, remoteSession)
+        XCTAssertTrue(workspace.activePane === pane)
+        var preserved = ""
+        pane.surface?.forEachCell { _, _, cell, _, _, _, _ in preserved += cell }
+        XCTAssertTrue(preserved.contains("SPOT_SSH_REMOTE_OUTPUT"))
+        waitFor { workspace.connectingHost == nil }
         workspace.returnToLocalSession()
         waitFor { workspace.currentSession == localSession && workspace.currentRemoteHost == nil }
+        XCTAssertNil(workspace.reconnectingHost)
     }
 
     @MainActor

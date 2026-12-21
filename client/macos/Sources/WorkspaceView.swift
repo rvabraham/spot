@@ -43,6 +43,20 @@ struct WorkspaceView: View {
         }
         .overlay(alignment: .top) {
             if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 64) }
+            if let connecting = workspace.connectingHost, workspace.reconnectingHost?.id != connecting,
+               let host = workspace.remoteHosts.hosts.first(where: { $0.id == connecting }) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(host.title)   Connecting…").font(.headline)
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Reaching the host over SSH…").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(10)
+                .frame(width: 318, alignment: .leading)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.top, 64)
+            }
             if case let .failed(host, message) = workspace.remoteSignIn {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("Couldn’t Connect", systemImage: "exclamationmark.circle")
@@ -267,7 +281,22 @@ struct WorkspaceView: View {
             }
             NativeTerminalView(pane: pane, workspace: workspace, focused: focused)
                 .overlay(alignment: .bottomLeading) {
-                    if let failure = pane.failure { Text(failure).font(.caption).padding(8) }
+                    if workspace.reconnectingHost == nil, let failure = pane.failure {
+                        Text(failure).font(.caption).padding(8)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let host = workspace.reconnectingHost {
+                        HStack(spacing: 6) {
+                            if workspace.connectingHost == host.id { ProgressView().controlSize(.mini) }
+                            Text("Reconnecting… Content preserved.").font(.caption)
+                            Button("Retry") { workspace.connectHost(host) }
+                                .disabled(workspace.connectingHost == host.id)
+                        }
+                        .padding(6)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(8)
+                    }
                 }
         }
         .frame(minWidth: 135, minHeight: 105)

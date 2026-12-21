@@ -98,6 +98,7 @@ final class SSHRemoteTransport {
             "-N", "-T", "-p", String(endpoint.port), "-l", endpoint.user,
             "-o", "BatchMode=\(password == nil ? "yes" : "no")", "-o", "NumberOfPasswordPrompts=1",
             "-o", "KbdInteractiveAuthentication=no", "-o", "ConnectTimeout=5", "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
             "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no"
         ]
         if let knownHosts {
@@ -121,7 +122,11 @@ final class SSHRemoteTransport {
                 throw password == nil ? SSHRemoteError.passwordRequired : SSHRemoteError.wrongPassword
             }
             if message.contains("Host key verification failed") || message.contains("HOST IDENTIFICATION HAS CHANGED") {
-                throw SSHRemoteError.hostKey("Host key verification failed.")
+                let detail = message.split(whereSeparator: \.isNewline).first {
+                    $0.hasPrefix("No ") && $0.contains(" host key is known for ")
+                }
+                throw SSHRemoteError.hostKey(detail.map { "Host key verification failed.\nssh stderr: \($0)" }
+                                             ?? "Host key verification failed.")
             }
             let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
             throw SSHRemoteError.connection(detail.isEmpty ? "Connection failed." : detail)
@@ -129,8 +134,9 @@ final class SSHRemoteTransport {
         keepDirectory = true
     }
 
-    func connect(onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
-        try ControlConnection(path: path, onEvent: onEvent)
+    func connect(onDisconnect: @escaping () -> Void,
+                 onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
+        try ControlConnection(path: path, onDisconnect: onDisconnect, onEvent: onEvent)
     }
 
     deinit {

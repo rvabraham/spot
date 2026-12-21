@@ -153,6 +153,7 @@ final class Workspace: ObservableObject {
     @Published var remoteSignIn: RemoteSignIn?
     @Published private(set) var currentRemoteHost: UUID?
     @Published private(set) var connectingHost: UUID?
+    @Published private(set) var reconnectingHost: SSHRemoteHost?
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
@@ -160,6 +161,7 @@ final class Workspace: ObservableObject {
     private let worker = DispatchQueue(label: "spot.control", qos: .userInitiated)
     private let runtime: Runtime
     private let sshKnownHosts: URL?
+    private var remoteConnection: UUID?
 
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
     var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
@@ -192,7 +194,10 @@ final class Workspace: ObservableObject {
     }
 
     func connectHost(_ host: SSHRemoteHost, password: String? = nil) {
-        guard currentSession != nil, currentRemoteHost != host.id, !modifying else { return }
+        guard let currentSession, !modifying else { return }
+        let resuming = reconnectingHost?.id == host.id
+        guard currentRemoteHost != host.id || resuming else { return }
+        let connectionID = UUID()
         modifying = true
         connectingHost = host.id
         remoteSignIn = nil
@@ -200,7 +205,15 @@ final class Workspace: ObservableObject {
             let result = Result {
                 let endpoint = try SSHEndpoint(host.address)
                 let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password)
-                return try runtime.openRemote(transport) { [weak self] event in
+                return try runtime.openRemote(transport, resuming: resuming ? currentSession : nil,
+                                              onDisconnect: { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, self.remoteConnection == connectionID,
+                              self.currentRemoteHost == host.id else { return }
+                        self.reconnectingHost = host
+                        self.connectHost(host)
+                    }
+                }) { [weak self] event in
                     DispatchQueue.main.async { self?.receiveActivity(event) }
                 }
             }
@@ -210,6 +223,8 @@ final class Workspace: ObservableObject {
                 self.connectingHost = nil
                 switch result {
                 case let .success(opened):
+                    self.remoteConnection = connectionID
+                    self.reconnectingHost = nil
                     self.currentRemoteHost = host.id
                     self.show(opened)
                 case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
@@ -225,6 +240,8 @@ final class Workspace: ObservableObject {
         modifying = true
         update(taking: { try $0.openLocal() }, finish: { [weak self] opened in
             self?.currentRemoteHost = nil
+            self?.remoteConnection = nil
+            self?.reconnectingHost = nil
             self?.show(opened)
         })
     }
@@ -511,16 +528,17 @@ final class Workspace: ObservableObject {
             return try attach(id)
         }
 
-        func openRemote(_ transport: SSHRemoteTransport,
+        func openRemote(_ transport: SSHRemoteTransport, resuming sessionID: String?,
+                        onDisconnect: @escaping () -> Void,
                         onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
-            let next = try transport.connect(onEvent: onEvent)
+            let next = try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
             let previous = control
             let previousSession = session
             if previous === localControl { localSession = previousSession }
             control = next
             session = ""
             do {
-                let opened = try createSession()
+                let opened = try sessionID.map { try attach($0) } ?? createSession()
                 if previous !== localControl { previous?.close() }
                 remote = transport
                 return opened

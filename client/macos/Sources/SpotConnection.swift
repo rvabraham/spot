@@ -9,7 +9,7 @@ final class ControlConnection {
     private var pending: [String: (Result<Object, Error>) -> Void] = [:]
     private var disconnect: Error?
 
-    init(path: String, onEvent: @escaping (Object) -> Void) throws {
+    init(path: String, onDisconnect: @escaping () -> Void = {}, onEvent: @escaping (Object) -> Void) throws {
         self.path = path
         socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1")
         try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": 31]))
@@ -19,7 +19,10 @@ final class ControlConnection {
             throw SpotError.message("Control connection did not receive WELCOME")
         }
         socket.setTimeout(seconds: 0)
-        DispatchQueue.global(qos: .userInitiated).async { [self] in readReplies(onEvent: onEvent) }
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            readReplies(onEvent: onEvent)
+            onDisconnect()
+        }
     }
 
     func close() { socket.shutdown() }
