@@ -8,8 +8,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newWaitCommand() *cobra.Command {
@@ -46,30 +46,14 @@ func (t *endpoint) runWait(ctx context.Context, query string, scope scopeOptions
 	if err := checkTarget(query); err != nil {
 		return nil, 0, err
 	}
-	url, err := t.url("/api/control")
-	if err != nil {
-		return nil, 0, err
-	}
 	open, cancel := context.WithTimeout(ctx, t.timeout)
-	client, err := control.OpenControl(open, url.String(), nil)
+	client, err := t.openControl(open)
 	cancel()
 	if err != nil {
 		return nil, 0, err
 	}
 	defer client.Close()
-	call := func(method string, input any, out any) error {
-		request, cancel := context.WithTimeout(ctx, t.timeout)
-		defer cancel()
-		raw, err := json.Marshal(input)
-		if err != nil {
-			return err
-		}
-		raw, err = client.Call(request, method, raw)
-		if err != nil || out == nil {
-			return err
-		}
-		return json.Unmarshal(raw, out)
-	}
+	call := t.waitCall(ctx, client)
 	if err := call("session.attach_all", map[string]string{"event_scope": "session"}, nil); err != nil {
 		return nil, 0, err
 	}
@@ -85,7 +69,6 @@ func (t *endpoint) runWait(ctx context.Context, query string, scope scopeOptions
 	if err != nil {
 		return nil, 0, err
 	}
-	// ? All fixture wait targets share one attach-all event stream.
 	switch target.Kind {
 	case "session":
 		return t.waitForSession(ctx, client, target)
@@ -93,6 +76,22 @@ func (t *endpoint) runWait(ctx context.Context, query string, scope scopeOptions
 		return t.waitForWindow(ctx, client, target)
 	default:
 		return t.waitForBlock(ctx, client, call, target)
+	}
+}
+
+func (t *endpoint) waitCall(ctx context.Context, client *control.ControlClient) targetCall {
+	return func(method string, input any, out any) error {
+		request, cancel := context.WithTimeout(ctx, t.timeout)
+		defer cancel()
+		raw, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		raw, err = client.Call(request, method, raw)
+		if err != nil || out == nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
 	}
 }
 

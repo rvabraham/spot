@@ -10,7 +10,7 @@ import (
 	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
 
-func (c *Creator) StartPTY(cmd *exec.Cmd, size *pty.Winsize, id apitypes.BlockID) (*os.File, func(), error) {
+func (c *Creator) startPTY(cmd *exec.Cmd, size *pty.Winsize, id apitypes.BlockID) (*os.File, func(), error) {
 	group := c.newCgroup(id)
 	if group == nil {
 		file, err := pty.StartWithSize(cmd, size)

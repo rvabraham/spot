@@ -46,6 +46,24 @@ func TestWindowsNamedPipeServer(t *testing.T) {
 	if err := app.Run(ctx, "spot", []string{"-S", report.Listeners[0].Endpoint, "api", "call", "server.whoami"}); err != nil || !bytes.Contains(status.Bytes(), []byte(`"kind":"windows_peer"`)) {
 		t.Fatalf("unexpected principal: %s (%v)", &status, err)
 	}
+	status.Reset()
+	if err := app.Run(ctx, "spot", []string{"new", "native"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, launch := range [][]string{{"--shell", "none"}, {}} {
+		args := append([]string{"run", "-s", "native", "--keep-open", "--wait", "--label", "console"}, launch...)
+		args = append(args, "--", "cmd.exe", "/d", "/c", "echo conpty-output & exit 7")
+		if err := app.Run(ctx, "spot", args); err == nil || !bytes.Contains([]byte(err.Error()), []byte("exit status 7")) {
+			t.Fatalf("unexpected command exit: %v", err)
+		}
+		status.Reset()
+		if err := app.Run(ctx, "spot", []string{"capture", "-s", "native", "-b", "console"}); err != nil || !bytes.Contains(status.Bytes(), []byte("conpty-output")) {
+			t.Fatalf("unexpected capture: %q (%v)", status.String(), err)
+		}
+		if err := app.Run(ctx, "spot", []string{"block", "close", "-s", "native", "console"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := app.Run(ctx, "spot", []string{"server", "stop"}); err != nil {
 		t.Fatal(err)
 	}

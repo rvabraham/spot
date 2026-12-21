@@ -135,7 +135,7 @@ func (c *Creator) command(options ShellOptions, forwardedAgent func() string) (*
 	if err := options.Validate(); err != nil {
 		return nil, "", &netapi.InvalidRequestError{Err: err}
 	}
-	argv, err := options.CommandLine(os.Getenv("SHELL"))
+	argv, err := options.CommandLine(defaultLoginShell())
 	if err != nil {
 		return nil, "", &netapi.InvalidRequestError{Err: err}
 	}
@@ -228,19 +228,9 @@ func (o ShellOptions) CommandLine(defaultShell string) ([]string, error) {
 		shell = defaultShell
 	}
 	if shell == "" {
-		shell = "/bin/sh"
+		shell = fallbackLoginShell()
 	}
-	argv := []string{shell}
-	if o.Login != nil && *o.Login {
-		argv = append(argv, "-l")
-	}
-	if o.Interactive {
-		argv = append(argv, "-i")
-	}
-	if len(o.Command) == 0 {
-		return append(argv, o.Args...), nil
-	}
-	return commandViaShell(argv, o.Command), nil
+	return o.shellCommand(shell)
 }
 
 func (o ShellOptions) child() ([]string, error) {
@@ -248,17 +238,6 @@ func (o ShellOptions) child() ([]string, error) {
 		return nil, fmt.Errorf("terminal command is required when shell is none")
 	}
 	return o.Command, nil
-}
-
-func commandViaShell(shell, command []string) []string {
-	return append(append(shell, "-c", `exec "$@"`, shell[0]), command...)
-}
-
-func ResolveExecutable(name string) (string, error) {
-	if strings.ContainsRune(name, '/') {
-		return name, nil
-	}
-	return exec.LookPath(name)
 }
 
 func ChildHome(env []string, fallback string) string {
