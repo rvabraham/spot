@@ -123,6 +123,27 @@ class PixelComparisonTest(unittest.TestCase):
         subprocess.run([sys.executable, script, root, "compare", self.executable, report], check=True)
         self.assertEqual(report.read_text().splitlines()[-1], "light-classic,workspace,0.0000,1.000000,,")
 
+    def test_live_comparison_uses_pinned_rex_reference(self):
+        root = self.golden.parent
+        candidate = root / "current/light-classic/workspace"
+        reference = root / "baseline/light-classic/workspace"
+        for scene, phase, color in ((candidate, "rex", self.white),
+                                    (candidate, "after", self.black),
+                                    (reference, "rex", self.black)):
+            scene.mkdir(parents=True, exist_ok=True)
+            write_png(scene / f"{phase}.png", color, color)
+            (scene / f"{phase}.bounds.json").write_text('{"x":10,"y":20,"width":2,"height":1}')
+        script = pathlib.Path(__file__).with_name("capture-live.py")
+        report = root / "metrics.csv"
+        command = [sys.executable, script, root / "current", "compare", self.executable,
+                   report, "--reference-root", root / "baseline"]
+        subprocess.run(command, check=True)
+        self.assertEqual(report.read_text().splitlines()[-1], "light-classic,workspace,,,0.0000,1.000000")
+        (reference / "rex.png").unlink()
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing pinned reference", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
