@@ -662,6 +662,25 @@ final class SpotTests: XCTestCase {
         })
     }
 
+    func testGlyphAtlasAddsCharacterSpacingWithoutStretchingASCIIGlyphs() throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let atlas = TerminalGlyphAtlas(device: device, fontSize: 16, cellSize: CGSize(width: 16, height: 22),
+                                       fontOptions: .init(fontName: TerminalFontOptions.defaultFace))
+        func inkColumns(_ text: String, columns: Int) throws -> [Int] {
+            let entry = try XCTUnwrap(atlas.glyph(text, flags: 0, columns: columns))
+            let width = Int(entry.size.x), height = Int(entry.size.y)
+            var pixels = [UInt8](repeating: 0, count: width * height)
+            atlas.texture(page: entry.page, color: entry.color).getBytes(
+                &pixels, bytesPerRow: width,
+                from: MTLRegionMake2D(Int(entry.origin.x), Int(entry.origin.y), width, height), mipmapLevel: 0
+            )
+            return (0..<width).filter { column in (0..<height).contains { pixels[$0 * width + column] > 128 } }
+        }
+        let single = try inkColumns("H", columns: 1)
+        XCTAssertFalse(single.isEmpty)
+        XCTAssertEqual(try inkColumns("HH", columns: 2), single + single.map { $0 + 16 })
+    }
+
     @MainActor
     func testStopLocalServerAllowsRestartingTheSamePrivateSession() throws {
         let bundle = try appBundle()

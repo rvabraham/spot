@@ -91,6 +91,7 @@ final class TerminalGlyphAtlas {
     private let fontSize: CGFloat
     private let cellSize: CGSize
     private let fontOptions: TerminalFontOptions
+    private let spacing: CGFloat
     private var pages: [Page] = []
     private var colorPages: [Page] = []
     private var cache: [Key: Entry] = [:]
@@ -100,6 +101,7 @@ final class TerminalGlyphAtlas {
         self.fontSize = fontSize
         self.cellSize = cellSize
         self.fontOptions = fontOptions
+        spacing = cellSize.width - ("M" as NSString).size(withAttributes: [.font: fontOptions.font(size: fontSize)]).width
     }
 
     func texture(page: Int, color: Bool) -> MTLTexture {
@@ -129,6 +131,9 @@ final class TerminalGlyphAtlas {
             let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontCascadeListAttribute: cascade] as CFDictionary)
             attributes[.font] = CTFontCreateCopyWithAttributes(font as CTFont, fontSize, nil, descriptor)
         }
+        let asciiRun = columns > 1 && text.utf8.count == columns
+        let spacedRun = asciiRun && spacing > 0.5
+        if spacedRun { attributes[NSAttributedString.Key(kCTKernAttributeName as String)] = spacing }
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         let textWidth = CTLineGetTypographicBounds(line, nil, nil, nil)
         let color = (CTLineGetGlyphRuns(line) as NSArray).contains { run in
@@ -149,7 +154,7 @@ final class TerminalGlyphAtlas {
         context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(gray: 1, alpha: 1)
         context.setShouldSmoothFonts(fontOptions.smoothing)
-        if textWidth > 0, textWidth > CGFloat(width) || text.utf8.count == columns && columns > 1 {
+        if textWidth > 0, textWidth > CGFloat(width) || asciiRun && !spacedRun {
             context.scaleBy(x: CGFloat(width) / textWidth, y: 1)
         }
         context.textPosition = CGPoint(x: 0, y: max(0, -font.descender))
