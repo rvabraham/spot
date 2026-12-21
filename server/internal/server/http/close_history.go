@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
@@ -17,7 +18,11 @@ func undoClose(ctx context.Context, _ struct{}) (any, error) {
 	if scope == nil {
 		return nil, errors.New("not_found: nothing to undo")
 	}
-	return scope.undo.Undo()
+	result, err := scope.undo.Undo()
+	if scope.apiRevision >= PreviewRevision && err != nil && strings.HasPrefix(err.Error(), "not_found: ") {
+		return nil, previewError("not_found", "%s", strings.TrimPrefix(err.Error(), "not_found: "))
+	}
+	return result, err
 }
 
 func closeUndoOwner(ctx context.Context, sess *session.Session, undoable bool) *connectionScope {

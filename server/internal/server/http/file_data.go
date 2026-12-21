@@ -480,6 +480,14 @@ func (b *filesystemBlock) CallAPI(ctx context.Context, method string, args json.
 		return nil, errors.New("data-capable control connection required")
 	}
 	switch method {
+	case "drag":
+		return decodeMethod(func(_ context.Context, in struct {
+			At *blockDropPoint `json:"at"`
+		}) (any, error) {
+			return struct{}{}, in.At.validate()
+		})(ctx, args)
+	case "drop":
+		return b.drop(args)
 	case "upload_begin":
 		return decodeMethod(func(_ context.Context, req filesystem.UploadBeginReq) (any, error) {
 			id, path, err := b.BeginUpload(b.cwd, req, fileTicketTTL)

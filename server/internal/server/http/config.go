@@ -123,10 +123,14 @@ func (c *configState) close() {
 	c.runtime.Close()
 }
 
-func (c *configState) status() map[string]any {
+func (c *configState) status(preview bool) map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return map[string]any{"generation": c.generation, "hash": c.hash}
+	hash := c.hash
+	if preview && !c.exists {
+		hash = ""
+	}
+	return map[string]any{"generation": c.generation, "hash": hash}
 }
 
 func (c *configState) keymap(instance string) (keymapLayer, map[string]any) {

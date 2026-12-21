@@ -164,6 +164,14 @@ def workflows(client, server, root, flags=(), preview=False):
               lambda p: "invalid color mode" in p.stderr, code=None)
         probe("verbose-count-json", ("-vv", "server", "status", "--json"), member("session_count", 0))
         if preview:
+            probe("microphone-access-linux", ("microphone", "access"), lambda p: p.stdout.strip() == "unsupported")
+            probe("microphone-install-linux", ("microphone", "install", "--from", "/nonexistent"),
+                  lambda p: "only macOS needs" in p.stderr, code=1)
+            probe("microphone-missing-wav", ("microphone", "send", str(root / "missing.wav")),
+                  lambda p: "no such file or directory" in p.stderr, code=2)
+            for flavor in ("microphone", "speaker"):
+                probe(f"{flavor}-no-session", (flavor, "status"),
+                      lambda p: "session target default not found: no sessions" in p.stderr, code=3)
             probe("device-policy-offline", ("server", "device-policy", "--json"),
                   lambda p: json.loads(p.stdout)["stores"][0]["state"] == "absent" and
                   json.loads(p.stdout)["anonymous"]["allowed"])
@@ -354,6 +362,17 @@ def workflows(client, server, root, flags=(), preview=False):
         probe("run-wait-bad-args", ("run", *s, "--wait"), lambda p: not p.stdout, code=None)
         probe("kill-session", ("session", "kill", session))
         probe("list-after-kill", ("ls", "--json"), lambda p: "renamed" not in p.stdout)
+        if preview:
+            probe("audio-session", ("new", "audio-test"))
+            for flavor, action, backend, flags in (("microphone", "send", "pipe_source", ("--wait",)),
+                                                   ("speaker", "record", "pipe_sink", ("--duration", "0s"))):
+                probe(f"{flavor}-no-device", (flavor, "status", "-s", "audio-test"),
+                      has(f"No {flavor} in this session yet"))
+                probe(f"{flavor}-sound-server-unavailable", (flavor, action, "-", "-s", "audio-test", *flags),
+                      lambda p: backend in p.stdout and "sound_server_unavailable" in p.stdout and "isn't ready" in p.stderr, code=1)
+                probe(f"{flavor}-status-unavailable", (flavor, "status", "-s", "audio-test"),
+                      lambda p: backend in p.stdout and "sound_server_unavailable" in p.stdout)
+            probe("audio-session-kill", ("kill", "audio-test"))
     return rows
 
 

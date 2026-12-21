@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,6 +29,12 @@ type blockCatalog = sessionapi.BlockCatalog
 
 func NewRegistry() (*Registry, error) { return parseRegistry(server.WireHelpSchema()) }
 
+//go:embed preview-audio.json
+var previewAudioCatalog json.RawMessage
+
+//go:embed preview-methods.json
+var previewMethods json.RawMessage
+
 func newPreviewRegistry() (*Registry, error) {
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal(server.WireHelpSchema(), &document); err != nil {
@@ -37,8 +44,26 @@ func newPreviewRegistry() (*Registry, error) {
 	if err := json.Unmarshal(document["block_types"], &blocks); err != nil {
 		return nil, err
 	}
+	var delta struct {
+		Methods []json.RawMessage            `json:"methods"`
+		Blocks  map[string][]json.RawMessage `json:"block_types"`
+	}
+	if err := json.Unmarshal(previewMethods, &delta); err != nil {
+		return nil, err
+	}
+	var top []json.RawMessage
+	if err := json.Unmarshal(document["methods"], &top); err != nil {
+		return nil, err
+	}
+	var err error
+	document["methods"], err = json.Marshal(append(top, delta.Methods...))
+	if err != nil {
+		return nil, err
+	}
+	delta.Blocks["com.superlogical.terminal"] = append(delta.Blocks["com.superlogical.terminal"], json.RawMessage(previewTerminalInputSchema))
 	for _, block := range blocks {
-		if string(block["creator"]) != `"com.superlogical.terminal"` {
+		extra := delta.Blocks[strings.Trim(string(block["creator"]), `"`)]
+		if len(extra) == 0 {
 			continue
 		}
 		var methods []json.RawMessage
@@ -46,13 +71,16 @@ func newPreviewRegistry() (*Registry, error) {
 			return nil, err
 		}
 		var err error
-		block["methods"], err = json.Marshal(append(methods, json.RawMessage(previewTerminalInputSchema)))
+		block["methods"], err = json.Marshal(append(methods, extra...))
 		if err != nil {
 			return nil, err
 		}
 	}
-	var err error
-	document["block_types"], err = json.Marshal(blocks)
+	var audio map[string]json.RawMessage
+	if err := json.Unmarshal(previewAudioCatalog, &audio); err != nil {
+		return nil, err
+	}
+	document["block_types"], err = json.Marshal(append(blocks, audio))
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +183,11 @@ func (r *Registry) serveHelp(w http.ResponseWriter) {
 }
 
 func (h Control) dispatch(ctx context.Context, request ControlMessage, revision int, stream *server.Stream) (any, error) {
+	if h.APIRevision == PreviewRevision {
+		if since := previewMethodRevisions[request.Method]; since != 0 && revision < since {
+			return nil, previewRevisionError(request.Method, since, revision, h.APIRevision)
+		}
+	}
 	if stream != nil {
 		next := func(ctx context.Context, payload json.RawMessage) (any, error) {
 			return stream.APIHandler().ServeAPI(ctx, server.Request{Method: request.Method, Payload: payload})

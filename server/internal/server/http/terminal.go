@@ -638,6 +638,8 @@ func (b *terminalBlock) CallAPI(ctx context.Context, method string, args json.Ra
 		return b.process(ctx), nil
 	case "input":
 		return b.writeBatch(args)
+	case "drop":
+		return b.drop(args)
 	case "write":
 		reply, err := terminal.WriteAPI(b.pty, args)
 		if err == nil {
@@ -658,7 +660,12 @@ func (b *terminalBlock) CallAPI(ctx context.Context, method string, args json.Ra
 			return nil, err
 		}
 		return in.Capture(&b.results, b.emulator.Format, func(unwrap bool) []byte {
-			return b.wraps.capture(b.output, unwrap)
+			text := b.wraps.capture(b.output, unwrap)
+			if scope, _ := ctx.Value(connectionKey{}).(*connectionScope); scope != nil &&
+				scope.apiRevision >= PreviewRevision && (in.Format == "" || in.Format == "text") {
+				text = bytes.TrimRight(text, "\n")
+			}
+			return text
 		}, b.theme)
 	}
 	return nil, &session.MethodNotFoundError{Method: method}

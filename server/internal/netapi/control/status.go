@@ -64,9 +64,9 @@ func StatusForError(err error) int {
 		return http.StatusBadRequest
 	case "unauthorized":
 		return http.StatusUnauthorized
-	case "forbidden":
+	case "forbidden", "refused":
 		return http.StatusForbidden
-	case "not_found", "session_not_found", "unknown method", "method_not_found":
+	case "not_found", "session_not_found", "unknown method", "method_not_found", "plugin_not_found":
 		return http.StatusNotFound
 	case "conflict":
 		return http.StatusConflict

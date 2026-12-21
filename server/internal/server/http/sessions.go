@@ -48,6 +48,7 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 	newRegistry := NewRegistry
 	if revision == PreviewRevision {
 		newRegistry = newPreviewRegistry
+		options = append(slices.Clone(options), audioCreator())
 	}
 	registry, err := newRegistry()
 	if err != nil {
@@ -82,6 +83,9 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 	methods["hosts.remove"] = decodeMethod(store.removeHost)
 	store.addOwnershipMethods(methods)
 	methods["session.attach_all"] = decodeMethod(store.attachAll)
+	if revision == PreviewRevision {
+		methods["server.plugin_restart"] = decodeMethod(restartPreviewPlugin)
+	}
 	methods["session.bootstrap"] = decodeMethod(store.bootstrap)
 	methods["block.method"] = inSession(store, func(ctx context.Context, sess *session.Session, args struct {
 		blockTarget
@@ -90,6 +94,23 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 	}) (any, error) {
 		if args.Method == "input" {
 			return store.terminalInput(ctx, sess, args.BlockID, args.Args)
+		}
+		if args.Method == "drag" || args.Method == "drop" || args.Method == "status" {
+			if block, ok := sess.Block(args.BlockID); ok {
+				full := block.CreatorName() + "." + args.Method
+				if since := previewMethodRevisions[full]; since != 0 {
+					if revision != PreviewRevision {
+						return nil, &session.MethodNotFoundError{Method: args.Method}
+					}
+					if scope, _ := ctx.Value(connectionKey{}).(*connectionScope); scope != nil && scope.apiRevision < since {
+						return nil, previewRevisionError(full, since, scope.apiRevision, revision)
+					}
+					if full == audioCreatorName+".status" {
+						return store.audioStatus(ctx, sess, args.BlockID, args.Args)
+					}
+					return previewBlockCall(ctx, sess, args.BlockID, block.CreatorName(), args.Method, args.Args)
+				}
+			}
 		}
 		return callBlockMethod(ctx, sess, args.BlockID, "", args.Method, args.Args)
 	})
@@ -114,6 +135,12 @@ func NewSessionControlRevision(authorize func(*http.Request) bool, revision int,
 		}) (any, error) {
 			if full == previewTerminalInput {
 				return store.terminalInput(ctx, sess, input.BlockID, input.Args)
+			}
+			if full == audioCreatorName+".status" {
+				return store.audioStatus(ctx, sess, input.BlockID, input.Args)
+			}
+			if name == "drag" || name == "drop" {
+				return previewBlockCall(ctx, sess, input.BlockID, creator, name, input.Args)
 			}
 			return callBlockMethod(ctx, sess, input.BlockID, creator, name, input.Args)
 		})
@@ -336,6 +363,9 @@ func (s *SessionControl) destroy(ctx context.Context, args destroySessionArgs) (
 		}
 	}
 	s.mu.Unlock()
+	if s.apiRevision == PreviewRevision {
+		return nil, previewError("session_not_found", "session %s not found", args.SessionID)
+	}
 	return nil, errors.New("session_not_found")
 }
 
@@ -409,6 +439,9 @@ func (s *SessionControl) methods() map[string]Method {
 			return sessionapi.MoveWindow(sess, args.WindowID, args.Before)
 		}),
 		"session.transfer_window": decodeMethod(func(ctx context.Context, args server.TransferWindowInput) (any, error) {
+			if s.apiRevision == PreviewRevision && !args.SessionID.IsZero() && !args.WindowID.IsZero() && args.SessionID == args.ToSessionID {
+				return nil, previewError("bad_request", "to_session_id must identify a different session; use session.move_window to reorder windows within a session")
+			}
 			return server.TransferWindow(ctx, args, func(id apitypes.SessionID) (*session.Session, bool) {
 				sess, err := s.lookup(id)
 				return sess, err == nil

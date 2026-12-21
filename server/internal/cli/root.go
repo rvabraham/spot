@@ -7,7 +7,7 @@ import (
 )
 
 var rootHelpOrder = map[string][]string{
-	"common":     {"new", "ls", "run", "split", "do", "send", "send-key", "capture", "kill", "app", "open", "cp", "forward"},
+	"common":     {"new", "ls", "run", "split", "do", "send", "send-key", "capture", "kill", "app", "open", "cp", "forward", "microphone", "speaker"},
 	"layout":     {"focus", "zoom", "move", "swap", "resize"},
 	"resources":  {"session", "window", "block", "client"},
 	"automation": {"events", "wait", "api", "actions"},
@@ -56,6 +56,7 @@ func (a *App) newRootCommand() *cobra.Command {
 	root.AddCommand(target.newActionsCommand(), target.newDoCommand())
 	root.AddCommand(target.newOpenCommand(&verbose), a.newAppCommand())
 	root.AddCommand(target.newForwardCommand())
+	root.AddCommand(target.newAudioCommand("microphone"), target.newAudioCommand("speaker"))
 	root.AddCommand(target.newKeymapCommand())
 	root.AddCommand(target.newConfigCommand())
 	root.AddCommand(target.newHomeCommand())

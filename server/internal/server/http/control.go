@@ -390,12 +390,12 @@ func (e *RequestTooLargeError) Error() string {
 	return fmt.Sprintf("request is %d bytes; server accepts at most %d bytes", e.Size, e.Limit)
 }
 
-func OpenControl(ctx context.Context, url string, headers http.Header) (*ControlClient, error) {
+func OpenControl(ctx context.Context, url string, headers http.Header, revisions ...int) (*ControlClient, error) {
 	options := &websocket.DialOptions{Subprotocols: []string{ControlProtocol}, HTTPHeader: headers, CompressionMode: websocket.CompressionNoContextTakeover}
-	return openControl(ctx, url, options)
+	return openControl(ctx, url, options, revisions...)
 }
 
-func openControl(ctx context.Context, url string, options *websocket.DialOptions) (*ControlClient, error) {
+func openControl(ctx context.Context, url string, options *websocket.DialOptions, revisions ...int) (*ControlClient, error) {
 	conn, _, err := websocket.Dial(ctx, url, options)
 	if err != nil {
 		return nil, err
@@ -411,6 +411,9 @@ func openControl(ctx context.Context, url string, options *websocket.DialOptions
 		return nil, errors.New("control subprotocol not negotiated")
 	}
 	revision := Revision
+	if len(revisions) > 0 {
+		revision = revisions[0]
+	}
 	if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &revision}); err != nil {
 		return nil, err
 	}
@@ -448,13 +451,13 @@ func unixHTTPClient(socket string) *http.Client {
 	return &http.Client{Transport: transport}
 }
 
-func OpenUnixControl(ctx context.Context, socket string) (*ControlClient, error) {
+func OpenUnixControl(ctx context.Context, socket string, revisions ...int) (*ControlClient, error) {
 	endpoint := (&url.URL{Scheme: "ws", Host: "localhost", Path: "/api/control"}).String()
 	return openControl(ctx, endpoint, &websocket.DialOptions{
 		HTTPClient:      unixHTTPClient(socket),
 		Subprotocols:    []string{ControlProtocol},
 		CompressionMode: websocket.CompressionNoContextTakeover,
-	})
+	}, revisions...)
 }
 
 func (c *ControlClient) Close() error { return c.conn.CloseNow() }

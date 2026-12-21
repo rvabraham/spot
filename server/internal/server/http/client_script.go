@@ -51,6 +51,9 @@ func setClientScript(ctx context.Context, args struct {
 	if err := scope.script.ReloadScripts(load, scripts); err != nil {
 		return nil, fmt.Errorf("bad_request: %w", err)
 	}
+	if scope.apiRevision >= PreviewRevision && len(scripts) == 0 {
+		return struct{}{}, nil
+	}
 	bindings := []string{}
 	for _, key := range scope.script.FunctionKeys() {
 		if !strings.Contains(key, ">") {

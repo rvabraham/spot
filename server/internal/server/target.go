@@ -270,6 +270,9 @@ func (data targetPools) resolveDefault(q TargetSearch) ([]targetCandidate, strin
 		}
 	}
 	if kind == "session" {
+		if len(data.sessions) == 0 {
+			return nil, "no sessions"
+		}
 		return resolveDefaultSession(data.sessions, data.caller), ""
 	}
 	if kind == "client" {
