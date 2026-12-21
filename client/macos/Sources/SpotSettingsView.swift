@@ -93,13 +93,21 @@ struct SettingsTheme: Identifiable, Codable {
         Self("merino-light", "Merino Light", 0xffffff, 0x1f2328, [0x24292f, 0xcf222e, 0x116329, 0x9d5c00, 0x0969da, 0x8250df, 0x1b7c83, 0x6e7781]),
         Self("alpine-milk", "Alpine Milk", 0xfafafa, 0x333940, [0x333940, 0xc94f46, 0x4a9256, 0xb28422, 0x3d7cc9, 0x8a5fb0, 0x2e8fa0, 0xd7dade]),
         Self("buttercream-diner", "Buttercream Diner", 0xfbf3dd, 0x4d3f33, [0x4d3f33, 0xc8432f, 0x5c8a3c, 0xac7c14, 0x3f74a8, 0xa2538c, 0x38857a, 0xecdfc2]),
-        Self("coastal-linen", "Coastal Linen", 0xfaf6ee, 0x3d4652, [0x3d4652, 0xc25547, 0x57904d, 0xac8125, 0x3a74ad, 0x91589a, 0x2f8fa6, 0xe3dccb])
+        Self("coastal-linen", "Coastal Linen", 0xfaf6ee, 0x3d4652, [0x3d4652, 0xc25547, 0x57904d, 0xac8125, 0x3a74ad, 0x91589a, 0x2f8fa6, 0xe3dccb]),
+        Self("glacier-mint", "Glacier Mint", 0xeef9f6, 0x234741, [0x284541, 0xa94650, 0x287753, 0x8d661e, 0x276c9d, 0x78659a, 0x247e7f, 0xccdfd9]),
+        Self("ivory-gallery", "Ivory Gallery", 0xfcf7ea, 0x443d31, [0x484237, 0xa34c3e, 0x647247, 0xa17b35, 0x466c86, 0x8b6189, 0x497d77, 0xe0d7c4]),
+        Self("lavender-postcard", "Lavender Postcard", 0xf6effc, 0x483757, [0x493c56, 0xa74663, 0x567347, 0x8f712e, 0x536ab0, 0x8154aa, 0x407c87, 0xded0e6]),
+        Self("newsprint-fog", "Newsprint Fog", 0xf2f1ed, 0x343639, [0x363739, 0xa8504c, 0x516b54, 0x8d713e, 0x4f6e85, 0x776384, 0x4e7778, 0xd3d2cb])
     ]
     static let dark = [
         Self("merino-dark", "Merino Dark", 0x0d1117, 0xe6edf3, [0x484f58, 0xff7b72, 0x3fb950, 0xd29922, 0x58a6ff, 0xbc8cff, 0x39c5cf, 0xb1bac4]),
         Self("abyssal-trench", "Abyssal Trench", 0x06101a, 0xb8cdd9, [0x0e1c29, 0xe26a6a, 0x52c79a, 0xd4b25e, 0x4a90c9, 0x9179c9, 0x3fbdc9, 0x9db4c2]),
         Self("basalt-shore", "Basalt Shore", 0x14181a, 0xc8d3d3, [0x1f2527, 0xdd7a72, 0x7cbfa0, 0xd2b071, 0x729fc0, 0xa68fc0, 0x66c2b5, 0xa9b7b7]),
-        Self("cathode-amber", "Cathode Amber", 0x140f08, 0xf0c88a, [0x241a0e, 0xe8763f, 0xb8a83f, 0xffb642, 0xc98d4f, 0xcf8a62, 0xd4a852, 0xcfa972])
+        Self("cathode-amber", "Cathode Amber", 0x140f08, 0xf0c88a, [0x241a0e, 0xe8763f, 0xb8a83f, 0xffb642, 0xc98d4f, 0xcf8a62, 0xd4a852, 0xcfa972]),
+        Self("charcoal-atelier", "Charcoal Atelier", 0x19191d, 0xe2dce5, [0x37343e, 0xe9818d, 0x9bb987, 0xe5b77b, 0x8cafe0, 0xc09cce, 0x83c4c4, 0xc7c1cd]),
+        Self("cinder-peak", "Cinder Peak", 0x201818, 0xf1d7ce, [0x403033, 0xf28277, 0xa5bb85, 0xe9b975, 0x90aed2, 0xc792b7, 0x83bbaf, 0xd9bdb8]),
+        Self("cobalt-foundry", "Cobalt Foundry", 0x101829, 0xd3e4fb, [0x23364e, 0xf08597, 0x84bd9c, 0xefbe75, 0x7eaef2, 0xb39bea, 0x78c9dc, 0xbdcce3]),
+        Self("ember-hollow", "Ember Hollow", 0x201511, 0xf6d7c1, [0x3a2824, 0xe77a62, 0xb4ba79, 0xefae67, 0x8da7c8, 0xd391b9, 0x86b8af, 0xd7b7a5])
     ]
     static var merinoDarkBackground: NSColor { color(dark[0].background) }
 
@@ -479,6 +487,9 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     @State private var importingTheme = false
+    @State private var creatingTheme = false
+    @State private var newThemeIsDark = false
+    @State private var newThemeName = ""
     @State private var themeImportError: String?
     @AppStorage(WorkspacePreference.lightTheme) private var lightTheme = "merino-light"
     @AppStorage("Workspace.darkUsesExtendedThemePalette") private var darkExtendedPalette = true
@@ -1218,9 +1229,15 @@ struct SpotSettingsView: View {
         case .themes:
             let imported = SettingsTheme.imported(from: importedThemes)
             themeSection("Light Mode", choices: SettingsTheme.light + imported, selection: $lightTheme,
-                         extended: $lightExtendedPalette, active: scheme == .light)
+                         extended: $lightExtendedPalette, dark: false)
             themeSection("Dark Mode", choices: SettingsTheme.dark + imported, selection: $darkTheme,
-                         extended: $darkExtendedPalette, active: scheme == .dark)
+                         extended: $darkExtendedPalette, dark: true)
+                .alert(newThemeIsDark ? "New Dark Theme" : "New Light Theme", isPresented: $creatingTheme) {
+                    TextField("Theme name", text: $newThemeName)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Create", action: createTheme)
+                        .disabled(newThemeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             section("Import Theme") {
                 card {
                     row("Import a JSON terminal theme") {
@@ -1876,8 +1893,8 @@ struct SpotSettingsView: View {
     }
 
     private func themeSection(_ title: String, choices: [SettingsTheme], selection: Binding<String>,
-                              extended: Binding<Bool>, active: Bool) -> some View {
-        section(active ? title + " — Active" : title) {
+                              extended: Binding<Bool>, dark: Bool) -> some View {
+        section((scheme == .dark) == dark ? title + " — Active" : title) {
             card {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 8) {
@@ -1898,9 +1915,45 @@ struct SpotSettingsView: View {
                 }
                 .scrollIndicators(.hidden)
                 rule
-                toggleRow("Use extended theme palette", value: extended)
+                toggleRow("Use extended theme palette", value: extended, controlSize: .mini)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                newThemeIsDark = dark
+                newThemeName = ""
+                themeImportError = nil
+                creatingTheme = true
+            } label: {
+                Label("New", systemImage: "plus.circle")
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(dark ? "New Dark Theme" : "New Light Theme")
+            .padding(.trailing, 10)
+        }
+    }
+
+    private func createTheme() {
+        let name = newThemeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let builtIn = newThemeIsDark ? SettingsTheme.dark : SettingsTheme.light
+        let selected = newThemeIsDark ? darkTheme : lightTheme
+        let source = (builtIn + SettingsTheme.imported(from: importedThemes)).first { $0.id == selected } ?? builtIn[0]
+        do {
+            try saveTheme(SettingsTheme(UUID().uuidString, name, source.background, source.foreground, source.palette),
+                          dark: newThemeIsDark)
+        } catch {
+            themeImportError = error.localizedDescription
+        }
+    }
+
+    private func saveTheme(_ theme: SettingsTheme, dark: Bool) throws {
+        importedThemes = try JSONEncoder().encode(SettingsTheme.imported(from: importedThemes) + [theme])
+        if dark { darkTheme = theme.id }
+        else { lightTheme = theme.id }
+        themeImportError = nil
     }
 
     private func importTheme(_ result: Result<URL, Error>) {
@@ -1912,11 +1965,7 @@ struct SpotSettingsView: View {
             defer { try? handle.close() }
             let data = try handle.read(upToCount: 65_537) ?? Data()
             guard data.count <= 65_536 else { throw SpotError.message("Theme files must be at most 64 KB.") }
-            let theme = try SettingsTheme.importing(data)
-            importedThemes = try JSONEncoder().encode(SettingsTheme.imported(from: importedThemes) + [theme])
-            if scheme == .dark { darkTheme = theme.id }
-            else { lightTheme = theme.id }
-            themeImportError = nil
+            try saveTheme(SettingsTheme.importing(data), dark: scheme == .dark)
         } catch {
             themeImportError = error.localizedDescription
         }
@@ -1947,10 +1996,10 @@ struct SpotSettingsView: View {
                             }
                     }
                     .padding(.horizontal, 5)
-                    HStack(spacing: -1) {
+                    HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
-                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 13, height: 13)
-                                .overlay { Circle().strokeBorder(Color(nsColor: SettingsTheme.color(theme.background)), lineWidth: 1) }
+                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
+                                .overlay { Circle().strokeBorder(background, lineWidth: 1) }
                         }
                     }
                 }
@@ -1960,9 +2009,8 @@ struct SpotSettingsView: View {
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    RoundedRectangle(cornerRadius: 15)
+                    RoundedRectangle(cornerRadius: 12)
                         .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
-                        .padding(-4)
                 }
                 Text(theme.name).font(.caption)
                     .foregroundStyle(selected ? .primary : .secondary)
