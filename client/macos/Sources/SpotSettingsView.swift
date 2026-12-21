@@ -1213,9 +1213,20 @@ struct SpotSettingsView: View {
                     row("Terminal font") {
                         Text(TerminalFontOptions(fontName: terminalFontName).font(size: fontSize).familyName ?? "")
                             .monospaced()
+                        Menu("Choose…") {
+                            ForEach(NSFontManager.shared.availableFontFamilies, id: \.self) { family in
+                                Button(family) {
+                                    if let face = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: fontSize) {
+                                        terminalFontName = face.fontName
+                                    }
+                                }
+                            }
+                        }
+                        .menuIndicator(.hidden)
+                        .buttonBorderShape(.capsule)
                     }
                     rule
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: 10) {
                         typographyControl("Font style") {
                             Picker("Font style", selection: $baseItalic) {
                                 Text("Regular").tag(false)
@@ -1223,23 +1234,30 @@ struct SpotSettingsView: View {
                             }
                             .labelsHidden()
                         }
+                        Divider()
                         typographyControl("Font size") {
-                            Stepper("\(Int(fontSize)) pt", value: $fontSize, in: 7...32)
-                                .accessibilityLabel("Font size")
+                            typographyNumber("Font size", value: Binding(
+                                get: { Int(fontSize) }, set: { fontSize = Double($0) }
+                            ), range: 7...32, symbol: "textformat.size", unit: "pt")
                         }
+                        Divider()
                         typographyControl("Weight") {
                             Picker("Font weight", selection: $fontWeight) {
                                 ForEach(TerminalFontWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                             }
                             .labelsHidden()
                         }
+                        Divider()
                         typographyControl("Line height") {
-                            Stepper("\(Int(lineHeight))%", value: $lineHeight, in: 100...175, step: 5)
-                                .accessibilityLabel("Line height adjustment in percent")
+                            typographyNumber("Line height adjustment in percent", value: Binding(
+                                get: { Int(lineHeight) - 100 }, set: { lineHeight = Double($0 + 100) }
+                            ), range: 0...75, step: 5, symbol: "line.3.horizontal", unit: "%")
                         }
                     }
-                    .padding(.vertical, 8)
-                    terminalPreview
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+                    .padding(.bottom, 8)
+                    terminalSample
                         .padding(.bottom, 6)
                 }
                 card { settingsLink("Advanced font settings", to: .advancedFont) }
@@ -1884,31 +1902,38 @@ struct SpotSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var terminalPreview: some View { terminalSample(advanced: false) }
+    private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
+                                  step: Int = 1, symbol: String, unit: String) -> some View {
+        let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
+        return HStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField(title, value: bounded, format: .number)
+                    .labelsHidden().textFieldStyle(.plain).frame(width: 26)
+                Stepper(title, value: bounded, in: range, step: step)
+                    .labelsHidden().controlSize(.small)
+            }
+            .padding(.leading, 6)
+            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+            Text(unit).foregroundStyle(.secondary)
+        }
+    }
 
-    private func terminalSample(advanced: Bool) -> some View {
+    private var terminalSample: some View {
         let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
         let font = options.font(size: fontSize)
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            if advanced {
-                Text("~/spot").foregroundColor(.blue) + Text(" ❯ ") + Text("main").foregroundColor(.purple)
-                    + Text(" $ swift build && swift test")
-                Text("main.swift:4: ") + Text("warning:").foregroundColor(.orange)
-                    + Text(" 'run() -> Bool' is deprecated")
-                Text("Build complete!").foregroundColor(.green) + Text(" (1.24 sec)").italic().foregroundColor(.secondary)
-            } else {
-                Text("~/spot ❯ main $ swift build && swift test")
-                Text("main.swift:4: warning: result is unused").foregroundStyle(.orange)
-                Text("Build complete!").foregroundStyle(.green)
-            }
+            Text("~/spot").foregroundColor(.blue) + Text(" ❯ ") + Text("main").foregroundColor(.purple)
+                + Text(" $ swift build && swift test")
+            Text("main.swift:4: ") + Text("warning:").foregroundColor(.orange)
+                + Text(" 'run() -> Bool' is deprecated")
+            Text("Build complete!").foregroundColor(.green) + Text(" (1.24 sec)").italic().foregroundColor(.secondary)
         }
         .font(Font(font))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8).background(sidebarColor, in: RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            if advanced { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.09)) }
-        }
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.09)) }
     }
 
     private var cursorPreview: some View {
@@ -1935,7 +1960,7 @@ struct SpotSettingsView: View {
         )
         return VStack(spacing: 10) {
             card {
-                terminalSample(advanced: true).padding(.top, 6)
+                terminalSample.padding(.top, 6)
                 row("Character spacing") {
                     HStack(spacing: 4) {
                         TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
