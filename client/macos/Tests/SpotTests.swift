@@ -90,10 +90,16 @@ final class SpotTests: XCTestCase {
             XCTAssertEqual(style.effective(reduceMotion: false), style)
             XCTAssertEqual(style.effective(reduceMotion: true), .off)
             XCTAssertNil(style.effective(reduceMotion: true).sidebarAnimation)
+            XCTAssertNil(style.effective(reduceMotion: true).noticeEntryAnimation)
+            XCTAssertEqual(style.effective(reduceMotion: true).settingsWindowAnimation, .none)
         }
         XCTAssertNotNil(WorkspaceAnimationStyle.snappy.sidebarAnimation)
         XCTAssertNotNil(WorkspaceAnimationStyle.natural.sidebarAnimation)
         XCTAssertNil(WorkspaceAnimationStyle.off.sidebarAnimation)
+        XCTAssertNotNil(WorkspaceAnimationStyle.snappy.noticeEntryAnimation)
+        XCTAssertNotNil(WorkspaceAnimationStyle.natural.noticeEntryAnimation)
+        XCTAssertNil(WorkspaceAnimationStyle.off.noticeEntryAnimation)
+        XCTAssertEqual(WorkspaceAnimationStyle.snappy.settingsWindowAnimation, .default)
     }
 
     @MainActor

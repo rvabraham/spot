@@ -149,36 +149,42 @@ struct WorkspaceView: View {
             }
         }
         .overlay(alignment: noticePosition.alignment) {
-            if let notice = workspace.terminalNotice {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if notice.actionTitle == nil {
-                            Button(action: notice.open) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(notice.title).font(.headline)
-                                    Text(notice.body).font(.caption).foregroundStyle(.secondary)
+            ZStack {
+                if let notice = workspace.terminalNotice {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if notice.actionTitle == nil {
+                                Button(action: notice.open) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(notice.title).font(.headline)
+                                        Text(notice.body).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .buttonStyle(.plain)
+                            } else {
+                                Text(notice.title).font(.headline)
+                                Text(notice.body).font(.caption).foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
-                        } else {
-                            Text(notice.title).font(.headline)
-                            Text(notice.body).font(.caption).foregroundStyle(.secondary)
                         }
+                        if let actionTitle = notice.actionTitle {
+                            Button(actionTitle, action: notice.open)
+                        }
+                        Button("Dismiss", systemImage: "xmark") { workspace.terminalNotice = nil }
+                            .labelStyle(.iconOnly).buttonStyle(.plain)
                     }
-                    if let actionTitle = notice.actionTitle {
-                        Button(actionTitle, action: notice.open)
-                    }
-                    Button("Dismiss", systemImage: "xmark") { workspace.terminalNotice = nil }
-                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                    .padding(12)
+                    .frame(width: 318)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 12)
+                    .padding(.top, noticePosition.isTop ? 48 : 0)
+                    .padding(.bottom, noticePosition.isTop ? 0 : 12)
+                    .id(notice.id)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
                 }
-                .padding(12)
-                .frame(width: 318)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 12)
-                .padding(.top, noticePosition.isTop ? 48 : 0)
-                .padding(.bottom, noticePosition.isTop ? 0 : 12)
             }
+            .animation(workspace.terminalNotice == nil ? nil : animationStyle.effective(reduceMotion: reduceMotion).noticeEntryAnimation,
+                       value: workspace.terminalNotice?.id)
         }
         .background {
             SessionPickerPresenter(workspace: workspace, isPresented: workspace.sessionPicker)
@@ -959,6 +965,7 @@ private struct SessionPickerPresenter: NSViewRepresentable {
             panel.hasShadow = true
             panel.hidesOnDeactivate = true
             panel.isReleasedWhenClosed = false
+            panel.animationBehavior = .none
             panel.appearance = window.effectiveAppearance
             panel.contentView = NSHostingView(rootView: SessionPickerView(workspace: workspace))
             window.addChildWindow(panel, ordered: .above)

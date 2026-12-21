@@ -132,6 +132,7 @@ final class QuickTerminal: NSObject, ObservableObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.level = .floating
+        panel.animationBehavior = .none
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self

@@ -122,11 +122,14 @@ struct AboutWindowAnchor: NSViewRepresentable {
 
 private struct SettingsWindowTitle: NSViewRepresentable {
     let destination: SettingsDestination
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
 
     func makeNSView(context: Context) -> SettingsWindowTitleView { SettingsWindowTitleView() }
 
     func updateNSView(_ view: SettingsWindowTitleView, context: Context) {
         view.destination = destination
+        view.animationBehavior = animationStyle.effective(reduceMotion: reduceMotion).settingsWindowAnimation
     }
 }
 
@@ -134,14 +137,22 @@ final class SettingsWindowTitleView: NSView {
     var destination = SettingsDestination.general {
         didSet { updateTitle() }
     }
+    var animationBehavior = NSWindow.AnimationBehavior.default {
+        didSet { updateWindow() }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        updateTitle()
+        updateWindow()
     }
 
     private func updateTitle() {
         window?.title = "Settings - \(destination.rawValue)"
+    }
+
+    private func updateWindow() {
+        updateTitle()
+        window?.animationBehavior = animationBehavior
     }
 }
 
@@ -284,6 +295,14 @@ enum WorkspaceAnimationStyle: String, CaseIterable {
         case .natural: .interpolatingSpring(mass: 1, stiffness: 340, damping: 31.346)
         case .off: nil
         }
+    }
+
+    var noticeEntryAnimation: Animation? {
+        self == .off ? nil : .linear(duration: 0.1 / 0.9)
+    }
+
+    var settingsWindowAnimation: NSWindow.AnimationBehavior {
+        self == .off ? .none : .default
     }
 }
 
