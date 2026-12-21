@@ -372,6 +372,7 @@ struct RemoteHostEditor: View {
                     .foregroundStyle(footnote == nil ? footnoteColor : .red)
                     .lineLimit(rejection == nil ? nil : 1)
                     .padding(.leading, 10)
+                    .offset(x: footnote == nil ? -1 : 0, y: footnote == nil ? -1 : 0)
             }
             .padding([.horizontal, .top], 20)
             .padding(.bottom, 18)
