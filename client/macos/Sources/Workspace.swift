@@ -1067,9 +1067,21 @@ final class Workspace: ObservableObject {
         send("session.focus_block", ["block_id": id])
     }
 
-    func cycleTab(_ delta: Int) {
-        guard let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
-        select(tabs[(index + delta + tabs.count) % tabs.count].id)
+    func cycleTab(_ delta: Int, acrossSessions: Bool) {
+        guard !modifying, let index = tabs.firstIndex(where: { $0.id == selection }) else { return }
+        let target = index + delta
+        if acrossSessions, !tabs.indices.contains(target), sessions.count > 1,
+           let current = sessions.firstIndex(where: { $0.id == currentSession }) {
+            let adjacent = sessions[(current + delta + sessions.count) % sessions.count].id
+            modifying = true
+            update(taking: { try $0.attach(adjacent) }, finish: { [weak self] opened in
+                guard let self else { return }
+                self.show(opened)
+                if let edge = delta < 0 ? opened.tabs.last : opened.tabs.first { self.select(edge.id) }
+            })
+        } else {
+            select(tabs[(target + tabs.count) % tabs.count].id)
+        }
     }
 
     func cyclePane(_ delta: Int) {

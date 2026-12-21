@@ -374,8 +374,10 @@ extension Workspace {
         case "client.tab.close_others": closeOtherTabs()
         case "pane.close", "client.close": closePane()
         case "pane.close_others": closeOtherPanes()
-        case "client.tab.next": cycleTab(1)
-        case "client.tab.previous": cycleTab(-1)
+        case "client.tab.next", "client.tab.previous":
+            let placement = preferences.string(forKey: WorkspacePreference.toolbarPlacement)
+                .flatMap(WorkspaceToolbarPlacement.init(rawValue:))
+            cycleTab(action == "client.tab.next" ? 1 : -1, acrossSessions: placement == .left || placement == .right)
         case "client.tab.move.backward": moveTab(-1)
         case "client.tab.move.forward": moveTab(1)
         case "pane.split.right": split(.right)

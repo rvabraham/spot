@@ -972,7 +972,16 @@ final class SpotTests: XCTestCase {
         waitFor { workspace.sessions.first?.id == other }
         workspace.newTab(in: other)
         waitFor { workspace.currentSession == other && workspace.tabs.count == 2 }
+        let lastOtherTab = try XCTUnwrap(workspace.tabs.last?.id)
         workspace.switchSession(first)
+        waitFor { workspace.currentSession == first }
+        defaults.set(WorkspaceToolbarPlacement.above.rawValue, forKey: WorkspacePreference.toolbarPlacement)
+        XCTAssertTrue(workspace.perform("client.tab.previous", preferences: defaults))
+        XCTAssertEqual(workspace.currentSession, first)
+        defaults.set(WorkspaceToolbarPlacement.left.rawValue, forKey: WorkspacePreference.toolbarPlacement)
+        XCTAssertTrue(workspace.perform("client.tab.previous", preferences: defaults))
+        waitFor { workspace.currentSession == other && workspace.selection == lastOtherTab }
+        XCTAssertTrue(workspace.perform("client.tab.next", preferences: defaults))
         waitFor { workspace.currentSession == first }
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         XCTAssertTrue(workspace.perform("session.collapse"))

@@ -264,6 +264,10 @@ struct SpotApp: App {
                 menuAction("Reveal Toolbar", "client.toolbar.reveal", shortcut: "alt+cmd+t")
                 menuAction("Reveal Pane Header", "client.pane_header.reveal", shortcut: "alt+cmd+shift+t")
             }
+            CommandGroup(after: .windowArrangement) {
+                menuAction("Show Previous Tab", "client.tab.previous", shortcut: "cmd+shift+[")
+                menuAction("Show Next Tab", "client.tab.next", shortcut: "cmd+shift+]")
+            }
         }
 
         WindowGroup("Spot", id: "additional-workspace", for: UUID.self) { id in
