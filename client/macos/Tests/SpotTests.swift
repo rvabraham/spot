@@ -145,6 +145,29 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testPaneStylePickerUsesNativeSegmentWidths() throws {
+        var selection = ""
+        let binding = Binding(get: { selection }, set: { selection = $0 })
+        let host = NSHostingView(rootView: SettingsPaneStylePicker(title: "Pane style", comfortableValue: "",
+                                                                    selection: binding))
+        host.frame = NSRect(x: 0, y: 0, width: 240, height: 40)
+        host.layoutSubtreeIfNeeded()
+        func findControl(_ view: NSView) -> NSSegmentedControl? {
+            (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap(findControl).first
+        }
+        let control = try XCTUnwrap(findControl(host))
+        XCTAssertEqual(control.width(forSegment: 0), 116)
+        XCTAssertEqual(control.width(forSegment: 1), 95)
+        XCTAssertEqual(control.selectedSegment, 0)
+        control.selectedSegment = 1
+        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        XCTAssertEqual(selection, "compact")
+        control.selectedSegment = 0
+        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        XCTAssertEqual(selection, "")
+    }
+
+    @MainActor
     func testSettingsWindowTitleFollowsDestination() {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
                               styleMask: .titled, backing: .buffered, defer: true)
