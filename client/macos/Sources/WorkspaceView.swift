@@ -14,6 +14,7 @@ struct WorkspaceView: View {
     @State private var sessionDropTarget: String?
     @FocusState private var tabRenameFocused: Bool
     @FocusState private var sidebarFilterFocused: Bool
+    @FocusState private var sessionRenameFocused: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
@@ -81,6 +82,9 @@ struct WorkspaceView: View {
         }
         .overlay(alignment: .top) {
             if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 44) }
+            if workspace.rename?.isSession == true {
+                sessionRenameEditor.padding(.top, 44)
+            }
             if let challenge = workspace.sshChallenge, !workspace.palette {
                 if workspace.sshChallengeNotice {
                     HStack {
@@ -214,8 +218,8 @@ struct WorkspaceView: View {
             }
         }
         .alert(workspace.rename?.target.title ?? "", isPresented: Binding(
-            get: { workspace.rename?.inline == false },
-            set: { if !$0, workspace.rename?.inline == false { workspace.rename = nil } }
+            get: { workspace.rename?.inline == false && workspace.rename?.isSession == false },
+            set: { if !$0, workspace.rename?.inline == false, workspace.rename?.isSession == false { workspace.rename = nil } }
         )) {
             TextField("Name", text: Binding(
                 get: { workspace.rename?.label ?? "" },
@@ -244,6 +248,10 @@ struct WorkspaceView: View {
                 keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                     guard let window = workspace.window, event.window === window else { return event }
                     (window.firstResponder as? PlatformRenderView)?.resetCursorBlink()
+                    if workspace.rename?.isSession == true {
+                        if event.keyCode == 53 { workspace.rename = nil; return nil }
+                        return event
+                    }
                     if workspace.sessionPicker, event.keyCode == 53 {
                         workspace.sessionPicker = false
                         return nil
@@ -272,6 +280,34 @@ struct WorkspaceView: View {
         workspace.activity.filter {
             (workspace.activityPane == nil || $0.block == workspace.activityPane) && (showsIdle || $0.state != "idle")
         }
+    }
+
+    private var sessionRenameEditor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Rename Session", text: Binding(
+                get: { workspace.rename?.label ?? "" },
+                set: { workspace.rename?.label = $0 }
+            ))
+            .textFieldStyle(.plain)
+            .focused($sessionRenameFocused)
+            .onSubmit {
+                if workspace.rename?.sessionResultTitle != nil { workspace.submitRename() }
+            }
+            .padding(7)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            if let title = workspace.rename?.sessionResultTitle {
+                Button(action: { workspace.submitRename() }) {
+                    Text(title).frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                }
+                .buttonStyle(.plain)
+                .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(7)
+        .frame(width: 330)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 8)
+        .onAppear { sessionRenameFocused = true }
     }
 
     private var workspaceBody: some View {
@@ -353,7 +389,7 @@ struct WorkspaceView: View {
             .padding(.horizontal, 9)
             .contextMenu {
                 Button("Rename Session…", systemImage: "pencil") {
-                    workspace.rename = .init(target: .session(session.id), label: session.label)
+                    workspace.renameSession(session)
                 }
                 .disabled(!active)
                 Button(collapsed ? "Expand Session" : "Collapse Session") {

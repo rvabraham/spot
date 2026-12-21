@@ -318,7 +318,7 @@ extension Workspace {
         case "session.refresh": refreshSessions()
         case "session.rename":
             if let id = currentSession {
-                rename = .init(target: .session(id), label: sessions.first { $0.id == id }?.label ?? "")
+                renameSession(sessions.first { $0.id == id } ?? WorkspaceSession(id: id, label: ""))
             }
         case "client.tab.rename":
             if let tab { rename = .init(target: .tab(tab.id), label: tab.label) }

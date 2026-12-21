@@ -184,6 +184,17 @@ struct WorkspaceRename {
     var label: String
     var inline = false
 
+    var sessionResultTitle: String? {
+        guard case .session = target else { return nil }
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : "Rename to \(name)"
+    }
+
+    var isSession: Bool {
+        if case .session = target { return true }
+        return false
+    }
+
     func editsTab(_ id: String) -> Bool {
         guard case .tab(let targetID) = target else { return false }
         return targetID == id

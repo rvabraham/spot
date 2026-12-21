@@ -2088,6 +2088,12 @@ final class SpotTests: XCTestCase {
             XCTAssertTrue(workspace.perform(action))
             XCTAssertEqual(workspace.rename?.label, original)
             workspace.rename?.label = label
+            if action == "session.rename" {
+                XCTAssertEqual(workspace.rename?.sessionResultTitle, "Rename to Build session")
+                workspace.rename?.label.insert("X", at: label.index(after: label.startIndex))
+                XCTAssertEqual(workspace.rename?.sessionResultTitle, "Rename to BXuild session")
+                workspace.rename?.label = label
+            }
             workspace.submitRename()
             switch action {
             case "session.rename": waitFor { workspace.sessions.first { $0.id == session }?.label == label }
