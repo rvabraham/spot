@@ -161,6 +161,23 @@ printf 'input:%s\n' "$invite"
 	}
 }
 
+func TestPairConnectionTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	endpoint := "unix://" + path
+	var stderr bytes.Buffer
+	app := App{IO: IO{Stderr: &stderr}}
+	err = app.Run(t.Context(), "spot", []string{"-S", endpoint, "--timeout=100ms", "--color=never", "pair", "list"})
+	want := "Error: connecting to Spot server " + endpoint + " timed out after 100ms; increase --timeout: context deadline exceeded\n"
+	if ExitStatus(err) != 4 || stderr.String() != want {
+		t.Fatalf("timeout: %q (exit %d)", stderr.String(), ExitStatus(err))
+	}
+}
+
 func TestHomeSetShowUnset(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	srv := httptest.NewServer(control.Control{

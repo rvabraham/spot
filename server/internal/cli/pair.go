@@ -133,7 +133,29 @@ func (t *endpoint) pairCall(cmd *cobra.Command, operation string, input any) (js
 	if err != nil {
 		return nil, err
 	}
-	return t.callAPIMethod(cmd, "", "server.pairing."+operation, payload)
+	return t.pairControlCall(cmd.Context(), "server.pairing."+operation, payload)
+}
+
+func (t *endpoint) pairControlCall(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, error) {
+	request, cancel := context.WithTimeout(ctx, t.timeout)
+	defer cancel()
+	client, err := t.openControl(request)
+	if err != nil {
+		if errors.Is(request.Err(), context.DeadlineExceeded) {
+			connection := "connecting to Spot server " + t.serverEndpoint()
+			return nil, withExitStatus(4, timeoutError(connection, t.timeout, request.Err()))
+		}
+		if method == "server.status" && missingServerSocket(err) {
+			return nil, t.statusUserUnitError(err)
+		}
+		return nil, classifyRequestError(err)
+	}
+	defer client.Close()
+	raw, err := client.CallAttached(request, "", method, payload)
+	if err != nil && errors.Is(request.Err(), context.DeadlineExceeded) {
+		return nil, timeoutError(method, t.timeout, err)
+	}
+	return raw, classifyRequestError(err)
 }
 
 func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool) (err error) {
@@ -223,7 +245,7 @@ func pairingApprovalPrompt(request server.ServerPairingRequest) string {
 }
 
 func (t *endpoint) pairStatus(cmd *cobra.Command) (server.ServerPairingStatus, error) {
-	raw, err := t.readServerStatus(cmd)
+	raw, err := t.pairControlCall(cmd.Context(), "server.status", nil)
 	var response server.ServerPairingCloseOutput
 	if err == nil {
 		err = json.Unmarshal(raw, &response)
