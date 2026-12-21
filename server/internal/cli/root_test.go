@@ -1990,9 +1990,13 @@ func TestNewSessionCommandOverFixture(t *testing.T) {
 		var got struct {
 			Cwd     string
 			Command []string
+			Login   bool
 		}
 		if err := json.Unmarshal(data, &got); err != nil || got.Cwd != "/fixture" || strings.Join(got.Command, " ") != "echo --flag" {
 			t.Fatal(string(data), err)
+		}
+		if !got.Login {
+			t.Fatal("explicit command did not request a login shell")
 		}
 	default:
 		t.Fatal("fixture creator was not called")
