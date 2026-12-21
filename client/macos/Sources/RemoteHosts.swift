@@ -137,11 +137,11 @@ struct RemoteHostEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 20) {
+            HStack(spacing: 18) {
                 Image(systemName: "globe").font(.system(size: 26)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .bold))
-                    Text("Spot saves the SSH address on this Mac.")
+                    Text("Save an SSH address to connect from this Mac.")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 }
             }
@@ -154,11 +154,13 @@ struct RemoteHostEditor: View {
                 VStack(spacing: 0) {
                     field("URL") {
                         TextField("Host URL", text: $draft.address, prompt: Text("ssh://you@studio.local"))
+                            .textFieldStyle(.roundedBorder)
                             .focused($urlFocused)
                     }
                     Divider()
                     field("Name") {
                         TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
+                            .textFieldStyle(.roundedBorder)
                     }
                     Divider()
                     field("Icon") {
@@ -178,7 +180,7 @@ struct RemoteHostEditor: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
-                    .buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+                    .buttonStyle(.bordered).tint(.accentColor).keyboardShortcut(.cancelAction)
                 Button(draft.isNew ? "Add" : "Save") {
                     do {
                         try save(draft)
