@@ -1,0 +1,254 @@
+// ssh-fixture is a loopback-only SSH server for remote-pane integration tests.
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+type options struct {
+	User          string
+	Password      string
+	AuthorizedKey string
+	UnixTarget    string
+	TCPPort       uint16
+}
+
+type endpoint struct {
+	Address     string `json:"address"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	var opts options
+	if err := json.NewDecoder(os.Stdin).Decode(&opts); err != nil {
+		return errors.New("invalid fixture configuration on standard input")
+	}
+	home, err := os.MkdirTemp("", "spot-ssh-fixture-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return serve(ctx, home, opts, func(addr endpoint) error { return json.NewEncoder(os.Stdout).Encode(addr) })
+}
+
+func serve(ctx context.Context, home string, opts options, ready func(endpoint) error) error {
+	if opts.User == "" || opts.Password == "" || (opts.UnixTarget != "" && !filepath.IsAbs(opts.UnixTarget)) {
+		return errors.New("fixture requires a user, a disposable password, and an absolute Unix target if set")
+	}
+	var authorized ssh.PublicKey
+	if opts.AuthorizedKey != "" {
+		key, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(opts.AuthorizedKey))
+		if err != nil || len(rest) != 0 {
+			return errors.New("invalid fixture public key")
+		}
+		authorized = key
+	}
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	host, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		return err
+	}
+	denied := errors.New("fixture authentication rejected")
+	config := &ssh.ServerConfig{
+		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			if meta.User() == opts.User && subtle.ConstantTimeCompare(password, []byte(opts.Password)) == 1 {
+				return nil, nil
+			}
+			return nil, denied
+		},
+		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if meta.User() == opts.User && authorized != nil && subtle.ConstantTimeCompare(key.Marshal(), authorized.Marshal()) == 1 {
+				return nil, nil
+			}
+			return nil, denied
+		},
+	}
+	config.AddHostKey(host)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stop()
+	if err := ready(endpoint{listener.Addr().String(), ssh.FingerprintSHA256(host.PublicKey())}); err != nil {
+		return err
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		go serveConnection(ctx, conn, config, home, opts)
+	}
+}
+
+func serveConnection(ctx context.Context, conn net.Conn, config *ssh.ServerConfig, home string, opts options) {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	server, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	_ = conn.SetDeadline(time.Time{})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer server.Close()
+	go ssh.DiscardRequests(requests)
+	for ch := range channels {
+		switch ch.ChannelType() {
+		case "session":
+			go session(ctx, ch, home)
+		case "direct-streamlocal@openssh.com", "direct-tcpip":
+			go forward(ctx, ch, opts)
+		default:
+			_ = ch.Reject(ssh.UnknownChannelType, "unsupported fixture channel")
+		}
+	}
+}
+
+func session(ctx context.Context, incoming ssh.NewChannel, home string) {
+	ch, requests, err := incoming.Accept()
+	if err != nil {
+		return
+	}
+	defer ch.Close()
+	for request := range requests {
+		var args []string
+		switch request.Type {
+		case "shell":
+			if len(request.Payload) != 0 {
+				_ = request.Reply(false, nil)
+				continue
+			}
+		case "exec":
+			var payload struct{ Command string }
+			if ssh.Unmarshal(request.Payload, &payload) != nil {
+				_ = request.Reply(false, nil)
+				continue
+			}
+			args = []string{"-c", payload.Command}
+		default:
+			_ = request.Reply(false, nil)
+			continue
+		}
+		cmd := exec.CommandContext(ctx, "/bin/sh", args...)
+		cmd.Dir = home
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		input, writer, err := os.Pipe()
+		if err != nil {
+			_ = request.Reply(false, nil)
+			return
+		}
+		defer writer.Close()
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = input, ch, ch.Stderr()
+		err = cmd.Start()
+		_ = input.Close()
+		_ = request.Reply(err == nil, nil)
+		if err != nil {
+			return
+		}
+		go func() {
+			_, _ = io.Copy(writer, ch)
+			_ = writer.Close()
+		}()
+		go ssh.DiscardRequests(requests)
+		status := uint32(0)
+		if err := cmd.Wait(); err != nil {
+			status = 255
+			if exit := cmd.ProcessState.ExitCode(); exit >= 0 {
+				status = uint32(exit)
+			}
+		}
+		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+		return
+	}
+}
+
+func forward(ctx context.Context, incoming ssh.NewChannel, opts options) {
+	var network, address string
+	if incoming.ChannelType() == "direct-streamlocal@openssh.com" {
+		var payload struct {
+			Path, Reserved string
+			Port           uint32
+		}
+		if ssh.Unmarshal(incoming.ExtraData(), &payload) == nil && opts.UnixTarget != "" && payload.Path == opts.UnixTarget {
+			network, address = "unix", opts.UnixTarget
+		}
+	} else {
+		var payload struct {
+			Host       string
+			Port       uint32
+			OriginHost string
+			OriginPort uint32
+		}
+		if ssh.Unmarshal(incoming.ExtraData(), &payload) == nil && opts.TCPPort != 0 &&
+			payload.Host == "127.0.0.1" && payload.Port == uint32(opts.TCPPort) {
+			network, address = "tcp4", net.JoinHostPort(payload.Host, strconv.Itoa(int(opts.TCPPort)))
+		}
+	}
+	if network == "" {
+		_ = incoming.Reject(ssh.Prohibited, "fixture forwarding destination not allowed")
+		return
+	}
+	target, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, address)
+	if err != nil {
+		_ = incoming.Reject(ssh.ConnectionFailed, "fixture forwarding destination unavailable")
+		return
+	}
+	defer target.Close()
+	stop := context.AfterFunc(ctx, func() { target.Close() })
+	defer stop()
+	ch, requests, err := incoming.Accept()
+	if err != nil {
+		return
+	}
+	defer ch.Close()
+	go ssh.DiscardRequests(requests)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(target, ch)
+		_ = target.(interface{ CloseWrite() error }).CloseWrite()
+	}()
+	_, _ = io.Copy(ch, target)
+	_ = ch.CloseWrite()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}

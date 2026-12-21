@@ -1,0 +1,139 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+func TestFixture(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcp := echoListener(t, "tcp4", "127.0.0.1:0")
+	unix := echoListener(t, "unix", filepath.Join(t.TempDir(), "target.sock"))
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan endpoint, 1)
+	stopped := make(chan error, 1)
+	home := t.TempDir()
+	go func() {
+		stopped <- serve(ctx, home, options{
+			User: "fixture", Password: "fixture-only", AuthorizedKey: string(ssh.MarshalAuthorizedKey(key.PublicKey())),
+			TCPPort: uint16(tcp.Addr().(*net.TCPAddr).Port), UnixTarget: unix.Addr().String(),
+		}, func(ep endpoint) error { ready <- ep; return nil })
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-stopped; err != nil {
+			t.Error(err)
+		}
+	})
+	var ep endpoint
+	select {
+	case ep = <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fixture never reported listener readiness")
+	}
+	dial := func(auth ssh.AuthMethod, trust ssh.HostKeyCallback) (*ssh.Client, error) {
+		return ssh.Dial("tcp", ep.Address, &ssh.ClientConfig{
+			User: "fixture", Auth: []ssh.AuthMethod{auth}, HostKeyCallback: trust, Timeout: 5 * time.Second,
+		})
+	}
+	untrusted := errors.New("untrusted host key")
+	if _, err := dial(ssh.Password("fixture-only"), func(string, net.Addr, ssh.PublicKey) error { return untrusted }); !errors.Is(err, untrusted) {
+		t.Fatalf("unknown host: %v", err)
+	}
+	trust := func(_ string, _ net.Addr, presented ssh.PublicKey) error {
+		if ssh.FingerprintSHA256(presented) != ep.Fingerprint {
+			return untrusted
+		}
+		return nil
+	}
+	if _, err := dial(ssh.Password("wrong"), trust); err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
+		t.Fatalf("wrong password: %v", err)
+	}
+	client, err := dial(ssh.Password("fixture-only"), trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	exec, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Output("printf '%s' \"$HOME\""); err != nil || string(out) != home {
+		t.Fatalf("exec: %q, %v", out, err)
+	}
+	shell, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	shell.Stdin, shell.Stdout = strings.NewReader("printf 'shell-stream'\nexit\n"), &output
+	if err := shell.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Wait(); err != nil || output.String() != "shell-stream" {
+		t.Fatalf("shell: %q, %v", output.String(), err)
+	}
+	keyClient, err := dial(ssh.PublicKeys(key), trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keyClient.Close()
+	for _, listener := range []net.Listener{tcp, unix} {
+		addr := listener.Addr()
+		conn, err := keyClient.Dial(addr.Network(), addr.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, "forward"); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, len("forward"))
+		if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "forward" {
+			t.Fatalf("%s: %q, %v", addr.Network(), buf, err)
+		}
+		_ = conn.Close()
+	}
+	if conn, err := keyClient.Dial("tcp", ep.Address); err == nil {
+		_ = conn.Close()
+		t.Fatal("fixture allowed an unconfigured target")
+	}
+}
+
+func echoListener(t *testing.T, network string, addr string) net.Listener {
+	t.Helper()
+	listener, err := net.Listen(network, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}()
+		}
+	}()
+	return listener
+}
