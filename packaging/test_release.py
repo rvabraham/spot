@@ -1,0 +1,77 @@
+import base64
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from appcast import SPARKLE, appcast, verify
+from build import index
+from manifests import manifests
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_installer_selects_versions_and_checks_hash(self):
+        script = Path(__file__).with_name("install.sh").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            curl = root / "bin/curl"
+            curl.write_text('#!/bin/sh\ncp "$MIRROR/${6#https://mirror.test/}" "$5"\n')
+            curl.chmod(stat.S_IRWXU)
+            uname = root / "bin/uname"
+            uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
+            uname.chmod(stat.S_IRWXU)
+            binary = root / "spot"
+            home = root / "home"
+            env = {**os.environ, "PATH": f"{root / 'bin'}:{os.defpath}", "MIRROR": str(root),
+                   "HOME": str(home), "SPOT_RELEASE_KEYRING": ""}
+            for version, channel in (("1.0.0", "stable"), ("1.1.0-preview.1", "preview")):
+                release, pointer = root / f"v{version}", root / f"channel-{channel}"
+                release.mkdir()
+                pointer.mkdir()
+                (pointer / "version.txt").write_text(version + "\n")
+                asset = release / "spot-linux-amd64.tar.gz"
+                binary.write_text(f"#!/bin/sh\necho {version}\n")
+                with tarfile.open(asset, "w:gz") as archive:
+                    archive.add(binary, arcname="spot")
+                index(SimpleNamespace(version=version, output=release, base="https://mirror.test"))
+                manifests(json.loads((release / "release.json").read_text()), release)
+                self.assertIn(hashlib.sha256(asset.read_bytes()).hexdigest(), (release / "Formula/spot.rb").read_text())
+            command = ["sh", script, "--user", "--release-base", "https://mirror.test"]
+            installed = home / ".local/bin/spot"
+            for channel, version in (("stable", "1.0.0"), ("preview", "1.1.0-preview.1"), ("stable", "1.0.0")):
+                result = subprocess.run([*command, "--channel", channel], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(subprocess.check_output([installed], text=True).strip(), version)
+            (root / "v1.1.0-preview.1/spot-linux-amd64.tar.gz").write_text("tampered")
+            result = subprocess.run([*command, "--channel", "preview"], env=env, capture_output=True, text=True)
+            self.assertIn("SHA-256 mismatch", result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(subprocess.check_output([installed], text=True).strip(), "1.0.0")
+
+    def test_appcast_signature(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key, archive = root / "key.pem", root / "Spot.dmg"
+            archive.write_bytes(b"fixture")
+            subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
+            public = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"])
+            signature = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", archive])
+            public = base64.b64encode(public[-32:]).decode()
+            signature = base64.b64encode(signature).decode()
+            verify(archive, signature, public)
+            feed = appcast(archive, "https://example.test/Spot.dmg", "1.2.3", 123, "preview", signature)
+            self.assertEqual(feed.findtext(f"./channel/item/{{{SPARKLE}}}channel"), "preview")
+            enclosure = feed.find("./channel/item/enclosure")
+            self.assertEqual(enclosure.attrib[f"{{{SPARKLE}}}edSignature"], signature)
+            self.assertEqual(enclosure.attrib["length"], "7")
+
+
+if __name__ == "__main__":
+    unittest.main()

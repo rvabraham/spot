@@ -79,11 +79,18 @@ if [ -z "$version" ]; then
     version=$(cat "$stage/version")
 fi
 version=${version#v}
+case "$version" in *[!0-9.a-z-]*) die "invalid version: $version";; esac
 printf '%s\n' "$version" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-(preview|snapshot)\.[0-9]+)?$' ||
     die "invalid version: $version"
 root="${base%/}/v$version"
 asset="spot-$os-$arch.$kind"
 get "$root/checksums.txt" "$stage/checksums" || die "cannot download checksums for $version"
+if [ -n "${SPOT_RELEASE_KEYRING:-}" ]; then
+    case "$SPOT_RELEASE_KEYRING" in /*) ;; *) die "SPOT_RELEASE_KEYRING must be an absolute path";; esac
+    get "$root/checksums.txt.sig" "$stage/checksums.sig" || die "cannot download checksum signature"
+    gpgv --keyring "$SPOT_RELEASE_KEYRING" "$stage/checksums.sig" "$stage/checksums" ||
+        die "cannot verify checksum signature"
+fi
 sha=$(awk -v asset="$asset" '$2 == asset {print $1}' "$stage/checksums")
 printf '%s\n' "$sha" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || die "missing or invalid checksum for $asset"
 get "$root/$asset" "$stage/$asset" || die "cannot download $asset"
@@ -107,6 +114,7 @@ case "$kind" in
         if [ "$mode" = user ]; then dest="${HOME:?HOME is not set}/.local/bin"
         else dest=/usr/local/bin
         fi
+        [ ! -d "$dest/spot" ] && [ ! -d "$dest/spot-open" ] || die "install destination contains a directory named spot or spot-open"
         mkdir -p "$dest"
         tar -xzf "$stage/$asset" -C "$stage" spot
         tmp=$(mktemp "$dest/.spot.XXXXXXXX")

@@ -205,7 +205,7 @@ func TestSSHRunnerStagesPackageInstaller(t *testing.T) {
 for arg; do cmd=$arg; done
 case "$cmd" in
   "'sh' '-c' "*mktemp*) cat >"$INSTALL_FIXTURE_DIR/staged" && printf '/tmp/staged fixture\n';;
-  "'/usr/bin/sudo' '-n' '--' 'sh' '/tmp/staged fixture' '--channel' 'preview'")
+  "'/usr/bin/sudo' '-n' '--' 'sh' '/tmp/staged fixture' '--package' '--channel' 'preview'")
     test "$(cat "$INSTALL_FIXTURE_DIR/staged")" = script || exit 22
     if [ "$INSTALL_FIXTURE_FAIL" = yes ]; then
       printf 'Error: installation failed\n' >&2

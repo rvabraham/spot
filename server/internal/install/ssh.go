@@ -120,7 +120,7 @@ func (r SSHRunner) installPackage(ctx context.Context, host string, info HostInf
 		defer cancel()
 		err = errors.Join(err, r.removeStaged(cleanup, host, staged))
 	}()
-	return r.runInstaller(ctx, host, Package, channel, nil, log, append(args, "sh", staged))
+	return r.runInstaller(ctx, host, Package, channel, nil, log, append(args, "sh", staged, "--package"))
 }
 
 // ? Clean in-memory equivalent of the native local-file upload.

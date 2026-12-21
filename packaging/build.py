@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = "https://github.com/rvabraham/spot"
+RELEASE = HOST + "/releases/download"
+VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(preview|snapshot)\.(0|[1-9]\d*))?", re.ASCII)
+DESCRIPTION = "Spot terminal multiplexer server and CLI"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def add_text(archive, name, value):
+    data = value.encode()
+    member = tarfile.TarInfo(name)
+    member.size = len(data)
+    archive.addfile(member, io.BytesIO(data))
+
+
+def add_binary(archive, binary, name):
+    member = archive.gettarinfo(str(binary), name)
+    member.uid = member.gid = 0
+    member.uname = member.gname = "root"
+    member.mode = 0o755
+    with binary.open("rb") as stream:
+        archive.addfile(member, stream)
+
+
+def add_alias(archive, dirname):
+    member = tarfile.TarInfo(dirname + "/spot-open")
+    member.type = tarfile.SYMTYPE
+    member.linkname = "spot"
+    member.mode = 0o777
+    archive.addfile(member)
+
+
+def deb(out, binary, arch, version, stage):
+    root = stage / "deb"
+    (root / "DEBIAN").mkdir(parents=True)
+    (root / "usr/bin").mkdir(parents=True)
+    (root / "DEBIAN/control").write_text(
+        f"Package: spot\nVersion: {version}\nArchitecture: {arch}\n"
+        f"Maintainer: Spot maintainers <{HOST}/issues>\nHomepage: {HOST}\nDescription: {DESCRIPTION}\n"
+    )
+    shutil.copy2(binary, root / "usr/bin/spot")
+    (root / "usr/bin/spot-open").symlink_to("spot")
+    run("dpkg-deb", "--root-owner-group", "--build", root, out)
+
+
+def rpm(out, binary, arch, version, stage):
+    target = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
+    num, _, pre = version.partition("~")
+    run(
+        "rpmbuild", "-bb", "--target", target, "--define", f"_topdir {stage / 'rpm'}",
+        "--define", f"spot_binary {binary}", "--define", f"spot_version {num}",
+        "--define", f"spot_release {'0.' + pre if pre else '1'}", ROOT / "packaging/spot.spec",
+    )
+    shutil.copy2(next((stage / "rpm/RPMS").rglob("*.rpm")), out)
+
+
+def archpkg(out, binary, arch, version, stage):
+    target = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
+    package = stage / "arch.tar"
+    with tarfile.open(package, "w", format=tarfile.PAX_FORMAT) as archive:
+        add_text(archive, ".PKGINFO", (
+            f"pkgname = spot\npkgbase = spot\npkgver = {version}-1\npkgdesc = {DESCRIPTION}\n"
+            f"url = {HOST}\npackager = Spot maintainers\nsize = {binary.stat().st_size}\narch = {target}\n"
+        ))
+        add_binary(archive, binary, "usr/bin/spot")
+        add_alias(archive, "usr/bin")
+    run("zstd", "-q", "-f", package, "-o", out)
+
+
+def freebsd(out, binary, arch, version, stage):
+    cpu = {"amd64": "x86:64", "arm64": "aarch64:64"}[arch]
+    manifest = dict(
+        name="spot", origin="sysutils/spot", version=version, comment=DESCRIPTION,
+        desc=DESCRIPTION, maintainer=HOST + "/issues", www=HOST, prefix="/usr/local",
+        abi=f"FreeBSD:1[4-9]:{arch}", arch=f"freebsd:1[4-9]:{cpu}",
+        flatsize=binary.stat().st_size, categories=["sysutils"],
+    )
+    package = stage / "freebsd.tar"
+    with tarfile.open(package, "w", format=tarfile.PAX_FORMAT) as archive:
+        add_text(archive, "+COMPACT_MANIFEST", json.dumps(manifest))
+        manifest["files"] = {"/usr/local/bin/spot": digest(binary), "/usr/local/bin/spot-open": "-"}
+        add_text(archive, "+MANIFEST", json.dumps(manifest))
+        add_binary(archive, binary, "usr/local/bin/spot")
+        add_alias(archive, "usr/local/bin")
+    run("zstd", "-q", "-f", package, "-o", out)
+
+
+def build(args):
+    version, out = args.version, args.output.resolve()
+    if not VERSION.fullmatch(version):
+        raise SystemExit("expected X.Y.Z, X.Y.Z-preview.N, or X.Y.Z-snapshot.N")
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as work:
+        stage = Path(work)
+        windows = args.os == "windows"
+        binary = stage / ("spot.exe" if windows else "spot")
+        module = "github.com/rvabraham/spot/server/internal/buildversion"
+        run(
+            "go", "build", "-trimpath", "-ldflags", f"-s -w -X {module}.version={version}",
+            "-o", binary, "./cmd/spot", cwd=ROOT / "server",
+            env={**os.environ, "GOOS": args.os, "GOARCH": args.arch, "CGO_ENABLED": "0"},
+        )
+        name = f"spot-{args.os}-{args.arch}"
+        if windows:
+            with zipfile.ZipFile(out / (name + ".zip"), "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.write(binary, "spot.exe")
+                archive.write(binary, "spot-open.exe")
+            run(
+                "wix", "build", "-arch", {"amd64": "x64", "arm64": "arm64"}[args.arch],
+                "-d", f"Binary={binary}", "-d", f"Version={version.split('-')[0]}",
+                "-d", f"Channel={channel_for(version)}", "-o", out / (name + ".msi"),
+                ROOT / "packaging/spot.wxs", cwd=stage,
+            )
+        else:
+            with tarfile.open(out / (name + ".tar.gz"), "w:gz") as archive:
+                add_binary(archive, binary, "spot")
+            native_version = version.replace("-", "~")
+            if args.os == "linux":
+                deb(out / (name + ".deb"), binary, args.arch, native_version, stage)
+                rpm(out / (name + ".rpm"), binary, args.arch, native_version, stage)
+                archpkg(out / (name + ".pkg.tar.zst"), binary, args.arch, version.replace("-", "."), stage)
+            elif args.os == "freebsd":
+                freebsd(out / (name + ".pkg"), binary, args.arch, version.replace("-", "."), stage)
+
+
+def channel_for(version):
+    return version.partition("-")[2].partition(".")[0] or "stable"
+
+
+def index(args):
+    version = args.version
+    if not VERSION.fullmatch(version):
+        raise SystemExit("invalid release version")
+    root = args.output
+    artifacts = []
+    for item in sorted(root.glob("spot-*")):
+        match = re.fullmatch(r"spot-(linux|darwin|windows|freebsd)-(amd64|arm64)\.(.+)", item.name)
+        if not match:
+            continue
+        os_name, arch, kind = match.groups()
+        artifacts.append(dict(
+            os=os_name, arch=arch, format=kind, filename=item.name, size=item.stat().st_size,
+            sha256=digest(item), downloadUrl=f"{args.base.rstrip('/')}/v{version}/{item.name}",
+        ))
+    if not artifacts:
+        raise SystemExit("no artifacts to index")
+    (root / "checksums.txt").write_text("".join(f"{a['sha256']}  {a['filename']}\n" for a in artifacts))
+    data = dict(schemaVersion=1, product="spot", version=version, channel=channel_for(version), artifacts=artifacts)
+    (root / "release.json").write_text(json.dumps(data, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+    builder = sub.add_parser("build")
+    builder.add_argument("os", choices=("linux", "darwin", "windows", "freebsd"))
+    builder.add_argument("arch", choices=("amd64", "arm64"))
+    indexer = sub.add_parser("index")
+    indexer.add_argument("--base", default=RELEASE)
+    for command in (builder, indexer):
+        command.add_argument("version")
+        command.add_argument("output", type=Path)
+    args = parser.parse_args()
+    {"build": build, "index": index}[args.command](args)
+
+
+if __name__ == "__main__":
+    main()
