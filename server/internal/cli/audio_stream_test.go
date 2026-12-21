@@ -4,8 +4,28 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestWriteSpeakerWAV(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "speaker.wav")
+	if _, err := writeSpeakerWAV(path, bytes.NewReader(nil)); err == nil || err.Error() != "the stream ended with aborted" {
+		t.Fatalf("empty stream error = %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("empty stream created a WAV: %v", err)
+	}
+	pcm := []byte{1, 0, 2, 0, 3, 0, 4, 0}
+	if n, err := writeSpeakerWAV(path, bytes.NewReader(pcm)); n != int64(len(pcm)) || err != nil {
+		t.Fatalf("write = %d, %v", n, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, append(waveHeader(uint32(len(pcm))), pcm...)) {
+		t.Fatalf("WAV = %v, %v", got, err)
+	}
+}
 
 func TestMicrophoneWAV(t *testing.T) {
 	pcm := []byte{1, 0, 254, 255, 3, 0}

@@ -1,15 +1,27 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestCopySpeakerPCM(t *testing.T) {
+	mixed := []byte{0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}
+	var dst bytes.Buffer
+	src := io.MultiReader(bytes.NewReader(make([]byte, 3840)), bytes.NewReader(mixed),
+		bytes.NewReader(make([]byte, 16)), bytes.NewReader(mixed))
+	if err := copySpeakerPCM(&dst, src); err != nil || !bytes.Equal(dst.Bytes(), bytes.Repeat(mixed, 2)) {
+		t.Fatalf("PCM = %v, %v", dst.Bytes(), err)
+	}
+}
 
 func TestAudioDataTicket(t *testing.T) {
 	store, handler, err := NewSessionControl(func(*http.Request) bool { return true }, audioCreator())

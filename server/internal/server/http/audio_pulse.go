@@ -185,11 +185,32 @@ func (b *audioBlock) stream(ctx context.Context, block *session.Block, owner str
 		ended <- err
 		_ = file.Close()
 	}()
-	err = audioCopy(stream, file, 3840)
+	err = copySpeakerPCM(stream, file)
 	select {
 	case receiveErr := <-ended:
 		return receiveErr
 	default:
 		return err
+	}
+}
+
+func copySpeakerPCM(dst io.Writer, src io.Reader) error {
+	var pcm [3840]byte
+	for {
+		n, err := src.Read(pcm[:])
+		for _, sampleByte := range pcm[:n] {
+			if sampleByte != 0 {
+				if _, writeErr := dst.Write(pcm[:n]); writeErr != nil {
+					return writeErr
+				}
+				break
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
 }

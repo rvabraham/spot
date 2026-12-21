@@ -88,33 +88,53 @@ func audioDuration(n, bytesPerSecond int64) time.Duration {
 }
 
 func recordSpeaker(cmd *cobra.Command, stream *control.BytesClient, opts *audioStreamOptions) error {
-	file, err := os.Create(opts.path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	if _, err := file.Write(waveHeader(0)); err != nil {
-		return err
-	}
 	cmd.PrintErrf("recording Spot Speaker for %s…\n", opts.duration)
 	timer := time.AfterFunc(opts.duration, func() { _ = stream.CloseWrite() })
 	defer timer.Stop()
-	const maxWavePCM = (1<<32 - 1 - 36) &^ 3
-	n, err := io.Copy(file, io.LimitReader(stream, maxWavePCM))
+	n, err := writeSpeakerWAV(opts.path, stream)
 	if err != nil {
-		return err
-	}
-	if n%4 != 0 {
-		return errors.New("speaker PCM ended with an incomplete sample")
-	}
-	if _, err := file.WriteAt(waveHeader(uint32(n)), 0); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
 		return err
 	}
 	cmd.PrintErrf("saved %.1fs of Spot Speaker to %s\n", audioDuration(n, 192000).Seconds(), opts.path)
 	return nil
+}
+
+func writeSpeakerWAV(path string, stream io.Reader) (int64, error) {
+	var firstFrame [4]byte
+	if _, err := io.ReadFull(stream, firstFrame[:]); err != nil {
+		switch err {
+		case io.EOF:
+			return 0, errors.New("the stream ended with aborted")
+		case io.ErrUnexpectedEOF:
+			return 0, errors.New("speaker PCM ended with an incomplete sample")
+		default:
+			return 0, err
+		}
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	if _, err := file.Write(waveHeader(0)); err != nil {
+		return 0, err
+	}
+	if _, err := file.Write(firstFrame[:]); err != nil {
+		return 0, err
+	}
+	const maxWavePCM = (1<<32 - 1 - 36) &^ 3
+	n, err := io.Copy(file, io.LimitReader(stream, maxWavePCM-int64(len(firstFrame))))
+	if err != nil {
+		return 0, err
+	}
+	n += int64(len(firstFrame))
+	if n%4 != 0 {
+		return 0, errors.New("speaker PCM ended with an incomplete sample")
+	}
+	if _, err := file.WriteAt(waveHeader(uint32(n)), 0); err != nil {
+		return 0, err
+	}
+	return n, file.Close()
 }
 
 func waveHeader(bytes uint32) []byte {
