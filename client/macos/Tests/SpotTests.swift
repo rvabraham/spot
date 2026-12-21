@@ -3046,6 +3046,45 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testPaletteClearTerminalClearsHistoryWithoutStoppingForegroundProcess() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        let action = try XCTUnwrap(ActionCatalog.actions.first { $0.title == "Clear Terminal" })
+        XCTAssertFalse(workspace.supports(action.id))
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let pane = try XCTUnwrap(workspace.activePane)
+        let surface = try XCTUnwrap(pane.surface)
+        func text() -> String {
+            var result = ""
+            surface.forEachCell { _, _, cell, _, _, _, _ in result += cell }
+            return result
+        }
+        workspace.terminal("write", pane: pane.id, args: [
+            "data": "for i in {1..175}; do printf 'CLEAR_OLD_%03d\\n' \"$i\"; done; cat\r"
+        ])
+        waitFor { pane.programName == "cat" && text().contains("CLEAR_OLD_175") }
+        XCTAssertTrue(workspace.perform("client.scroll.top"))
+        XCTAssertTrue(text().contains("CLEAR_OLD_001"))
+        XCTAssertTrue(workspace.supports(action.id))
+        XCTAssertTrue(workspace.perform(action.id))
+        waitFor { !text().contains("CLEAR_OLD") }
+        XCTAssertTrue(workspace.perform("client.scroll.top"))
+        XCTAssertFalse(text().contains("CLEAR_OLD"))
+        workspace.terminal("write", pane: pane.id, args: ["data": "CLEAR_LIVE_MARKER\r"])
+        waitFor { text().components(separatedBy: "CLEAR_LIVE_MARKER").count == 3 }
+        XCTAssertEqual(pane.programName, "cat")
+        creditPaletteEffects(action.id)
+    }
+
+    @MainActor
     func testResetTerminalClearsOutputWithoutRestartingShell() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {
