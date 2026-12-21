@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 type serverStartOptions struct {
@@ -116,7 +116,7 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		if !missingServerSocket(err) {
 			return err
 		}
-		child, err := launchFixtureServer(socket, opts)
+		child, err := launchFixtureServer(socket, opts, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	return err
 }
 
-func launchFixtureServer(socket string, opts serverStartOptions) (*exec.Cmd, error) {
+func launchFixtureServer(socket string, opts serverStartOptions, stdin io.Reader) (*exec.Cmd, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -190,6 +190,13 @@ func launchFixtureServer(socket string, opts serverStartOptions) (*exec.Cmd, err
 	args = opts.listeners.appendArgs(args)
 	args = append(args, "--log-max-size", opts.logMax.String())
 	child := exec.Command(exe, args...)
+	if opts.listeners.tailscale && opts.listeners.tailscaleKey == "-" {
+		key, err := readTailscaleAuthKey(stdin, "-")
+		if err != nil {
+			return nil, err
+		}
+		child.Stdin = strings.NewReader(key)
+	}
 	if err := detachFixtureServer(child); err != nil {
 		return nil, err
 	}

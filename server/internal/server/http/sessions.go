@@ -37,6 +37,7 @@ type SessionControl struct {
 	fixture       fixtureState
 	events        *server.EventBus
 	config        configState
+	tailscale     server.TailscaleController
 }
 
 func NewSessionControl(authorize func(*http.Request) bool, options ...session.Option) (*SessionControl, Control, error) {
@@ -52,6 +53,7 @@ func NewSessionControl(authorize func(*http.Request) bool, options ...session.Op
 	methods := store.methods()
 	store.addPlacementMethods(methods)
 	store.addFixtureMethods(methods)
+	store.addTailscaleMethods(methods)
 	methods["target.resolve"] = decodeMethod(store.resolveTargets)
 	methods["target.complete"] = decodeMethod(store.completeTargets)
 	methods["block.event"] = inSession(store, blockInput)

@@ -83,6 +83,7 @@ type Method func(context.Context, json.RawMessage) (any, error)
 type Control struct {
 	Authorize         func(*http.Request) bool
 	OriginPatterns    []string
+	FilterOrigins     func([]string) []string
 	ObserveRequest    func(method string, elapsed time.Duration)
 	ObserveOpen       func(context.Context)
 	RevisionChanges   map[string]RevisionChange
@@ -123,6 +124,9 @@ func (h Control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !h.checkOrigin(w, r) {
 			return
 		}
+		ctx, done := h.watchOrigin(r)
+		defer done()
+		r = r.WithContext(ctx)
 		if r.URL.Path == "/api/control" {
 			h.handleControl(w, r)
 		} else {

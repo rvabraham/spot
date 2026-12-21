@@ -21,10 +21,12 @@ import (
 	"github.com/rvabraham/spot/server/blocks/onboarding"
 	"github.com/rvabraham/spot/server/blocks/terminal"
 	"github.com/rvabraham/spot/server/internal/cgroup"
+	"github.com/rvabraham/spot/server/internal/devicepolicy"
 	"github.com/rvabraham/spot/server/internal/script"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/server/persist"
 	"github.com/rvabraham/spot/server/internal/session"
+	"github.com/rvabraham/spot/server/internal/tailnet"
 	"github.com/spf13/cobra"
 )
 
@@ -49,6 +51,13 @@ func newServerRunCommand() *cobra.Command {
 		socket, stateDir, err := opts.lifecycleConfig()
 		if err != nil {
 			return err
+		}
+		if opts.listeners.tailscale && opts.listeners.tailscaleKey != "" {
+			key, err := readTailscaleAuthKey(cmd.InOrStdin(), opts.listeners.tailscaleKey)
+			if err != nil {
+				return err
+			}
+			opts.listeners.tailnet.AuthKey = key
 		}
 		return runServer(cmd.Context(), socket, stateDir, os.FileMode(opts.mode), newServerLogger(limitLog(cmd.ErrOrStderr(), opts.logMax), opts.format, opts.level), opts.filesystem && !opts.noFS, opts.config, opts.limits, opts.listeners, opts.exitEmpty)
 	}}
@@ -284,6 +293,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	store.SetMaxSessions(limits.sessions)
 	store.SetExitEmpty(exitEmpty)
 	handler.OriginPatterns = listen.origins
+	handler.FilterOrigins = func(patterns []string) []string { return devicepolicy.Current().FilterOrigins(patterns) }
 	handler.ObserveOpen = func(ctx context.Context) {
 		logger.InfoContext(ctx, "control opened", "endpoint", socket, "transport", "control", "protocol", "rex.control.v1")
 	}
@@ -291,13 +301,23 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		logger.Info("API request completed", "netapi_method", method, "duration", elapsed, "endpoint", socket, "transport", "control", "protocol", "rex.control.v1")
 	}
 	handler.Authorize = func(r *http.Request) bool {
+		if control.HasTailnetPrincipal(r.Context()) {
+			return true
+		}
 		addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 		if _, ok := addr.(*net.UnixAddr); ok {
 			return true
 		}
 		peer, _, err := net.SplitHostPort(r.RemoteAddr)
-		return listen.anonymous && err == nil && net.ParseIP(peer).IsLoopback()
+		return listen.anonymous && err == nil && net.ParseIP(peer).IsLoopback() && devicepolicy.Current().AllowAnonymous() == nil
 	}
+	netState, err := serverStateRoot(stateDir)
+	if err != nil {
+		return err
+	}
+	tailnetController := tailnet.New(netState, listen.tailnet, handler, logger, func() error { return devicepolicy.Current().AllowTailscale() })
+	store.SetTailscaleController(tailnetController)
+	defer tailnetController.TailscaleDisable(context.Background())
 	if config != "" {
 		store.SetConfigPath(filepath.Abs(config))
 	}
@@ -383,6 +403,11 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	for _, ln := range listeners {
 		go func() { served <- server.Serve(ln) }()
 	}
+	if listen.tailscale {
+		if _, err := tailnetController.TailscaleEnable(ctx, listen.tailnet); err != nil {
+			logger.Warn("Tailscale could not be enabled", "error", err)
+		}
+	}
 	select {
 	case err := <-served:
 		return err
@@ -391,6 +416,7 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		stopping = true
 		mu.Unlock()
 		_ = server.Close()
+		_, _ = tailnetController.TailscaleDisable(context.Background())
 		handlers.Wait()
 		if state != nil {
 			saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

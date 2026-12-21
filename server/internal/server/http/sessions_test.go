@@ -565,6 +565,13 @@ func TestFixtureTailscaleDisable(t *testing.T) {
 	if err != nil || string(raw) != `{"tailscale":{"allow_tailnet_members":false,"state":"disabled"}}` {
 		t.Fatal(string(raw), err)
 	}
+	for _, name := range []string{"enable", "disable", "login", "logout", "rename"} {
+		ctx := SetTailnetPrincipal(context.Background(), "test")
+		_, err := handler.dispatch(ctx, ControlMessage{Method: "server.tailscale." + name}, Revision, nil)
+		if err == nil || newControlError(err).Code != "forbidden" {
+			t.Fatalf("tailnet caller was not refused for %s: %v", name, err)
+		}
+	}
 }
 
 func TestBootstrapAndLiveEvents(t *testing.T) {

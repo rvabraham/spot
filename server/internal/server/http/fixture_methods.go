@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/rvabraham/spot/server/internal/server"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/internal/sessionapi"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
@@ -43,6 +44,16 @@ type fixturePrincipal struct {
 var localPrincipal = fixturePrincipal{Kind: "anonymous", Transport: "tcp", Display: "anonymous"}
 
 type fixturePrincipalKey struct{}
+type tailnetPrincipalKey struct{}
+
+func SetTailnetPrincipal(ctx context.Context, display string) context.Context {
+	return context.WithValue(ctx, tailnetPrincipalKey{}, fixturePrincipal{Kind: "tailscale", Transport: "tailscale", Display: display})
+}
+
+func HasTailnetPrincipal(ctx context.Context) bool {
+	_, ok := ctx.Value(tailnetPrincipalKey{}).(fixturePrincipal)
+	return ok
+}
 
 // SetPeerPrincipal reports the Unix identity supplied by the listening socket.
 func SetPeerPrincipal(ctx context.Context, conn net.Conn) context.Context {
@@ -56,6 +67,9 @@ func SetPeerPrincipal(ctx context.Context, conn net.Conn) context.Context {
 }
 
 func principalFor(ctx context.Context) fixturePrincipal {
+	if p, ok := ctx.Value(tailnetPrincipalKey{}).(fixturePrincipal); ok {
+		return p
+	}
 	if p, ok := ctx.Value(fixturePrincipalKey{}).(fixturePrincipal); ok {
 		return p
 	}
@@ -174,10 +188,6 @@ type fixtureClients struct {
 
 func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
 	methods["server.status"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) { return s.fixtureStatus(), nil })
-	methods["server.tailscale.disable"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
-		// ? This fixture never starts a Tailscale node; disable is idempotent.
-		return map[string]any{"tailscale": disabledTailscale()}, nil
-	})
 	methods["server.version"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
 		version := map[string]any{"rex_version": "fixture", "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": Revision}
 		if build, ok := debug.ReadBuildInfo(); ok {
@@ -291,12 +301,16 @@ func (f *fixtureState) setLabel(id, label string) (fixtureClient, error) {
 func (s *SessionControl) fixtureStatus() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	status := server.ServerTailscaleStatus{State: "disabled"}
+	if s.tailscale != nil {
+		status = s.tailscale.TailscaleStatus()
+	}
+	listeners := s.fixture.listeners
+	if status.HTTPS.URL != "" {
+		listeners = append(slices.Clone(listeners), fixtureListener{status.HTTPS.URL, nil, "tailscale", "tailscale_identity", false})
+	}
 	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
 		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": Revision,
-		"config": s.config.status(), "listeners": s.fixture.listeners, "pairing": map[string]string{"state": "off"},
-		"tailscale": disabledTailscale()}
-}
-
-func disabledTailscale() map[string]any {
-	return map[string]any{"state": "disabled", "allow_tailnet_members": false}
+		"config": s.config.status(), "listeners": listeners, "pairing": map[string]string{"state": "off"},
+		"tailscale": status}
 }

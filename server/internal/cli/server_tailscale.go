@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/rvabraham/spot/server/internal/tailnet"
 	"github.com/spf13/cobra"
 )
 
@@ -33,7 +34,7 @@ type tailscaleStatus struct {
 }
 
 func (t *endpoint) newServerTailscaleCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "tailscale", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
+	cmd := &cobra.Command{Use: "tailscale", Short: "Manage the server's Tailscale node", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
 	cmd.AddCommand(t.newServerTailscaleOnCommand(), t.newServerTailscaleOffCommand(), t.newServerTailscaleLoginCommand(), t.newServerTailscaleLogoutCommand(), t.newServerTailscaleRenameCommand())
 	cmd.AddCommand(t.newServerTailscalePairCommand())
 	return cmd
@@ -43,7 +44,7 @@ func (t *endpoint) newServerTailscaleOnCommand() *cobra.Command {
 	var options tailscaleEnableOptions
 	var keyFile string
 	var asJSON bool
-	cmd := &cobra.Command{Use: "on", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "on", Short: "Serve the API over the tailnet", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return t.serverTailscaleOn(cmd, options, keyFile, asJSON)
 	}}
 	flags := cmd.Flags()
@@ -91,6 +92,14 @@ func (t *endpoint) newTailscaleMutation(use string, args cobra.PositionalArgs, r
 }
 
 func (t *endpoint) serverTailscaleOn(cmd *cobra.Command, options tailscaleEnableOptions, keyFile string, asJSON bool) error {
+	controlURL, err := tailnet.ValidateControlURL(options.ControlURL)
+	if err != nil {
+		return withExitStatus(2, err)
+	}
+	options.ControlURL = controlURL
+	if err := tailnet.ValidateTags(options.AdvertiseTags, options.AllowTailnetMembers); err != nil {
+		return withExitStatus(2, err)
+	}
 	if keyFile != "" {
 		key, err := readTailscaleAuthKey(cmd.InOrStdin(), keyFile)
 		if err != nil {
@@ -136,21 +145,32 @@ func (t *endpoint) renderTailscaleResult(cmd *cobra.Command, method string, payl
 	if err != nil {
 		return err
 	}
-	if asJSON {
-		return renderAPIJSON(cmd.OutOrStdout(), raw, false)
-	}
 	var result struct {
-		Tailscale tailscaleStatus `json:"tailscale"`
+		Tailscale json.RawMessage `json:"tailscale"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return err
 	}
-	return writeTailscaleStatus(cmd.OutOrStdout(), result.Tailscale)
+	if asJSON {
+		return renderAPIJSON(cmd.OutOrStdout(), result.Tailscale, true)
+	}
+	var status tailscaleStatus
+	if err := json.Unmarshal(result.Tailscale, &status); err != nil {
+		return err
+	}
+	if err := writeTailscaleStatus(cmd.OutOrStdout(), status); err != nil {
+		return err
+	}
+	if method == "server.tailscale.login" && status.AuthURL == "" && status.State != "running" {
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), "no sign-in link yet; run again")
+		return err
+	}
+	return nil
 }
 
 // ? Only the recovered basic status fields are rendered.
 func writeTailscaleStatus(out io.Writer, status tailscaleStatus) error {
-	if _, err := fmt.Fprintf(out, "tailscale: %s\n", status.State); err != nil {
+	if _, err := fmt.Fprintf(out, "tailscale: %s\n", strings.ReplaceAll(status.State, "_", " ")); err != nil {
 		return err
 	}
 	for _, field := range []struct{ label, value string }{

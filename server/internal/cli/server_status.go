@@ -30,6 +30,7 @@ type statusReport struct {
 	ExitEmpty    bool             `json:"exit_empty"`
 	SessionCount int              `json:"session_count"`
 	Listeners    []serverListener `json:"listeners"`
+	Tailscale    *tailscaleStatus `json:"tailscale"`
 }
 
 func (t *endpoint) newServerStatusCommand() *cobra.Command {
@@ -104,7 +105,10 @@ func renderServerStatus(out io.Writer, endpoint string, status statusReport) err
 		}
 	}
 	_, err := fmt.Fprintf(out, "started: %s\nversion: %s\napi: revision %d (supports %d to %d)\nexit-empty: %t\nsessions: %d\n", status.Started, status.Version, status.Revision, status.MinRevision, status.Revision, status.ExitEmpty, status.SessionCount)
-	return err
+	if err != nil || status.Tailscale == nil || status.Tailscale.State == "disabled" && status.Tailscale.Error == "" {
+		return err
+	}
+	return writeTailscaleStatus(out, *status.Tailscale)
 }
 
 func formatServerListener(listener serverListener) string {

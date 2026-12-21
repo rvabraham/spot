@@ -84,6 +84,12 @@ func TestTailscaleCommands(t *testing.T) {
 	if out, err := run("fixture-value\n", "on", "--hostname", "test-rex", "--auth-key-file", "-", "--allow-tailnet-members", "--json"); err != nil || !strings.Contains(out, `"starting"`) || strings.Contains(out, request.AuthKey) {
 		t.Fatalf("enable: output did not contain expected status or exposed its input; error: %v", err)
 	}
+	if out, err := run("", "off", "--json"); err != nil || out != "{\n  \"state\": \"disabled\"\n}\n" {
+		t.Fatalf("disable JSON: got %q, error: %v", out, err)
+	}
+	if _, err := run("", "on", "--control-url", "file:///tmp/server"); ExitStatus(err) != 2 {
+		t.Fatalf("invalid control URL: %v", err)
+	}
 	if out, err := run("", "off"); err != nil || out != "tailscale: disabled\n" {
 		t.Fatalf("disable: got %q, error: %v", out, err)
 	}

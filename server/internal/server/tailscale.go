@@ -32,7 +32,7 @@ type ServerTailscaleStatus struct {
 	TailnetName         string                     `json:"tailnet_name,omitempty"`
 	AllowTailnetMembers bool                       `json:"allow_tailnet_members"`
 	Tags                []string                   `json:"tags,omitempty"`
-	HTTPS               ServerTailscaleHTTPSStatus `json:"https"`
+	HTTPS               ServerTailscaleHTTPSStatus `json:"https,omitzero"`
 	ControlURL          string                     `json:"control_url,omitempty"`
 }
 type ServerTailscaleEnableInput struct {
