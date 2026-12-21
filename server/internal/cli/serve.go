@@ -69,6 +69,25 @@ func (opts serverRunOptions) lifecycleConfig() (socket, stateDir string, err err
 	if err := validateServerPlatform(runtime.GOOS); err != nil {
 		return "", "", err
 	}
+	if opts.listen == "" && runtime.GOOS == "linux" {
+		socket, err = linuxPersonalSocket()
+		if err != nil {
+			return "", "", err
+		}
+		if err := os.MkdirAll(filepath.Dir(socket), 0700); err != nil {
+			return "", "", err
+		}
+		if opts.restore && opts.stateDir == "" {
+			opts.stateDir, err = serverStateRoot("")
+			if err != nil {
+				return "", "", err
+			}
+			if err := os.MkdirAll(opts.stateDir, 0700); err != nil {
+				return "", "", err
+			}
+		}
+		opts.listen = "unix://" + socket
+	}
 	socket, ok := strings.CutPrefix(opts.listen, "unix://")
 	if !ok || !filepath.IsAbs(socket) {
 		return "", "", errors.New("server run requires an explicit --listen unix:// socket")
@@ -336,16 +355,23 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			return err
 		}
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	listener, err := inheritedUnixListener(socket)
 	if err != nil {
 		return err
 	}
+	if listener == nil {
+		listener, err = net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+		if err != nil {
+			return err
+		}
+		removeSocket = true
+		if err := os.Chmod(socket, mode); err != nil {
+			listener.Close()
+			return fmt.Errorf("set socket permissions: %w", err)
+		}
+	}
 	defer listener.Close()
 	listener.SetUnlinkOnClose(false)
-	removeSocket = true
-	if err := os.Chmod(socket, mode); err != nil {
-		return fmt.Errorf("set socket permissions: %w", err)
-	}
 	listeners := []net.Listener{listener}
 	for _, endpoint := range listen.extra {
 		ln, err := listenExtra(endpoint, mode)
@@ -355,6 +381,9 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		defer ln.Close()
 		listeners = append(listeners, ln)
 		store.AddListenerStatus(endpoint, ln.Addr(), listen.anonymous)
+	}
+	if err := notifySystemdReady(); err != nil {
+		return err
 	}
 	printListening(logger, socket)
 	var mu sync.Mutex

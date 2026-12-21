@@ -7,8 +7,8 @@ import (
 	"io"
 	"runtime"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/internal/install"
+	"github.com/spf13/cobra"
 )
 
 type serverInstallOptions struct {
@@ -50,7 +50,20 @@ func (t *endpoint) serverInstall(cmd *cobra.Command, operands []string, opts ser
 		if err := remoteOnlyFlag(cmd, "label", "channel", "package"); err != nil {
 			return err
 		}
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		if runtime.GOOS != "linux" {
+			return &install.UnsupportedError{OS: runtime.GOOS}
+		}
+		result, err := install.InstallSystemdUser(cmd.Context(), opts.user, cmd.ErrOrStderr())
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		if opts.jsonOutput {
+			return writeServerInstallJSON(out, systemdInstallOutput{
+				result.Units, result.UnitDir, result.Executable, result.Written, result.Socket, result.Linger, result.LingerReason,
+			})
+		}
+		return renderSystemdInstall(out, result)
 	}
 	if opts.user || cmd.Flags().Changed("label") {
 		// ? The remote installer does not expose service-lifetime or host-registration controls.
@@ -75,9 +88,52 @@ func remoteOnlyFlag(cmd *cobra.Command, flags ...string) error {
 
 func (t *endpoint) serverUninstall(cmd *cobra.Command, operands []string, opts serverInstallOptions) error {
 	if len(operands) == 0 {
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		if runtime.GOOS != "linux" {
+			return &install.UnsupportedError{OS: runtime.GOOS}
+		}
+		result, err := install.UninstallSystemdUser(cmd.Context(), cmd.ErrOrStderr())
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		if opts.jsonOutput {
+			return writeServerInstallJSON(out, systemdRemoveOutput{result.Disabled, result.Removed, result.LingerOn})
+		}
+		return renderServerUninstall(out, result)
 	}
 	return t.serverUninstallSSH(cmd, operands[0], opts)
+}
+
+type systemdInstallOutput struct {
+	Units        install.UnitSource  `json:"units"`
+	UnitDir      string              `json:"unit_dir"`
+	Executable   string              `json:"executable"`
+	Written      []string            `json:"written,omitempty"`
+	Socket       install.SocketState `json:"socket"`
+	Linger       install.LingerState `json:"linger"`
+	LingerReason string              `json:"linger_reason,omitempty"`
+}
+
+type systemdRemoveOutput struct {
+	Disabled bool     `json:"disabled"`
+	Removed  []string `json:"removed,omitempty"`
+	LingerOn bool     `json:"linger_on,omitempty"`
+}
+
+func renderSystemdInstall(out io.Writer, result install.Result) error {
+	if _, err := fmt.Fprintf(out, "Wrote spot.service and spot.socket to %s, to run %s.\nspot.socket is listening. Your server starts the first time a spot command connects.\n", result.UnitDir, result.Executable); err != nil {
+		return err
+	}
+	switch result.Linger {
+	case "enabled", "already_on":
+		_, err := fmt.Fprintln(out, "Lingering is on for your account, so the server starts at boot and keeps running while you are logged out.")
+		return err
+	case "failed":
+		_, err := fmt.Fprintf(out, "Could not turn on lingering: %s\n", result.LingerReason)
+		return err
+	default:
+		return nil
+	}
 }
 
 func writeServerInstallJSON(out io.Writer, result any) error {
