@@ -222,6 +222,8 @@ extension Workspace {
         case "pane.float":
             guard let tab, activePane != nil else { return false }
             return tab.floatingIndex(containing: tab.focus) == nil
+        case "pane.new_floating":
+            return tab != nil && !modifying
         case "pane.minimize_floating":
             guard let tab, let index = tab.floatingIndex(containing: tab.focus) else { return false }
             return !tab.floating[index].minimized
@@ -435,6 +437,7 @@ extension Workspace {
         case "pane.split.up": split(.up)
         case "pane.float":
             if let activePane { floatPane(activePane) }
+        case "pane.new_floating": newFloatingPane()
         case "pane.minimize_floating":
             if let tab, let index = tab.floatingIndex(containing: tab.focus) {
                 setFloatingLayers([tab.floating[index].id], minimized: true)

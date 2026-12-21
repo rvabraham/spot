@@ -2839,6 +2839,46 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPaletteCreatesAndTogglesMultipleFloatingPanes() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        defer { workspace.shutdown() }
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+
+        XCTAssertFalse(workspace.supports("pane.new_floating"))
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let tiled = try XCTUnwrap(workspace.activePane)
+        let tabID = try XCTUnwrap(workspace.selection)
+
+        for count in 1...2 {
+            XCTAssertTrue(workspace.perform("pane.new_floating"))
+            waitFor { workspace.tab?.floating.count == count }
+            XCTAssertEqual(workspace.selection, tabID)
+            XCTAssertTrue(workspace.tab?.tree.panes.first === tiled)
+            XCTAssertEqual(workspace.activePane?.id, workspace.tab?.floating.last?.tree.panes.first?.id)
+        }
+        let layers = try XCTUnwrap(workspace.tab).floating
+        XCTAssertEqual(Set(layers.flatMap { $0.tree.panes.map(\.id) }).count, 2)
+
+        XCTAssertTrue(workspace.perform("pane.minimize_all_floating"))
+        waitFor { workspace.tab?.floating.filter(\.minimized).count == 2 }
+        XCTAssertTrue(workspace.activePane === tiled)
+        XCTAssertTrue(workspace.perform("pane.minimize_all_floating"))
+        waitFor { workspace.tab?.floating.filter { !$0.minimized }.count == 2 }
+        XCTAssertEqual(workspace.tab?.floating.map(\.id), layers.map(\.id))
+        for (restored, original) in zip(try XCTUnwrap(workspace.tab).floating, layers) {
+            XCTAssertTrue(restored.tree.panes.first === original.tree.panes.first)
+        }
+    }
+
+    @MainActor
     func testMinimizedFloatingPaneKeepsItsShellAndRestoresAfterReattaching() throws {
         let workspace = Workspace(bundle: try appBundle())
         defer { workspace.shutdown() }

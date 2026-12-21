@@ -1538,10 +1538,33 @@ final class Workspace: ObservableObject {
         })
     }
 
+    private static let floatingPaneBounds = [0.2, 0.18, 0.6, 0.64]
+
+    func newFloatingPane() {
+        guard let session = currentSession, let tab, !modifying else { return }
+        let source = activePane?.id
+        let panes = Dictionary(uniqueKeysWithValues: tabs.flatMap(\.panes).map { ($0.id, $0) })
+        modifying = true
+        update(taking: { runtime in
+            _ = try runtime.request("session.new_layer", [
+                "window_id": tab.id, "bounds": Self.floatingPaneBounds,
+                "layout": runtime.shellLayout(inheritingFrom: source), "focus": true
+            ])
+            return try runtime.readTabs(session, reusing: panes).tabs
+        }, finish: { [weak self] tabs in
+            guard let self, self.currentSession == session else { return }
+            self.tabs = tabs
+            if self.selection == tab.id {
+                self.dismissFind()
+                self.zoom = false
+            }
+        })
+    }
+
     func floatPane(_ pane: TerminalPane) {
         guard let tab, tab.tree.panes.contains(where: { $0.id == pane.id }), !modifying else { return }
         modifying = true
-        let bounds = [0.2, 0.18, 0.6, 0.64]
+        let bounds = Self.floatingPaneBounds
         update(taking: { runtime in
             let result = try runtime.request("session.float_block", ["block_id": pane.id, "bounds": bounds])
             guard let id = result["layer_id"] as? String else { throw SpotError.message("Missing floating layer ID") }
