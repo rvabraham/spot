@@ -822,7 +822,6 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.roundCursor) private var roundCursor = false
     @AppStorage(WorkspacePreference.smoothCursorMovement) private var smoothCursorMovement = false
     @State private var cursorPreviewColumn = 0
-    @AppStorage(TerminalOptionKey.preferenceKey) private var terminalOptionKey = TerminalOptionKey.automatic
     @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothTerminalResizing = true
     @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothTerminalScrolling = false
     @AppStorage(WorkspacePreference.terminalCopyOnSelection) private var terminalCopyOnSelection = false
@@ -2456,20 +2455,20 @@ struct SpotSettingsView: View {
     }
 
     private func toolbarLayoutImage(_ placement: WorkspaceToolbarPlacement) -> NSImage {
-        let image = NSImage(size: NSSize(width: 19, height: 14), flipped: false) { _ in
+        let image = NSImage(size: NSSize(width: 20, height: 14), flipped: false) { _ in
             NSColor.black.set()
-            let window = NSBezierPath(roundedRect: NSRect(x: 4.5, y: 1.5, width: 14, height: 11),
+            let window = NSBezierPath(roundedRect: NSRect(x: 5.5, y: 1.5, width: 14, height: 11),
                                       xRadius: 1.5, yRadius: 1.5)
             window.lineWidth = 1
             window.stroke()
             switch placement {
             case .above, .below:
-                NSBezierPath(rect: NSRect(x: 5, y: placement == .above ? 10 : 2, width: 13, height: 2)).fill()
+                NSBezierPath(rect: NSRect(x: 6, y: placement == .above ? 10 : 2, width: 13, height: 2)).fill()
             case .left, .right:
-                let x: CGFloat = placement == .left ? 5 : 14
-                NSBezierPath(rect: NSRect(x: placement == .left ? 9 : 13, y: 2, width: 1, height: 10)).fill()
-                for y in [4.0, 7.0, 10.0] {
-                    NSBezierPath(rect: NSRect(x: x, y: y, width: 3, height: 1)).fill()
+                let x: CGFloat = placement == .left ? 8 : 16
+                NSBezierPath(rect: NSRect(x: placement == .left ? 10 : 14, y: 2, width: 1, height: 10)).fill()
+                for y in [6.0, 9.0] {
+                    NSBezierPath(rect: NSRect(x: x, y: y, width: 1, height: 1)).fill()
                 }
             }
             return true

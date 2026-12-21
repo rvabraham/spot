@@ -484,7 +484,7 @@ struct PaletteInput {
         self.operation = { text, workspace, _ in operation(text, workspace) }
     }
 
-    private init(prompt: String, operation: @escaping (String, Workspace, UserDefaults) -> ((UserDefaults) -> Void)?) {
+    private init(prompt: String, usingPreferences operation: @escaping (String, Workspace, UserDefaults) -> ((UserDefaults) -> Void)?) {
         self.prompt = prompt
         self.operation = operation
     }
@@ -604,16 +604,15 @@ struct PaletteInput {
             else { return nil }
             return manager.font(withFamily: family, traits: [], weight: 5, size: 12)?.fontName
         },
-        "client.setting.terminal.typography.style": Self(prompt: "Enter an installed style of the terminal font") { text, _, preferences in
+        "client.setting.terminal.typography.style": Self(prompt: "Enter an installed style of the terminal font", usingPreferences: { text, _, preferences in
             let style = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let name = preferences.string(forKey: WorkspacePreference.terminalFontName) ?? TerminalFontOptions.defaultFace
             guard let face = TerminalFontOptions.installedFace(style: style, of: name) else { return nil }
             return { defaults in
                 defaults.set(face, forKey: WorkspacePreference.terminalFontName)
                 defaults.set(false, forKey: WorkspacePreference.terminalBaseItalic)
-                defaults.set(TerminalFontWeight.regular.rawValue, forKey: WorkspacePreference.terminalFontWeight)
             }
-        },
+        }),
         "client.setting.terminal.advanced_fonts.character_spacing": Self(prompt: "Enter a number") { text, _ in
             guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), value.isFinite else { return nil }
             return { defaults in
