@@ -19,7 +19,6 @@ import (
 	"github.com/rvabraham/spot/server/blocks/filesystem"
 	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/session"
-	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
 
 const BytesProtocol = "rex.data.bytes.v1"
@@ -47,44 +46,6 @@ type dataTickets struct {
 	resumes         map[[16]byte]*resumableDownload
 	terminalResumes map[[16]byte]*terminalData
 	closed          bool
-}
-
-func (s *SessionControl) connectionScope(ctx context.Context) (context.Context, func()) {
-	s.mu.RLock()
-	if s.closed {
-		s.mu.RUnlock()
-		return ctx, nil
-	}
-	ctx, cleanup := newConnectionScope(ctx)
-	scope := ctx.Value(connectionKey{}).(*connectionScope)
-	scope.data = &s.data
-	scope.fixture = &s.fixture
-	scope.config = &s.config
-	scope.presentation = s.blockPresentation()
-	scope.subscribe = s.events.SubscribeLive
-	scope.publish = s.events.Publish
-	scope.startEvents()
-	scope.sessionExists = func(id apitypes.SessionID) bool { _, err := s.lookup(id); return err == nil }
-	scope.fixture.addClient(ctx, scope)
-	s.mu.RUnlock()
-	for _, client := range scope.fixture.clientsFor(apitypes.SessionID{}, false) {
-		if client.ID == scope.id {
-			_, _ = s.events.Publish("client_joined", map[string]any{"client": client})
-			break
-		}
-	}
-	return ctx, func() {
-		s.data.removeOwner(scope.id)
-		for id := range scope.attached {
-			s.publishSessionClientLost(id, scope.id)
-		}
-		cleanup()
-		scope.fixture.removeClient(scope.id)
-		_, _ = s.events.Publish("client_left", map[string]string{"client_id": scope.id})
-		s.mu.Lock()
-		s.maybeExitEmptyLocked()
-		s.mu.Unlock()
-	}
 }
 
 func (d *dataTickets) issue(ticket dataTicket) (string, error) {

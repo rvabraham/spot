@@ -305,9 +305,9 @@ final class SSHRemoteTransport {
         keepDirectory = true
     }
 
-    func connect(onDisconnect: @escaping () -> Void,
+    func connect(reconnectToken: String? = nil, onDisconnect: @escaping () -> Void,
                  onEvent: @escaping (ControlConnection.Object) -> Void) throws -> ControlConnection {
-        try ControlConnection(path: path, onDisconnect: onDisconnect, onEvent: onEvent)
+        try ControlConnection(path: path, reconnectToken: reconnectToken, onDisconnect: onDisconnect, onEvent: onEvent)
     }
 
     func forward(_ target: SSHForwardTarget) throws -> SSHPortForward {

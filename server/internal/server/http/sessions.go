@@ -37,6 +37,7 @@ type SessionControl struct {
 	hosts         fixtureHosts
 	remote        remoteSessions
 	fixture       fixtureState
+	reconnects    reconnectClients
 	events        *server.EventBus
 	config        configState
 	registry      *Registry
@@ -189,6 +190,7 @@ func (s *SessionControl) Close() {
 	all := s.sessions
 	s.sessions = nil
 	s.mu.Unlock()
+	s.reconnects.close()
 	for _, sess := range all {
 		sess.Close()
 	}

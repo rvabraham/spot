@@ -85,6 +85,11 @@ final class UnixWebSocket {
 
     func shutdown() { _ = Darwin.shutdown(fd, SHUT_RDWR) }
 
+    func closeGracefully() {
+        try? send(opcode: 8, Data([3, 232]), nonblocking: true)
+        shutdown()
+    }
+
     func setTimeout(seconds: Int) {
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -124,6 +129,10 @@ final class UnixWebSocket {
     }
 
     func send(opcode: UInt8, _ payload: Data) throws {
+        try send(opcode: opcode, payload, nonblocking: false)
+    }
+
+    private func send(opcode: UInt8, _ payload: Data, nonblocking: Bool) throws {
         var message = Data([0x80 | opcode])
         switch payload.count {
         case 0..<126:
@@ -140,7 +149,7 @@ final class UnixWebSocket {
         let mask = (0..<4).map { _ in UInt8.random(in: .min ... .max) }
         message.append(contentsOf: mask)
         message.append(contentsOf: payload.enumerated().map { $0.element ^ mask[$0.offset % 4] })
-        try write(message)
+        try write(message, nonblocking: nonblocking)
     }
 
     func receive() throws -> (UInt8, Data) {
@@ -184,14 +193,18 @@ final class UnixWebSocket {
         }
     }
 
-    private func write(_ message: Data) throws {
-        writeLock.lock()
+    private func write(_ message: Data, nonblocking: Bool = false) throws {
+        if nonblocking {
+            guard writeLock.try() else { return }
+        } else {
+            writeLock.lock()
+        }
         defer { writeLock.unlock() }
         try message.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
             var sent = 0
             while sent < bytes.count {
-                let size = Darwin.send(fd, base.advanced(by: sent), bytes.count - sent, 0)
+                let size = Darwin.send(fd, base.advanced(by: sent), bytes.count - sent, nonblocking ? MSG_DONTWAIT : 0)
                 if size < 0 && errno == EINTR { continue }
                 guard size > 0 else { throw Self.systemError("send") }
                 sent += size

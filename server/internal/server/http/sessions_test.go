@@ -308,9 +308,9 @@ func TestFixtureConnectionAttachment(t *testing.T) {
 	}
 	defer store.Close()
 	closed := make(chan struct{})
-	handler.connectionContext = func(ctx context.Context) (context.Context, func()) {
+	handler.connectionContext = func(ctx context.Context, _ string) (context.Context, func(error), error) {
 		ctx, cleanup := newConnectionScope(ctx)
-		return ctx, func() { cleanup(); close(closed) }
+		return ctx, func(error) { cleanup(); close(closed) }, nil
 	}
 	server := httptest.NewServer(handler)
 	defer server.Close()
@@ -552,6 +552,96 @@ func TestFixtureClientAndStatus(t *testing.T) {
 		t.Fatal(status)
 	}
 	call("server.whoami", "{}", &struct{ Principal fixturePrincipal }{})
+}
+
+func TestControlReconnectPreservesClientAndAttachment(t *testing.T) {
+	store, handler, err := NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	dial := func(token string) (*websocket.Conn, *welcomeClient) {
+		t.Helper()
+		conn, _, err := websocket.Dial(ctx, srv.URL+"/api/control", &websocket.DialOptions{Subprotocols: []string{ControlProtocol}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		if err := wsjson.Write(ctx, conn, map[string]any{
+			"type": "hello", "api_revision": Revision, "reconnect_token": token,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		msg, err := readControl(ctx, conn)
+		if err != nil || msg.Type != "welcome" || msg.Client == nil || msg.Client.Token == "" {
+			t.Fatal("expected WELCOME with a reconnect token", err)
+		}
+		return conn, msg.Client
+	}
+	call := func(conn *websocket.Conn, method string, args any, out any) {
+		t.Helper()
+		payload, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := exchange(ctx, conn, "1", method, payload)
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatal(method, err)
+		}
+	}
+	initial, welcome := dial("")
+	var target sessionTarget
+	call(initial, "session.create", struct{}{}, &target)
+	var attachment attachmentResult
+	call(initial, "session.attach", target, &attachment)
+	if attachment.ClientID != welcome.ID {
+		t.Fatal("the attached client does not match WELCOME")
+	}
+	observer, _ := dial("")
+	var before fixtureClients
+	call(observer, "session.list_clients", target, &before)
+	if len(before.Clients) != 1 {
+		t.Fatal("expected exactly one attached client")
+	}
+	_ = initial.CloseNow()
+	for {
+		var clients fixtureClients
+		call(observer, "session.list_clients", target, &clients)
+		if len(clients.Clients) == 1 && clients.Clients[0].State == "lost" &&
+			clients.Clients[0].LostAt != nil && clients.Clients[0].ID == welcome.ID {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	resumed, next := dial(welcome.Token)
+	if !next.Resumed || next.ID != welcome.ID {
+		t.Fatal("reconnect did not preserve the client ID")
+	}
+	var after fixtureClients
+	call(observer, "session.list_clients", target, &after)
+	if len(after.Clients) != 1 || after.Clients[0].ID != welcome.ID ||
+		after.Clients[0].State != "connected" || after.Clients[0].LostAt != nil ||
+		!after.Clients[0].Connected.Equal(before.Clients[0].Connected) {
+		t.Fatal("reconnect did not restore the original attachment", after)
+	}
+	if err := resumed.Close(websocket.StatusNormalClosure, ""); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		call(observer, "session.list_clients", target, &after)
+		if len(after.Clients) == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func TestFixtureTailscaleDisable(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 type connectionScope struct {
 	id            string
 	token         string
+	resumed       bool
 	ctx           context.Context
 	attached      map[apitypes.SessionID]*session.Session
 	data          *dataTickets
@@ -40,7 +41,6 @@ type connectionScope struct {
 
 type connectionKey struct{}
 
-// ? Fixture clients are anonymous connection-scoped identities without event replay.
 func newConnectionScope(ctx context.Context) (context.Context, func()) {
 	var id [16]byte
 	_, _ = rand.Read(id[:])
@@ -55,15 +55,19 @@ func newConnectionScope(ctx context.Context) (context.Context, func()) {
 }
 
 func (c *connectionScope) close() {
+	c.closeResources()
+	for id := range c.attached {
+		c.detach(id)
+	}
+}
+
+func (c *connectionScope) closeResources() {
 	c.undo.Release(apitypes.SessionID{})
 	if c.script != nil {
 		c.script.Close()
 	}
 	if c.stopEvents != nil {
 		c.stopEvents()
-	}
-	for id := range c.attached {
-		c.detach(id)
 	}
 }
 

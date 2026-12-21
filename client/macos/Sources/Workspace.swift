@@ -773,7 +773,7 @@ final class Workspace: ObservableObject {
                         }
                     })
                 }
-                return try runtime.openRemote(transport, resuming: resuming ? currentSession : nil,
+                return try runtime.openRemote(transport, attaching: resuming ? currentSession : nil, reconnecting: resuming,
                                               onDisconnect: { [weak self] in
                     DispatchQueue.main.async {
                         guard let self, self.remoteConnection == connectionID,
@@ -809,6 +809,11 @@ final class Workspace: ObservableObject {
                 case .failure(SSHRemoteError.challengeCancelled): break
                 case .failure(SSHRemoteError.challengeRejected):
                     self.connectHost(host, password: password, background: background)
+                case let .failure(error as POSIXError) where resuming && host.address.isFileURL &&
+                    (error.code == .ENOENT || error.code == .ECONNREFUSED):
+                    self.reconnectFailures += 1
+                    self.reconnectError = error.localizedDescription
+                    self.scheduleRemoteRetry(host, password: nil)
                 case let .failure(error as SSHRemoteError) where resuming && error.isConnectionFailure:
                     self.reconnectFailures += 1
                     self.reconnectError = error.localizedDescription
@@ -2028,7 +2033,7 @@ final class Workspace: ObservableObject {
                         throw SpotError.message("The source window is no longer connected to its remote session")
                     }
                     session = source.localSession
-                    return try openRemote(transport, resuming: sessionID, onDisconnect: onDisconnect, onEvent: onEvent)
+                    return try openRemote(transport, attaching: sessionID, onDisconnect: onDisconnect, onEvent: onEvent)
                 }
                 if let sessionID { return try attach(sessionID) }
                 if let existing = try listSessions().first { return try attach(existing.id) }
@@ -2080,10 +2085,11 @@ final class Workspace: ObservableObject {
             return try createSession()
         }
 
-        func openRemote(_ transport: RemoteTransport, resuming sessionID: String?,
+        func openRemote(_ transport: RemoteTransport, attaching sessionID: String?, reconnecting: Bool = false,
                         onDisconnect: @escaping () -> Void,
                         onEvent: @escaping (ControlConnection.Object) -> Void) throws -> OpenedSession {
-            let next = try transport.connect(onDisconnect: onDisconnect, onEvent: onEvent)
+            let token = reconnecting ? control?.reconnectToken : nil
+            let next = try transport.connect(reconnectToken: token, onDisconnect: onDisconnect, onEvent: onEvent)
             let previous = control
             let previousSession = session
             if previous === localControl { localSession = previousSession }

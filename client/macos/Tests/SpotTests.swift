@@ -2348,6 +2348,126 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testUnixRemoteAutomaticallyResumesAfterMissingAndRefusedSocket() throws {
+        let root = URL(fileURLWithPath: "/tmp/spot-reconnect-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try appBundle()
+        let server = try LocalSpotServer(bundle: bundle)
+        defer { server.stop() }
+        let probe = try server.connect()
+        defer { probe.close() }
+        let path = root.appendingPathComponent("relay").path
+        var relay: (() -> Void)?
+        defer { relay?() }
+        @Sendable nonisolated func forward(_ source: NWConnection, to destination: NWConnection) {
+            source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, finished, error in
+                if let data, !data.isEmpty {
+                    destination.send(content: data, completion: .contentProcessed { writeError in
+                        if finished || error != nil || writeError != nil {
+                            destination.cancel()
+                            source.cancel()
+                        } else {
+                            forward(source, to: destination)
+                        }
+                    })
+                } else {
+                    destination.cancel()
+                    source.cancel()
+                }
+            }
+        }
+        func startRelay() throws -> () -> Void {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .unix(path: path)
+            let listener = try NWListener(using: parameters)
+            let queue = DispatchQueue(label: "SpotTests.unix.reconnect")
+            let ready = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var connections: [NWConnection] = []
+            listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+            let target = probe.path
+            listener.newConnectionHandler = { inbound in
+                let outbound = NWConnection(to: .unix(path: target), using: .tcp)
+                connections.append(contentsOf: [inbound, outbound])
+                inbound.start(queue: queue)
+                outbound.start(queue: queue)
+                forward(inbound, to: outbound)
+                forward(outbound, to: inbound)
+            }
+            listener.start(queue: queue)
+            guard ready.wait(timeout: .now() + 3) == .success else {
+                listener.cancel()
+                throw SpotError.message("Unix test relay did not start")
+            }
+            return {
+                queue.sync {
+                    listener.cancel()
+                    connections.forEach { $0.cancel() }
+                }
+            }
+        }
+        relay = try startRelay()
+
+        let host = SSHRemoteHost(id: UUID(), address: URL(fileURLWithPath: path), name: "Retry Test")
+        let suite = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        defer { suite.removePersistentDomain(forName: root.lastPathComponent) }
+        let workspace = Workspace(bundle: bundle, remoteHosts: RemoteHosts(defaults: suite))
+        defer { workspace.shutdown() }
+        func waitFor(file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !predicate(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            XCTAssertTrue(predicate(), "Unix reconnect did not reach expected state", file: file, line: line)
+        }
+        workspace.start(on: host)
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        func client() throws -> ControlConnection.Object {
+            let result = try probe.request("session.list_clients", ["session_id": session])
+            let clients = try XCTUnwrap(result["clients"] as? [ControlConnection.Object])
+            XCTAssertEqual(clients.count, 1)
+            return try XCTUnwrap(clients.first)
+        }
+        let id = try XCTUnwrap(client()["client_id"] as? String)
+
+        relay?()
+        relay = nil
+        try? FileManager.default.removeItem(atPath: path)
+        waitFor { workspace.reconnectFailures == 1 }
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertEqual(try client()["connection_state"] as? String, "lost")
+        let deadSocket = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(deadSocket, 0)
+        defer { Darwin.close(deadSocket) }
+        var address = sockaddr_un()
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) {
+            $0.copyBytes(from: path.utf8CString.map(UInt8.init(bitPattern:)))
+        }
+        XCTAssertEqual(withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(deadSocket, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }, 0)
+        waitFor { workspace.reconnectFailures == 2 }
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertEqual(try client()["client_id"] as? String, id)
+        try FileManager.default.removeItem(atPath: path)
+        relay = try startRelay()
+
+        waitFor { workspace.reconnectingHost == nil }
+        XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.activePane?.id, pane)
+        XCTAssertEqual(try client()["client_id"] as? String, id)
+        XCTAssertEqual(try client()["connection_state"] as? String, "connected")
+    }
+
+    @MainActor
     func testRemoteHostReorderHandleExposesNativeAccessibilityRole() {
         let handle = RemoteHostReorderHandle(frame: NSRect(x: 0, y: 0, width: 20, height: 28))
         XCTAssertTrue(handle.isAccessibilityElement())
@@ -2639,7 +2759,14 @@ final class SpotTests: HelperOwningTestCase {
         workspace.terminal("write", pane: pane.id, args: ["data": "\r"])
         waitFor { screenContains("SPOT_FIRST_SELECTION") && screenContains("SPOT_SECOND_SELECTION") }
 
-        let remoteSession = workspace.currentSession
+        let remoteSession = try XCTUnwrap(workspace.currentSession)
+        func attachedClientID() throws -> String {
+            let result = try probe.request("session.list_clients", ["session_id": remoteSession])
+            let clients = try XCTUnwrap(result["clients"] as? [ControlConnection.Object])
+            XCTAssertEqual(clients.count, 1)
+            return try XCTUnwrap(clients.first?["client_id"] as? String)
+        }
+        let remoteClient = try attachedClientID()
         fixture?.terminate()
         fixture?.waitUntilExit()
         waitFor { workspace.reconnectingHost?.id == host.id }
@@ -2662,6 +2789,7 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(workspace.reconnectFailures, 0)
         XCTAssertNil(workspace.reconnectError)
         XCTAssertEqual(workspace.currentSession, remoteSession)
+        XCTAssertEqual(try attachedClientID(), remoteClient)
         XCTAssertNil(hosts.failures[host.id])
         let restoredPane = try XCTUnwrap(workspace.activePane)
         XCTAssertEqual(restoredPane.id, pane.id)
