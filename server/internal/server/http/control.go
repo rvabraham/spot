@@ -347,10 +347,10 @@ func CallAttached(ctx context.Context, url, session, method string, payload json
 		return nil, err
 	}
 	defer client.Close()
-	return client.callAttached(ctx, session, method, payload)
+	return client.CallAttached(ctx, session, method, payload)
 }
 
-func (client *ControlClient) callAttached(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
+func (client *ControlClient) CallAttached(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
 	if session != "" && method != "session.attach" {
 		args, err := json.Marshal(map[string]string{"session_id": session})
 		if err != nil {
@@ -367,6 +367,7 @@ type ControlClient struct {
 	conn       *websocket.Conn
 	events     []ControlMessage
 	writeLimit int
+	cleanup    func()
 }
 
 type RequestTooLargeError struct {
@@ -380,6 +381,19 @@ func (e *RequestTooLargeError) Error() string {
 func OpenControl(ctx context.Context, url string, headers http.Header) (*ControlClient, error) {
 	options := &websocket.DialOptions{Subprotocols: []string{ControlProtocol}, HTTPHeader: headers, CompressionMode: websocket.CompressionNoContextTakeover}
 	return openControl(ctx, url, options)
+}
+
+func OpenTransportControl(ctx context.Context, endpoint string, transport *http.Client, cleanup func()) (*ControlClient, error) {
+	client, err := openControl(ctx, endpoint, &websocket.DialOptions{
+		HTTPClient: transport, Subprotocols: []string{ControlProtocol},
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	})
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	client.cleanup = cleanup
+	return client, nil
 }
 
 func openControl(ctx context.Context, url string, options *websocket.DialOptions) (*ControlClient, error) {
@@ -422,7 +436,7 @@ func CallUnixAttached(ctx context.Context, socket, session, method string, paylo
 		return nil, err
 	}
 	defer client.Close()
-	return client.callAttached(ctx, session, method, payload)
+	return client.CallAttached(ctx, session, method, payload)
 }
 
 func unixHTTPClient(socket string) *http.Client {
@@ -444,7 +458,12 @@ func OpenUnixControl(ctx context.Context, socket string) (*ControlClient, error)
 	})
 }
 
-func (c *ControlClient) Close() error { return c.conn.CloseNow() }
+func (c *ControlClient) Close() error {
+	if c.cleanup != nil {
+		defer c.cleanup()
+	}
+	return c.conn.CloseNow()
+}
 
 // Call sends a request and waits for the response. Calls must not overlap.
 func (c *ControlClient) Call(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, error) {

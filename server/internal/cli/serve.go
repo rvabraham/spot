@@ -21,6 +21,7 @@ import (
 	"github.com/rvabraham/spot/server/blocks/onboarding"
 	"github.com/rvabraham/spot/server/blocks/terminal"
 	"github.com/rvabraham/spot/server/internal/cgroup"
+	"github.com/rvabraham/spot/server/internal/devicepair"
 	"github.com/rvabraham/spot/server/internal/devicepolicy"
 	"github.com/rvabraham/spot/server/internal/script"
 	control "github.com/rvabraham/spot/server/internal/server/http"
@@ -304,6 +305,9 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 		if control.HasTailnetPrincipal(r.Context()) {
 			return true
 		}
+		if _, ok := devicepair.Principal(r.Context()); ok {
+			return true
+		}
 		addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 		if _, ok := addr.(*net.UnixAddr); ok {
 			return true
@@ -315,6 +319,15 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 	if err != nil {
 		return err
 	}
+	pairedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, _ := devicepair.Principal(r.Context())
+		handler.ServeHTTP(w, r.WithContext(control.SetPairedPrincipal(r.Context(), name)))
+	})
+	pairing, err := devicepair.New(ctx, netState, pairedHandler, func() error { return devicepolicy.Current().AllowPairing() })
+	if err != nil {
+		return err
+	}
+	store.SetPairingController(pairing)
 	tailnetController := tailnet.New(netState, listen.tailnet, handler, logger, func() error { return devicepolicy.Current().AllowTailscale() })
 	store.SetTailscaleController(tailnetController)
 	defer tailnetController.TailscaleDisable(context.Background())
@@ -408,6 +421,15 @@ func runServerContext(ctx context.Context, socket, stateDir string, mode os.File
 			logger.Warn("Tailscale could not be enabled", "error", err)
 		}
 	}
+	pairingDone := make(chan struct{})
+	go func() {
+		defer close(pairingDone)
+		pairing.Run()
+	}()
+	defer func() {
+		stop()
+		<-pairingDone
+	}()
 	select {
 	case err := <-served:
 		return err

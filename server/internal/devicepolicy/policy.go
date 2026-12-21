@@ -7,22 +7,26 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 
 	"github.com/tailscale/hujson"
+	"golang.org/x/mod/semver"
 )
 
 type Policy struct {
-	Version   int       `json:"version"`
-	ManagedBy string    `json:"managed_by"`
-	Remote    *bool     `json:"allow_remote_access"`
-	Tailscale *bool     `json:"allow_tailscale"`
-	Pairing   *bool     `json:"allow_pairing"`
-	Anonymous *bool     `json:"allow_anonymous"`
-	Origins   *[]string `json:"websocket_origins"`
-	path      string
-	err       error
+	Version        int       `json:"version"`
+	MinimumVersion string    `json:"minimum_version"`
+	ManagedBy      string    `json:"managed_by"`
+	Remote         *bool     `json:"allow_remote_access"`
+	Tailscale      *bool     `json:"allow_tailscale"`
+	Pairing        *bool     `json:"allow_pairing"`
+	Anonymous      *bool     `json:"allow_anonymous"`
+	Origins        *[]string `json:"websocket_origins"`
+	path           string
+	err            error
+	buildVersion   string
 }
 
 func Current() Policy {
@@ -40,6 +44,9 @@ func Current() Policy {
 
 func load(path string) Policy {
 	p := Policy{path: path}
+	if build, ok := debug.ReadBuildInfo(); ok {
+		p.buildVersion = build.Main.Version
+	}
 	p.err = func() error {
 		file, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -73,7 +80,7 @@ func (p *Policy) decode(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	for _, name := range []string{"allow_remote_access", "allow_tailscale", "allow_pairing", "allow_anonymous", "websocket_origins"} {
+	for _, name := range []string{"allow_remote_access", "allow_tailscale", "allow_pairing", "allow_anonymous", "websocket_origins", "minimum_version"} {
 		if raw, ok := fields[name]; ok && string(raw) == "null" {
 			return fmt.Errorf("%s must not be null", name)
 		}
@@ -84,12 +91,40 @@ func (p *Policy) decode(data []byte) error {
 	if p.Version != 1 {
 		return errors.New("expected device policy version 1")
 	}
+	if _, set := fields["minimum_version"]; set && releaseVersion(p.MinimumVersion) == "" {
+		return errors.New("minimum_version must be a semantic version")
+	}
+	return nil
+}
+
+func releaseVersion(version string) string {
+	version = "v" + strings.TrimPrefix(version, "v")
+	if !semver.IsValid(version) ||
+		strings.Count(strings.SplitN(strings.SplitN(version, "-", 2)[0], "+", 2)[0], ".") != 2 {
+		return ""
+	}
+	return version
+}
+
+func (p Policy) minimumRestriction() error {
+	if p.err != nil {
+		return fmt.Errorf("invalid device policy at %s: %w", p.path, p.err)
+	}
+	if p.MinimumVersion != "" {
+		version := releaseVersion(p.buildVersion)
+		if version == "" {
+			return fmt.Errorf("the device policy at %s requires Spot %s or newer, but this Spot build has no release version (upgrade Spot to turn these features on)", p.path, p.MinimumVersion)
+		}
+		if semver.Compare(version, releaseVersion(p.MinimumVersion)) < 0 {
+			return fmt.Errorf("the device policy at %s requires Spot %s or newer, but this is Spot %s (upgrade Spot to turn these features on)", p.path, p.MinimumVersion, strings.TrimPrefix(p.buildVersion, "v"))
+		}
+	}
 	return nil
 }
 
 func (p Policy) restriction(name string, value *bool) error {
-	if p.err != nil {
-		return fmt.Errorf("invalid device policy at %s: %w", p.path, p.err)
+	if err := p.minimumRestriction(); err != nil {
+		return err
 	}
 	if p.Remote != nil && !*p.Remote {
 		name, value = "allow_remote_access", p.Remote
@@ -105,7 +140,7 @@ func (p Policy) AllowPairing() error   { return p.restriction("allow_pairing", p
 func (p Policy) AllowAnonymous() error { return p.restriction("allow_anonymous", p.Anonymous) }
 
 func (p Policy) FilterOrigins(patterns []string) []string {
-	if p.err != nil {
+	if p.minimumRestriction() != nil {
 		return nil
 	}
 	if p.Origins == nil {

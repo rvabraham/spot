@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
+	"github.com/rvabraham/spot/server/internal/devicepair"
+	"github.com/rvabraham/spot/server/internal/devicepolicy"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 type endpoint struct {
@@ -46,6 +48,14 @@ func (t *endpoint) callAPIMethod(cmd *cobra.Command, session, method string, pay
 }
 
 func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
+	if t.isHostLabel() {
+		client, err := t.openPairedControl(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer client.Close()
+		return client.CallAttached(ctx, session, method, payload)
+	}
 	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
 		if !filepath.IsAbs(socket) {
 			return nil, errors.New("an absolute Unix socket path is required")
@@ -71,6 +81,9 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 }
 
 func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, error) {
+	if t.isHostLabel() {
+		return t.openPairedControl(ctx)
+	}
 	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
 		if !filepath.IsAbs(socket) {
 			return nil, errors.New("an absolute Unix socket path is required")
@@ -82,6 +95,29 @@ func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, err
 		return nil, err
 	}
 	return control.OpenControl(ctx, address.String(), t.controlOptions())
+}
+
+func (t *endpoint) isHostLabel() bool {
+	return t.server != "" && !strings.ContainsAny(t.server, ":/\\")
+}
+
+func (t *endpoint) openPairedControl(ctx context.Context) (*control.ControlClient, error) {
+	if err := devicepolicy.Current().AllowPairing(); err != nil {
+		return nil, err
+	}
+	root, err := serverStateRoot("")
+	if err != nil {
+		return nil, err
+	}
+	peer, err := devicepair.Lookup(root, t.server)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("explicit HTTP or WebSocket server URL required")
+	}
+	if err != nil {
+		return nil, err
+	}
+	transport, closeTransport := peer.HTTPClient()
+	return control.OpenTransportControl(ctx, "ws://paired/api/control", transport, closeTransport)
 }
 
 func (t *endpoint) newAPICommand() *cobra.Command {

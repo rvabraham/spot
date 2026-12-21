@@ -36,6 +36,7 @@ func (a *App) newRootCommand() *cobra.Command {
 	hosts := target.newHostsCommand()
 	root.AddCommand(target.newServerCommand(), target.newSessionCommand(), clients, hosts, target.newBlockCommand(), target.newWindowCommand(), target.newSessionListCommand(), target.newSessionCreateCommand(), target.newSessionKillCommand(), target.newRunOrSplitCommand(false), target.newRunOrSplitCommand(true), target.newWhoamiCommand(), a.newVersionCommand(), target.newAPICommand(), newCompletionCommand())
 	root.AddCommand(target.newZoomCommandWithDescription())
+	root.AddCommand(target.newPairCommand())
 	root.AddCommand(target.newCpCommand(), target.newFocusCommand(), target.newMoveCommandWithDescription(), target.newSwapCommandWithDescription())
 	root.AddCommand(target.newBlockSendCommand(), target.newCaptureCommandWithDescription())
 	root.AddCommand(target.newBlockSendKeyCommand())

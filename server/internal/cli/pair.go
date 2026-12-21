@@ -1,0 +1,220 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/rvabraham/spot/server/internal/devicepair"
+	"github.com/rvabraham/spot/server/internal/devicepolicy"
+	"github.com/rvabraham/spot/server/internal/server"
+	"github.com/spf13/cobra"
+)
+
+func (t *endpoint) newPairCommand() *cobra.Command {
+	var name string
+	var noWait, asJSON bool
+	cmd := &cobra.Command{Use: "pair [LINK]", Short: "Pair a device so it can reach a server magically.", Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				return joinPairedServer(cmd, args[0], name)
+			}
+			local := t.pairEndpoint()
+			return local.pairOpen(cmd, name, noWait, asJSON)
+		}}
+	cmd.Flags().StringVar(&name, "name", "", "call the server NAME (defaults to the host name)")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "print the link and exit without waiting for a device")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output the link and the pairing status as JSON, without waiting")
+	for _, spec := range []struct {
+		name, use, short string
+		args             cobra.PositionalArgs
+	}{
+		{"list", "list", "List the paired devices", cobra.NoArgs},
+		{"remove", "remove DEVICE", "Unpair a device", cobra.ExactArgs(1)},
+		{"confirm", "confirm ID|CODE", "Allow the device that is waiting to pair", cobra.RangeArgs(1, 2)},
+		{"reject", "reject ID|CODE", "Turn away the device that is waiting to pair", cobra.RangeArgs(1, 2)},
+		{"close", "close", "Stop the pairing link from working", cobra.NoArgs},
+	} {
+		var jsonOutput bool
+		child := &cobra.Command{Use: spec.use, Short: spec.short, Args: spec.args, RunE: func(cmd *cobra.Command, args []string) error {
+			local := t.pairEndpoint()
+			return local.pairAction(cmd, spec.name, strings.Join(args, " "), jsonOutput)
+		}}
+		child.Flags().BoolVar(&jsonOutput, "json", false, "output the pairing status as JSON")
+		cmd.AddCommand(child)
+	}
+	return cmd
+}
+
+func (t *endpoint) pairEndpoint() endpoint {
+	local := *t
+	if local.server == "" {
+		local.server = os.Getenv("SPOT_SERVER")
+	}
+	if local.server == "" {
+		if root, err := serverStateRoot(""); err == nil {
+			local.server = "unix://" + filepath.Join(root, "run", "server.sock")
+		}
+	}
+	return local
+}
+
+func joinPairedServer(cmd *cobra.Command, link, label string) error {
+	if err := devicepolicy.Current().AllowPairing(); err != nil {
+		return fmt.Errorf("pairing is turned off by this machine's device policy: %w", err)
+	}
+	root, err := serverStateRoot("")
+	if err != nil {
+		return err
+	}
+	peer, err := devicepair.Join(cmd.Context(), root, link, label, func(name, code string) error {
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Asking %s to pair with this device.\n\nCode: %s\n\nCheck that %s shows the same code, then allow this device there.\nWaiting for an answer. Press Ctrl-C to stop.\n", name, code, name)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "\nPaired with %s. To reach it, run:\n\n  spot -S %s ls\n", peer.Label, peer.Label)
+	return err
+}
+
+func (t *endpoint) pairCall(cmd *cobra.Command, operation string, input any) (json.RawMessage, error) {
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	return t.callAPIMethod(cmd, "", "server.pairing."+operation, payload)
+}
+
+func (t *endpoint) pairOpen(cmd *cobra.Command, name string, noWait, asJSON bool) error {
+	raw, err := t.pairCall(cmd, "open", server.ServerPairingOpenInput{Name: name})
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return renderAPIJSON(cmd.OutOrStdout(), raw, true)
+	}
+	var invite server.ServerPairingOpenOutput
+	if err := json.Unmarshal(raw, &invite); err != nil {
+		return err
+	}
+	qr, err := renderQRCode(invite.Link)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Scan this code with Spot on another device, or run:\n\n%s\n  spot pair %s\n", qr, invite.Link); err != nil {
+		return err
+	}
+	stdin, ok := cmd.InOrStdin().(*os.File)
+	if noWait || !ok || !(systemWorldEnv{}).IsTerminal(stdin) {
+		return nil
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), t.timeout)
+		defer cancel()
+		_, _ = t.invokeAPI(ctx, "", "server.pairing.close", nil)
+	}()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for time.Now().Before(invite.Pairing.OpenUntil) {
+		select {
+		case <-cmd.Context().Done():
+			return cmd.Context().Err()
+		case <-ticker.C:
+		}
+		status, err := t.pairStatus(cmd)
+		if err != nil {
+			return err
+		}
+		if status.OpenUntil.IsZero() {
+			return nil
+		}
+		if status.Request.DeviceID == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Device: %s\nCode: %s\nDoes the code match? [y/N] ", status.Request.Name, status.Request.Code); err != nil {
+			return err
+		}
+		input := make(chan string, 1)
+		go func() {
+			answer, _ := bufio.NewReader(stdin).ReadString('\n')
+			input <- strings.TrimSpace(answer)
+		}()
+		select {
+		case <-cmd.Context().Done():
+			return cmd.Context().Err()
+		case answer := <-input:
+			if strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes") {
+				return t.pairAction(cmd, "confirm", status.Request.DeviceID, false)
+			}
+			return t.pairAction(cmd, "reject", status.Request.DeviceID, false)
+		}
+	}
+	return nil
+}
+
+func (t *endpoint) pairStatus(cmd *cobra.Command) (server.ServerPairingStatus, error) {
+	raw, err := t.readServerStatus(cmd)
+	var response server.ServerPairingCloseOutput
+	if err == nil {
+		err = json.Unmarshal(raw, &response)
+	}
+	if err == nil && response.Pairing.State == "" {
+		err = errors.New("this server does not support pairing")
+	}
+	return response.Pairing, err
+}
+
+func (t *endpoint) pairAction(cmd *cobra.Command, action, selector string, asJSON bool) error {
+	out := cmd.OutOrStdout()
+	if action == "list" {
+		status, err := t.pairStatus(cmd)
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			raw, err := json.Marshal(server.ServerPairingCloseOutput{Pairing: status})
+			if err != nil {
+				return err
+			}
+			return renderAPIJSON(out, raw, true)
+		}
+		if status.Request.DeviceID != "" {
+			if _, err := fmt.Fprintf(out, "Device waiting to pair: %s\nCode: %s\n", status.Request.Name, status.Request.Code); err != nil {
+				return err
+			}
+		}
+		if len(status.Devices) == 0 {
+			_, err = fmt.Fprintln(out, "No paired devices.")
+			return err
+		}
+		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tID\tCONNECTED")
+		for _, device := range status.Devices {
+			fmt.Fprintf(w, "%s\t%.8s\t%t\n", device.Name, device.ID, device.Connected)
+		}
+		return w.Flush()
+	}
+	var input any = struct{}{}
+	if selector != "" {
+		input = map[string]string{"device_id": selector}
+	}
+	raw, err := t.pairCall(cmd, action, input)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return renderAPIJSON(out, raw, true)
+	}
+	_, err = fmt.Fprintln(out, map[string]string{
+		"close": "The pairing link no longer works.", "confirm": "Device paired.", "reject": "Device rejected.", "remove": "Device unpaired.",
+	}[action])
+	return err
+}

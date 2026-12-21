@@ -50,6 +50,10 @@ func SetTailnetPrincipal(ctx context.Context, display string) context.Context {
 	return context.WithValue(ctx, tailnetPrincipalKey{}, fixturePrincipal{Kind: "tailscale", Transport: "tailscale", Display: display})
 }
 
+func SetPairedPrincipal(ctx context.Context, display string) context.Context {
+	return context.WithValue(ctx, fixturePrincipalKey{}, fixturePrincipal{Kind: "paired", Transport: "pair", Display: display})
+}
+
 func HasTailnetPrincipal(ctx context.Context) bool {
 	_, ok := ctx.Value(tailnetPrincipalKey{}).(fixturePrincipal)
 	return ok
@@ -187,7 +191,7 @@ type fixtureClients struct {
 }
 
 func (s *SessionControl) addFixtureMethods(methods map[string]Method) {
-	methods["server.status"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) { return s.fixtureStatus(), nil })
+	methods["server.status"] = decodeMethod(func(ctx context.Context, _ struct{}) (any, error) { return s.fixtureStatus(ctx), nil })
 	methods["server.version"] = decodeMethod(func(_ context.Context, _ struct{}) (any, error) {
 		version := map[string]any{"rex_version": "fixture", "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false, "api_revision": Revision}
 		if build, ok := debug.ReadBuildInfo(); ok {
@@ -298,7 +302,7 @@ func (f *fixtureState) setLabel(id, label string) (fixtureClient, error) {
 	return fixtureClient{}, errors.New("client not found")
 }
 
-func (s *SessionControl) fixtureStatus() map[string]any {
+func (s *SessionControl) fixtureStatus(ctx context.Context) map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	status := server.ServerTailscaleStatus{State: "disabled"}
@@ -309,8 +313,16 @@ func (s *SessionControl) fixtureStatus() map[string]any {
 	if status.HTTPS.URL != "" {
 		listeners = append(slices.Clone(listeners), fixtureListener{status.HTTPS.URL, nil, "tailscale", "tailscale_identity", false})
 	}
+	pairing := server.ServerPairingStatus{State: "off"}
+	if s.pairing != nil {
+		pairing = s.pairing.PairingStatus()
+		if !isLocalControl(ctx) {
+			pairing.Request = server.ServerPairingRequest{}
+			pairing.Devices = nil
+		}
+	}
 	return map[string]any{"pid": os.Getpid(), "instance_id": s.fixture.instance, "host_id": s.fixture.host,
 		"started_at": s.fixture.started, "exit_empty": s.exitEmpty, "session_count": len(s.sessions), "api_revision": Revision,
-		"config": s.config.status(), "listeners": listeners, "pairing": map[string]string{"state": "off"},
+		"config": s.config.status(), "listeners": listeners, "pairing": pairing,
 		"tailscale": status}
 }
