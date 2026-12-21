@@ -2189,7 +2189,7 @@ struct SpotSettingsView: View {
                 }
                 .frame(width: width, height: 56)
                 .background {
-                    previewBackdrop(radius: 14)
+                    previewBackdrop(radius: 14, appIcon: true)
                 }
                 .overlay { selectionOutline(selected, radius: 16, tint: previewSelectionTint) }
                 Group {
@@ -2370,27 +2370,44 @@ struct SpotSettingsView: View {
         .background(dark ? Color(white: 0.045) : .white, in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func previewBackdrop(radius: CGFloat) -> some View {
+    private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
-        let top = color(dark: (1, 72, 137), light: (0, 162, 252))
-        let bottom = color(dark: (0, 42, 93), light: (0, 92, 196))
-        let highlight = color(dark: (0, 115, 191), light: (0, 193, 255))
-        let shadow = color(dark: (0, 27, 76), light: (0, 98, 219))
+        let top = appIcon ? color(dark: (0, 72, 136), light: (0, 166, 255))
+            : color(dark: (1, 72, 137), light: (0, 162, 252))
+        let bottom = appIcon ? color(dark: (0, 42, 91), light: (0, 89, 196))
+            : color(dark: (0, 42, 93), light: (0, 92, 196))
+        let highlight = appIcon ? color(dark: (0, 117, 187), light: (0, 194, 255))
+            : color(dark: (0, 115, 191), light: (0, 193, 255))
+        let shadow = appIcon ? color(dark: (0, 24, 67), light: (0, 63, 165))
+            : color(dark: (0, 27, 76), light: (0, 98, 219))
         return shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
             .overlay {
                 Canvas { context, size in
-                    func facet(_ points: [CGPoint], fill: Color) {
+                    func facet(_ points: [CGPoint], _ shading: GraphicsContext.Shading) {
                         let vertices = points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
                         var path = Path()
                         path.addLines(vertices)
                         path.closeSubpath()
-                        context.fill(path, with: .color(fill))
+                        context.fill(path, with: shading)
                     }
-                    facet([.init(x: 0, y: 0.38), .init(x: 0.33, y: 1), .init(x: 0, y: 1)], fill: shadow.opacity(0.55))
-                    facet([.init(x: 0, y: 0.80), .init(x: 0.42, y: 0), .init(x: 0.65, y: 0),
-                           .init(x: 0.03, y: 1)], fill: highlight.opacity(0.45))
-                    facet([.init(x: 0.42, y: 1), .init(x: 1, y: 0.37), .init(x: 1, y: 0.66),
-                           .init(x: 0.70, y: 1)], fill: highlight.opacity(0.35))
+                    if appIcon {
+                        func gradient(_ colors: [Color]) -> GraphicsContext.Shading {
+                            .linearGradient(Gradient(colors: colors), startPoint: .zero,
+                                            endPoint: CGPoint(x: size.width, y: size.height))
+                        }
+                        facet([.init(x: 0, y: 0.32), .init(x: 0.25, y: 0.69), .init(x: 0.06, y: 1),
+                               .init(x: 0, y: 1)], gradient([.clear, highlight.opacity(0.82), .clear]))
+                        facet([.init(x: 0.07, y: 1), .init(x: 0.64, y: 0), .init(x: 0.81, y: 0),
+                               .init(x: 0.24, y: 1)], gradient([.clear, shadow.opacity(0.37), shadow.opacity(0.54)]))
+                        facet([.init(x: 0.36, y: 1), .init(x: 1, y: 0.28), .init(x: 1, y: 0.54),
+                               .init(x: 0.63, y: 1)], gradient([.clear, highlight.opacity(0.17), highlight.opacity(0.44)]))
+                    } else {
+                        facet([.init(x: 0, y: 0.38), .init(x: 0.33, y: 1), .init(x: 0, y: 1)], .color(shadow.opacity(0.55)))
+                        facet([.init(x: 0, y: 0.80), .init(x: 0.42, y: 0), .init(x: 0.65, y: 0),
+                               .init(x: 0.03, y: 1)], .color(highlight.opacity(0.45)))
+                        facet([.init(x: 0.42, y: 1), .init(x: 1, y: 0.37), .init(x: 1, y: 0.66),
+                               .init(x: 0.70, y: 1)], .color(highlight.opacity(0.35)))
+                    }
                 }
                 .clipShape(shape)
             }
@@ -2667,7 +2684,7 @@ struct SpotSettingsView: View {
         let accent = Color(nsColor: SettingsTheme.color(theme.palette[4]))
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 7) {
                         Text("Aa").font(.system(size: 19, weight: .medium))
                         Spacer(minLength: 0)
@@ -2676,7 +2693,7 @@ struct SpotSettingsView: View {
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
                             .background(selected ? foreground : accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
-                        RoundedRectangle(cornerRadius: 4)
+                        RoundedRectangle(cornerRadius: 3)
                             .fill(accent)
                             .frame(width: 12, height: 22)
                             .overlay(alignment: .bottom) {
@@ -2687,8 +2704,9 @@ struct SpotSettingsView: View {
                     .padding(.leading, 5).padding(.trailing, 9)
                     HStack(spacing: -2) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { index, rgb in
-                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
-                                .overlay { Circle().strokeBorder(background, lineWidth: 1) }
+                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb)))
+                                .frame(width: 14, height: 14)
+                                .background(Circle().fill(background).padding(-1))
                                 .zIndex(-Double(index))
                         }
                     }
@@ -2776,7 +2794,7 @@ struct SpotSettingsView: View {
                                                       advance: TerminalFontOptions.cellAdvance(for: font))
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
-            (Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
+            (Text("~/app").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
                 + Text(" ⑂ main").foregroundColor(scheme == .dark ? Color(red: 188/255, green: 140/255, blue: 1) : .purple)
                 + Text(" $ swift build && swift test"))
                 .tracking(spacing)
@@ -3300,7 +3318,7 @@ struct SpotSettingsView: View {
                     )
                 }
             Image(systemName: host.displayIcon.symbol)
-                .font(.system(size: 17))
+                .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 32)
                 .background(color(dark: (30, 34, 40), light: (225, 226, 226)), in: RoundedRectangle(cornerRadius: 9))
