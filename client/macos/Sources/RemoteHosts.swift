@@ -342,7 +342,7 @@ struct RemoteHostEditor: View {
                         .background(alignment: .trailing) {
                             Circle().fill(.primary.opacity(0.08))
                                 .frame(width: 20, height: 20)
-                                .padding(.trailing, 3)
+                                .padding(.trailing, 10)
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
@@ -432,6 +432,14 @@ struct RemoteHostEditor: View {
                             .allowsHitTesting(false)
                         RoundedRectangle(cornerRadius: 5)
                             .strokeBorder(border)
+                            .allowsHitTesting(false)
+                        let focusedBorder = Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x2d5a98 : 0x77a7ef))
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(focusedBorder)
+                            .mask {
+                                Rectangle().frame(height: 5).frame(maxHeight: .infinity, alignment: .top)
+                                Rectangle().frame(width: 5).frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             .allowsHitTesting(false)
                         let innerFocus = Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x2a5696 : 0x75a4ec))
                         RoundedRectangle(cornerRadius: 5)

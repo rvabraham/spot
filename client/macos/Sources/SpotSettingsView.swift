@@ -2513,10 +2513,13 @@ struct SpotSettingsView: View {
         let glass = interfaceStyle.isGlass
         let lightClassic = scheme == .light && !glass
         let divider = Color(nsColor: SettingsTheme.color(
-            dark ? 0x25292e : (glass ? 0xc7cdd1 : (lightClassic ? 0xe1e1e1 : 0xededed))
+            dark ? (glass ? (scheme == .light ? 0x2b3944 : 0x282e3a) : 0x25292e)
+                 : (glass ? 0xc7cdd1 : (lightClassic ? 0xe1e1e1 : 0xededed))
         ))
-        let detail = Color(nsColor: SettingsTheme.color(dark ? (glass ? 0x10141b : 0x0d1117) : (lightClassic ? 0xfcfcfc : 0xffffff)))
-        let shell = Color(nsColor: SettingsTheme.color(dark ? 0x090d13 : 0xf9f9f9))
+        let darkDetail: UInt32 = glass ? (scheme == .light ? 0x10161c : 0x10141b) : 0x0d1117
+        let darkShell: UInt32 = glass ? (scheme == .light ? 0x1e2831 : 0x1b202b) : 0x090d13
+        let detail = Color(nsColor: SettingsTheme.color(dark ? darkDetail : (lightClassic ? 0xfcfcfc : 0xffffff)))
+        let shell = Color(nsColor: SettingsTheme.color(dark ? darkShell : 0xf9f9f9))
         let top = glass && !dark ? Color(nsColor: SettingsTheme.color(scheme == .light ? 0xdbe8f2 : 0xd7dde3)) : shell
         let bottom = glass && !dark ? Color(nsColor: SettingsTheme.color(scheme == .light ? 0xc4d1dc : 0xcad1d9)) : shell
         return VStack(alignment: .leading, spacing: 3) {
@@ -2875,7 +2878,8 @@ struct SpotSettingsView: View {
         let background = Color(nsColor: SettingsTheme.color(theme.background))
         let ringTint = Color(nsColor: SettingsTheme.color(dark ? 0x2b83ff : 0x0061f6))
         let promptAccent = themePreviewAccent(theme.previewPromptAccent)
-        let cursorAccent = themePreviewAccent(theme.previewCursorAccent)
+        let isDefault = theme.id == (dark ? SettingsTheme.dark.first?.id : SettingsTheme.light.first?.id)
+        let cursorAccent = isDefault ? ringTint : themePreviewAccent(theme.previewCursorAccent)
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 13) {
