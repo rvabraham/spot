@@ -2326,7 +2326,7 @@ struct SpotSettingsView: View {
                 }
                 .frame(width: width, height: 56)
                 .background {
-                    previewBackdrop(radius: 14, appIcon: true)
+                    previewBackdrop(radius: 14, appIcon: true, wide: icon == .system)
                 }
                 .overlay { selectionOutline(selected, radius: 16, tint: previewSelectionTint, softened: true) }
                 Group {
@@ -2546,7 +2546,7 @@ struct SpotSettingsView: View {
                     in: RoundedRectangle(cornerRadius: scheme == .light ? 8 : 6))
     }
 
-    private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
+    private func previewBackdrop(radius: CGFloat, appIcon: Bool = false, wide: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         let top = appIcon ? color(dark: (0, 68, 132), light: (0, 160, 255))
             : color(dark: (0, 70, 136), light: (0, 165, 255))
@@ -2571,23 +2571,26 @@ struct SpotSettingsView: View {
                             .linearGradient(Gradient(colors: colors), startPoint: .zero,
                                             endPoint: CGPoint(x: size.width, y: size.height))
                         }
-                        facet([.init(x: 0, y: 0.32), .init(x: 0.25, y: 0.69), .init(x: 0.06, y: 1),
-                               .init(x: 0, y: 1)], gradient([.clear, highlight.opacity(0.82), .clear]))
-                        facet([.init(x: 0.04, y: 1), .init(x: 0.46, y: 0), .init(x: 0.62, y: 0),
-                               .init(x: 0.19, y: 1)], gradient([shadow.opacity(0.20), shadow.opacity(0.37), shadow.opacity(0.54)]))
-                        facet([.init(x: 0.32, y: 1), .init(x: 1, y: 0.25), .init(x: 1, y: 0.51),
-                               .init(x: 0.56, y: 1)], gradient([.clear, highlight.opacity(0.17), highlight.opacity(0.44)]))
+                        facet([.init(x: 0, y: 0.25), .init(x: wide ? 0.19 : 0.27, y: 0.75),
+                               .init(x: wide ? 0.05 : 0.15, y: 1), .init(x: 0, y: 1)],
+                              gradient([.clear, highlight.opacity(wide ? 0.36 : 0.90), .clear]))
+                        facet([.init(x: wide ? 0.20 : 0.04, y: 1), .init(x: wide ? 0.53 : 0.46, y: 0),
+                               .init(x: wide ? 0.66 : 0.62, y: 0), .init(x: wide ? 0.32 : 0.19, y: 1)],
+                              gradient([shadow.opacity(0.20), shadow.opacity(0.37), shadow.opacity(0.54)]))
+                        facet([.init(x: wide ? 0.60 : 0.32, y: 1), .init(x: 1, y: wide ? 0.08 : 0.25),
+                               .init(x: 1, y: wide ? 0.78 : 0.51), .init(x: wide ? 0.97 : 0.56, y: 1)],
+                              gradient([.clear, highlight.opacity(wide ? 0.58 : 0.17), highlight.opacity(wide ? 0.55 : 0.44)]))
                     } else {
                         func diagonalGradient(_ colors: [Color]) -> GraphicsContext.Shading {
                             .linearGradient(Gradient(colors: colors), startPoint: .zero,
                                             endPoint: CGPoint(x: size.width, y: size.height))
                         }
                         facet([.init(x: scheme == .light ? 0.25 : 0.29, y: 0),
-                               .init(x: scheme == .light ? 0.49 : 0.48, y: 0), .init(x: 1, y: 0.44),
+                               .init(x: scheme == .light ? 0.43 : 0.44, y: 0), .init(x: 1, y: 0.44),
                                .init(x: 1, y: 0.68)], diagonalGradient([shadow.opacity(0.65), shadow.opacity(0.20)]))
-                        facet([.init(x: 0.37, y: 0), .init(x: 0.52, y: 0), .init(x: 0.06, y: 1),
+                        facet([.init(x: 0.34, y: 0), .init(x: 0.49, y: 0), .init(x: 0.01, y: 1),
                                .init(x: 0, y: 1), .init(x: 0, y: 0.65)],
-                              diagonalGradient([.clear, highlight.opacity(0.68), highlight.opacity(0.22)]))
+                              diagonalGradient([.clear, highlight.opacity(0.82), highlight.opacity(0.22)]))
                         facet([.init(x: 0.39, y: 1), .init(x: 1, y: 0.47), .init(x: 1, y: 0.70),
                                .init(x: 0.64, y: 1)], diagonalGradient([.clear, highlight.opacity(0.35)]))
                     }
@@ -2918,7 +2921,8 @@ struct SpotSettingsView: View {
                 .foregroundStyle(foreground)
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(foreground.opacity(0.16))
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(foreground.opacity(dark ? 0.16 : (selected ? 0.03 : 0.12)))
                     selectionOutline(selected, radius: 15, tint: ringTint, softened: true)
                 }
                 Text(theme.name).font(.system(size: 11, weight: selected ? .semibold : .regular))

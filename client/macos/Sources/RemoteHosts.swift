@@ -329,7 +329,7 @@ struct RemoteHostEditor: View {
                             .modifier(HostTextFieldBezel(focused: false))
                     }
                     Divider()
-                    field("Icon", spacing: 13, height: 36) {
+                    field("Icon", spacing: 13, height: 36, labelOffset: 1) {
                         Picker("Host icon", selection: $draft.icon) {
                             ForEach(SSHRemoteHost.Icon.allCases, id: \.self) { icon in
                                 Label(icon.rawValue, systemImage: icon.symbol).tag(icon)
@@ -475,10 +475,11 @@ struct RemoteHostEditor: View {
         }
     }
 
-    private func field(_ title: String, spacing: CGFloat = 8, height: CGFloat = 38,
+    private func field(_ title: String, spacing: CGFloat = 8, height: CGFloat = 38, labelOffset: CGFloat = 0,
                        @ViewBuilder content: () -> some View) -> some View {
         HStack(spacing: spacing) {
             Text(title).frame(width: 64, alignment: .leading)
+                .offset(y: labelOffset)
             content()
         }
         .font(.system(size: 13))
