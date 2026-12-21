@@ -90,7 +90,7 @@ extension Workspace {
         switch action {
         case "client.notice.dismiss":
             if case .failed = remoteSignIn { return true }
-            return false
+            return terminalNotice != nil
         case "client.sidebar.activity.toggle", "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority",
              "client.sidebar.filter.focus":
             return true
@@ -174,6 +174,7 @@ extension Workspace {
         switch action {
         case "client.notice.dismiss":
             remoteSignIn = nil
+            terminalNotice = nil
         case "client.sidebar.activity.toggle":
             activityPane = nil
             activityVisible.toggle()

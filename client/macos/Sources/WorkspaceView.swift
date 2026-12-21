@@ -13,6 +13,11 @@ struct WorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
+    @AppStorage(ActivityNotificationEvent.working.key(.tabs)) private var showsWorking = true
+    @AppStorage(ActivityNotificationEvent.blocked.key(.tabs)) private var showsBlocked = true
+    @AppStorage(ActivityNotificationEvent.error.key(.tabs)) private var showsErrors = true
+    @AppStorage(ActivityNotificationEvent.done.key(.tabs)) private var showsDone = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
@@ -107,6 +112,28 @@ struct WorkspaceView: View {
         .overlay(alignment: .bottomTrailing) {
             if workspace.showFind {
                 TerminalFindBar(workspace: workspace).padding(8)
+            }
+        }
+        .overlay(alignment: noticePosition.alignment) {
+            if let notice = workspace.terminalNotice {
+                HStack(alignment: .top) {
+                    Button(action: notice.open) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(notice.title).font(.headline)
+                            Text(notice.body).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    Button("Dismiss", systemImage: "xmark") { workspace.terminalNotice = nil }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                }
+                .padding(12)
+                .frame(width: 318)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 12)
+                .padding(.top, noticePosition.isTop ? 48 : 0)
+                .padding(.bottom, noticePosition.isTop ? 0 : 12)
             }
         }
         .popover(isPresented: $workspace.sessionPicker) {
@@ -310,7 +337,9 @@ struct WorkspaceView: View {
                 if workspace.mutedTabs.contains(tab.id) {
                     Image(systemName: "speaker.slash").accessibilityLabel("Muted")
                 } else if showsInTabs, let status = workspace.activity
-                    .filter({ item in item.state != "idle" && tab.panes.contains { $0.id == item.block } })
+                    .filter({ item in
+                        showsActivityState(item.state) && tab.panes.contains { $0.id == item.block }
+                    })
                     .min(by: { $0.priority < $1.priority }) {
                     Image(systemName: "waveform").accessibilityLabel(status.state.capitalized)
                 }
@@ -349,6 +378,16 @@ struct WorkspaceView: View {
                 workspace.select(tab.id)
                 workspace.closeTab()
             }
+        }
+    }
+
+    private func showsActivityState(_ state: String) -> Bool {
+        switch ActivityNotificationEvent(rawValue: state) {
+        case .working: showsWorking
+        case .blocked: showsBlocked
+        case .error: showsErrors
+        case .done: showsDone
+        case nil: false
         }
     }
 

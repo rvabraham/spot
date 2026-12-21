@@ -1,5 +1,48 @@
 import SwiftUI
 
+enum ActivityNotificationEvent: String, CaseIterable {
+    case working, blocked, error, done
+
+    func key(_ channel: ActivityNotificationChannel) -> String {
+        "Workspace.activityNotifications.\(rawValue).\(channel.rawValue)"
+    }
+
+    func allows(_ channel: ActivityNotificationChannel, defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: key(channel)) as? Bool ?? (channel == .tabs)
+    }
+}
+
+enum ActivityNotificationChannel: String, CaseIterable {
+    case tabs = "Tabs", alerts = "Notifications", badge = "Dock Badge", sound = "Sound"
+}
+
+enum NoticePosition: String, CaseIterable {
+    case topLeft = "Top left", topCenter = "Top center", topRight = "Top right"
+    case bottomLeft = "Bottom left", bottomCenter = "Bottom center", bottomRight = "Bottom right"
+
+    var alignment: Alignment {
+        switch self {
+        case .topLeft: .topLeading
+        case .topCenter: .top
+        case .topRight: .topTrailing
+        case .bottomLeft: .bottomLeading
+        case .bottomCenter: .bottom
+        case .bottomRight: .bottomTrailing
+        }
+    }
+
+    var isTop: Bool { self == .topLeft || self == .topCenter || self == .topRight }
+}
+
+enum NotificationPreference {
+    static let position = "Workspace.notificationPosition"
+    static let terminalAlerts = "Workspace.terminalSystemNotifications"
+    static let activityAlerts = "Workspace.activitySystemNotifications"
+    static let badge = "Workspace.notificationDockBadge"
+    static let sound = "Workspace.notificationSound"
+    static let volume = "Workspace.notificationVolume"
+}
+
 enum ActivityGrouping: String, CaseIterable {
     case session = "Session"
     case priority = "Priority"

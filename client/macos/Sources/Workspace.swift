@@ -215,6 +215,15 @@ final class Workspace: ObservableObject {
     var openSettings: ((SettingsDestination) -> Void)?
     var openNewWindow: (() -> Void)?
     var deliverTerminalNotification: ((String, String, @escaping () -> Void) -> Void)?
+    var deliverActivityEffects: ((ActivityNotificationEvent) -> Void)?
+    @Published var terminalNotice: TerminalNotice?
+
+    struct TerminalNotice: Identifiable {
+        let id = UUID()
+        let title: String
+        let body: String
+        let open: () -> Void
+    }
     weak var window: NSWindow?
     private var starting = false
     private weak var sharedServerWorkspace: Workspace?
@@ -645,25 +654,49 @@ final class Workspace: ObservableObject {
                   let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
                   let title = payload["title"] as? String else { return }
             let body = payload["body"] as? String ?? ""
-            let host = currentRemoteHost
-            deliverTerminalNotification?(title, body.isEmpty ? tab.title : body) { [weak self] in
-                guard let self, self.currentRemoteHost == host else { return }
-                if self.currentSession == sessionID {
-                    self.select(tab.id)
-                    self.window?.makeKeyAndOrderFront(nil)
-                } else {
-                    self.switchSession(sessionID, selecting: tab.id)
-                }
+            let notice = makeTerminalNotice(title, body.isEmpty ? tab.title : body, session: sessionID, tab: tab)
+            terminalNotice = notice
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
+            }
+            if UserDefaults.standard.object(forKey: NotificationPreference.terminalAlerts) as? Bool ?? true {
+                deliverTerminalNotification?(notice.title, notice.body, notice.open)
             }
         case "program_status_changed":
             guard let record = payload["record"] as? ControlConnection.Object,
                   let item = TerminalActivity(record, session: sessionID, block: block) else { return }
+            let changed = activity.first { $0.id == item.id }?.state != item.state
             activity.removeAll { $0.id == item.id }
             activity.append(item)
+            guard changed, currentSession == sessionID,
+                  let tab = tabs.first(where: { $0.panes.contains { $0.id == block } }),
+                  !mutedTabs.contains(tab.id),
+                  let notification = ActivityNotificationEvent(rawValue: item.state), notification != .working else { return }
+            deliverActivityEffects?(notification)
+            if notification.allows(.alerts),
+               UserDefaults.standard.object(forKey: NotificationPreference.activityAlerts) as? Bool ?? true {
+                let notice = makeTerminalNotice(item.title, item.message ?? notification.rawValue.capitalized,
+                                                session: sessionID, tab: tab)
+                deliverTerminalNotification?(notice.title, notice.body, notice.open)
+            }
         case "program_status_removed":
             let ids = payload["ids"] as? [String] ?? []
             activity.removeAll { $0.session == sessionID && $0.block == block && ids.contains($0.recordID) }
         default: break
+        }
+    }
+
+    private func makeTerminalNotice(_ title: String, _ body: String, session: String, tab: WorkspaceTab) -> TerminalNotice {
+        let host = currentRemoteHost
+        return TerminalNotice(title: title, body: body) { [weak self] in
+            guard let self, self.currentRemoteHost == host else { return }
+            self.terminalNotice = nil
+            if self.currentSession == session {
+                self.select(tab.id)
+                self.window?.makeKeyAndOrderFront(nil)
+            } else {
+                self.switchSession(session, selecting: tab.id)
+            }
         }
     }
 

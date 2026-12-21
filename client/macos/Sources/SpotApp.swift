@@ -3,9 +3,34 @@ import UserNotifications
 
 private final class TerminalNotifications: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var actions: [String: () -> Void] = [:]
+    private var badgeCount = 0
+    private var activitySound: NSSound?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { clearBadge() }
+
+    func clearBadge() {
+        badgeCount = 0
+        NSApp.dockTile.badgeLabel = nil
+    }
+
+    func deliverEffects(_ event: ActivityNotificationEvent) {
+        let defaults = UserDefaults.standard
+        if event.allows(.badge), !NSApp.isActive,
+           defaults.object(forKey: NotificationPreference.badge) as? Bool ?? true {
+            badgeCount += 1
+            NSApp.dockTile.badgeLabel = String(badgeCount)
+        }
+        if event.allows(.sound), defaults.object(forKey: NotificationPreference.sound) as? Bool ?? true,
+           let sound = NSSound(named: "Glass")?.copy() as? NSSound {
+            activitySound?.stop()
+            sound.volume = Float(defaults.object(forKey: NotificationPreference.volume) as? Double ?? 0.5)
+            activitySound = sound
+            sound.play()
+        }
     }
 
     func deliver(_ title: String, _ body: String, open: @escaping () -> Void) {
@@ -63,6 +88,7 @@ struct SpotApp: App {
     @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
     @AppStorage(ShortcutPreferences.key) private var shortcutOverrides = Data()
+    @AppStorage(NotificationPreference.badge) private var notificationBadge = true
     @State private var settingsDestination = SettingsDestination.general
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.workspace) private var focusedWorkspace
@@ -231,8 +257,10 @@ struct SpotApp: App {
                 target.openSettings = showSettings
                 target.openNewWindow = { openWindow(id: "additional-workspace") }
                 target.deliverTerminalNotification = notifications.deliver
+                target.deliverActivityEffects = notifications.deliverEffects
             }
             .onChange(of: fontSize) { _, size in target.fontSize = size }
+            .onChange(of: notificationBadge) { _, enabled in if !enabled { notifications.clearBadge() } }
     }
 }
 

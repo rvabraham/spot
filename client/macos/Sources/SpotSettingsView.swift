@@ -1,5 +1,23 @@
 import SwiftUI
 
+private struct ActivityNotificationToggle: View {
+    let event: ActivityNotificationEvent
+    let channel: ActivityNotificationChannel
+    @AppStorage private var enabled: Bool
+
+    init(event: ActivityNotificationEvent, channel: ActivityNotificationChannel) {
+        self.event = event
+        self.channel = channel
+        _enabled = AppStorage(wrappedValue: channel == .tabs, event.key(channel))
+    }
+
+    var body: some View {
+        Toggle(channel.rawValue, isOn: $enabled)
+            .font(.system(size: 11))
+            .accessibilityLabel("\(event.rawValue.capitalized), \(channel.rawValue)")
+    }
+}
+
 enum SpotAppearance: String, CaseIterable {
     case system, light, dark
 
@@ -266,6 +284,12 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.focusFollowsMouse) private var focusFollowsMouse = false
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
+    @AppStorage(NotificationPreference.position) private var noticePosition = NoticePosition.topRight
+    @AppStorage(NotificationPreference.terminalAlerts) private var terminalAlerts = true
+    @AppStorage(NotificationPreference.activityAlerts) private var activityAlerts = true
+    @AppStorage(NotificationPreference.badge) private var notificationBadge = true
+    @AppStorage(NotificationPreference.sound) private var notificationSound = true
+    @AppStorage(NotificationPreference.volume) private var notificationVolume = 0.5
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
@@ -930,12 +954,63 @@ struct SpotSettingsView: View {
                 }
             }
         case .notifications:
+            section("In-App Notifications") {
+                card {
+                    HStack {
+                        Text("Notification position").font(.system(size: 13))
+                        Spacer()
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 0), count: 3), spacing: 0) {
+                            ForEach(NoticePosition.allCases, id: \.self) { position in
+                                Button { noticePosition = position } label: {
+                                    Rectangle()
+                                        .fill(noticePosition == position ? Color.accentColor : Color.secondary.opacity(0.23))
+                                        .frame(width: 17, height: 7)
+                                        .frame(width: 34, height: 27)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(position.rawValue)
+                                .accessibilityAddTraits(noticePosition == position ? .isSelected : [])
+                            }
+                        }
+                        .padding(5)
+                        .frame(width: 112)
+                        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Notification position")
+                    }
+                    .frame(minHeight: 89)
+                }
+            }
             section("Program Activity", subtitle: "How status from processes and agents is handled") {
                 card {
                     toggleRow("Show activity in tabs", value: $showsInTabs)
                     rule
+                    toggleRow("Show system notifications", value: $activityAlerts)
+                    rule
+                    toggleRow("Badge Dock icon", value: $notificationBadge)
+                    rule
+                    toggleRow("Play sounds", value: $notificationSound)
+                    rule
+                    row("Sound volume") {
+                        Slider(value: $notificationVolume, in: 0...1)
+                            .accessibilityLabel("Sound volume").frame(width: 156)
+                            .disabled(!notificationSound)
+                    }
+                    rule
                     toggleRow("Include idle processes in activity", value: $showsIdle)
+                    ForEach(ActivityNotificationEvent.allCases, id: \.self) { event in
+                        rule
+                        row(event.rawValue.capitalized) {
+                            ForEach(event == .working ? [.tabs] : ActivityNotificationChannel.allCases, id: \.self) { channel in
+                                ActivityNotificationToggle(event: event, channel: channel)
+                            }
+                        }
+                    }
                 }
+            }
+            section("System Notifications") {
+                card { toggleRow("Terminal notifications", value: $terminalAlerts) }
             }
         case .developer:
             section("Developer") {

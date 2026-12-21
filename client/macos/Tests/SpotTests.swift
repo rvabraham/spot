@@ -1466,6 +1466,16 @@ final class SpotTests: XCTestCase {
         workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]777;notify;Title;Explicit body\\007'\r"])
         waitFor { notifications.count == 2 }
         XCTAssertEqual(notifications.last?.body, "Explicit body")
+
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: NotificationPreference.terminalAlerts)
+        defer { defaults.set(previous, forKey: NotificationPreference.terminalAlerts) }
+        defaults.set(false, forKey: NotificationPreference.terminalAlerts)
+        workspace.terminal("write", pane: pane.id, args: ["data": "printf '\\033]777;notify;In app only;Body\\007'\r"])
+        waitFor { workspace.terminalNotice?.title == "In app only" }
+        XCTAssertEqual(notifications.count, 2)
+        XCTAssertTrue(workspace.perform("client.notice.dismiss"))
+        XCTAssertNil(workspace.terminalNotice)
     }
 
     @MainActor
