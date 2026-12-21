@@ -1761,10 +1761,10 @@ struct SpotSettingsView: View {
             }
             section("Colors") {
                 card {
-                    toggleRow("Use Display P3 color space", value: $terminalDisplayP3, labelOffset: -2, controlSize: .mini)
+                    toggleRow("Use Display P3 color space", value: $terminalDisplayP3, controlSize: .mini)
                     rule
                     toggleRow("Improve text contrast", value: $terminalMinimumContrast,
-                              subtitle: "Adjust unreadable text against its background.", labelOffset: 1, controlSize: .mini)
+                              subtitle: "Adjust unreadable text against its background.", subtitleSpacing: 4, controlSize: .mini)
                     rule
                     toggleRow("Force theme palette for text", value: $terminalForceThemePalette,
                               subtitle: "Map text colors to the nearest theme color.", subtitleSpacing: 4, controlSize: .mini)
