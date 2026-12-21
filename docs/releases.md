@@ -217,17 +217,18 @@ after activation remain unverified.
 
 When Rex was killed during a download of Snapshot 1.1.0-snapshot.3557,
 the running Preview 1.1.0-preview.1 PID and `Current` were unchanged.
-After reopening Rex, Snapshot was still offered and the partial CFNetwork
-file remained outside `Versions`. In a second attempt, truncating the
-in-progress archive produced **Could not check for a server** and **The
+After reopening Rex, Snapshot was still offered and the partial file
+remained outside `Versions` even after a successful retry. In a second
+attempt, truncating the in-progress archive produced **Could not check for a server** and **The
 download doesn't match the release, so it was thrown away.** Rex removed
 that transfer file, left no staged Snapshot helper, kept Preview running
 and offered **Install…** again.
 
+To match Rex, use a URLSession download task and leave its partial `$TMPDIR/CFNetworkDownload_<6 random chars>.tmp` untouched if the transfer is interrupted, including on retry.
 The Spot client should keep downloads and unverified bundles out of
 `Current`, leave the old server running on transfer or verification
-failure, report the failure with a retry action, and remove the rejected
-artifact. The CLI's `install.sh --user` is a separate update path. An
-interrupted fixture download returned exit 1 and removed temporary
-staging, leaving both the installed and running versions unchanged.
+failure, report the failure with a retry action, and remove a completed
+archive rejected by verification. The separate Rex and Spot CLI installers
+both removed their temporary staging directories after an interrupted
+fixture transfer and again after a successful retry.
 This does not exercise a Spot app-managed helper update.
