@@ -1940,32 +1940,17 @@ struct SpotSettingsView: View {
     private func settingsSegments<Value: Hashable, Label: View>(_ title: String, selection: Binding<Value>,
                                                                   options: [(Value, CGFloat)],
                                                                   @ViewBuilder label: @escaping (Value) -> Label) -> some View {
-        HStack(spacing: 0) {
+        Picker(title, selection: selection) {
             ForEach(options.indices, id: \.self) { index in
-                let (option, width) = options[index]
-                let selected = selection.wrappedValue == option
-                Button {
-                    selection.wrappedValue = option
-                } label: {
-                    label(option)
-                        .frame(width: width, height: 28)
-                        .foregroundStyle(selected ? Color.white : .primary)
-                        .background(selected ? settingsControlTint : .clear, in: Capsule())
-                        .overlay(alignment: .trailing) {
-                            if !selected, index < options.count - 1, selection.wrappedValue != options[index + 1].0 {
-                                Rectangle().fill(.primary.opacity(0.15)).frame(width: 1, height: 13)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                let option = options[index].0
+                label(option).tag(option)
             }
         }
-        .padding(1)
-        .background(.primary.opacity(0.07), in: Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .controlSize(.large)
+        .frame(width: options.reduce(2) { $0 + $1.1 })
+        .tint(settingsControlTint)
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
@@ -2583,15 +2568,15 @@ struct SpotSettingsView: View {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], roundIndicator: true)
                 rule
                 row("Pane style") {
-                    HStack(spacing: 1) {
-                        quickDensityOption("Comfortable", icon: "rectangle.grid.2x2", value: "", width: 116)
-                        quickDensityOption("Compact", icon: "rectangle.split.2x2", value: "compact", width: 95)
+                    settingsSegments("Quick terminal pane style", selection: $quickDensity,
+                                     options: [("", 116), ("compact", 95)]) {
+                        if $0 == "compact" {
+                            Label("Compact", systemImage: "rectangle.split.2x2")
+                        } else {
+                            Label("Comfortable", systemImage: "rectangle.grid.2x2")
+                        }
                     }
-                    .padding(1)
-                    .background(.primary.opacity(0.05), in: Capsule())
                     .disabled(quickStyle != "custom")
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Pane style")
                 }
                 rule
                 percent("Transparency", Binding(get: { Double(quickTransparency) / 100 },
@@ -2599,26 +2584,6 @@ struct SpotSettingsView: View {
                     .disabled(quickStyle != "custom")
             }
         }
-    }
-
-    private func quickDensityOption(_ title: String, icon: String, value: String, width: CGFloat) -> some View {
-        let selected = quickDensity == value
-        let enabled = quickStyle == "custom"
-        return Button {
-            quickDensity = value
-        } label: {
-            Label(title, systemImage: icon)
-                .foregroundStyle(enabled ? Color.primary : selected ? .white.opacity(0.7) : .primary.opacity(0.28))
-                .frame(width: width, height: 28)
-                .background {
-                    if selected {
-                        Capsule().fill(settingsControlTint.opacity(enabled ? 1 : 0.43))
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func quickTerminalSize(_ stored: Binding<Int>, default fallback: Int) -> Binding<Double> {
