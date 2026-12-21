@@ -278,15 +278,16 @@ struct RemoteHostEditor: View {
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
                 .background(scheme == .dark ? Color(.sRGB, red: 30 / 255, green: 32 / 255, blue: 35 / 255)
-                            : Color(nsColor: .textBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                            : Color(.sRGB, red: 250 / 255, green: 251 / 255, blue: 252 / 255), in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5)
                         .strokeBorder(Color.primary.opacity(0.12))
                         .allowsHitTesting(false)
                     if focused {
                         RoundedRectangle(cornerRadius: 6)
-                            .inset(by: -2)
-                            .strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 3)
+                            .inset(by: -3)
+                            .strokeBorder(scheme == .dark ? Color(.sRGB, red: 29 / 255, green: 74 / 255, blue: 137 / 255)
+                                          : Color(.sRGB, red: 126 / 255, green: 173 / 255, blue: 244 / 255), lineWidth: 4)
                             .allowsHitTesting(false)
                     }
                 }

@@ -45,6 +45,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var forceThemePalette = false
     @AppStorage(SettingsTheme.importedKey) private var importedThemes = Data()
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
+    @AppStorage(WorkspacePreference.characterSpacingUnit) private var characterSpacingUnit = TerminalCharacterSpacingUnit.pixels
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
     @AppStorage(WorkspacePreference.terminalBold) private var bold = true
     @AppStorage(WorkspacePreference.terminalItalic) private var italic = true
@@ -76,6 +77,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.showsBackdrop = showsBackdrop
         view.textOpacity = focused ? 1 : Float(inactiveContent)
         view.characterSpacing = CGFloat(Int(characterSpacing) ?? 0)
+        view.characterSpacingUnit = characterSpacingUnit
         view.fontOptions = .init(ligatures: ligatures, bold: bold, italic: italic, smoothing: fontSmoothing,
                                  fontName: fontName, boldFace: boldFace, italicFace: italicFace, boldItalicFace: boldItalicFace,
                                  fallbackFonts: UserDefaults.standard.stringArray(forKey: WorkspacePreference.terminalFallbacks) ?? [],
@@ -134,6 +136,7 @@ final class PlatformRenderView: NSView {
         didSet { layer?.isOpaque = isOpaque }
     }
     var characterSpacing: CGFloat = 0
+    var characterSpacingUnit = TerminalCharacterSpacingUnit.pixels
     var fontOptions = TerminalFontOptions(fontName: TerminalFontOptions.defaultFace)
     var lineHeight = 100.0
     var optionKey = TerminalOptionKey.automatic
@@ -179,8 +182,9 @@ final class PlatformRenderView: NSView {
 
     private var font: NSFont { fontOptions.font(size: fontSize) }
     private func cellPixels(scale: CGFloat) -> CGSize {
-        let advance = ("M" as NSString).size(withAttributes: [.font: font]).width
-        return CGSize(width: max(1, ((advance + characterSpacing) * scale).rounded()),
+        let advance = TerminalFontOptions.cellAdvance(for: font)
+        let adjustment = characterSpacingUnit.adjustment(characterSpacing, advance: advance)
+        return CGSize(width: max(1, ((advance + adjustment) * scale).rounded()),
                       height: (fontOptions.lineHeight(size: fontSize, percent: lineHeight) * scale).rounded())
     }
 

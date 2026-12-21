@@ -532,7 +532,14 @@ struct PaletteInput {
         "client.setting.interface.pane_padding.horizontal": number(WorkspacePreference.paddingX, 0...40),
         "client.setting.interface.pane_padding.vertical": number(WorkspacePreference.paddingY, 0...40),
         "client.setting.terminal.typography.size": number("Workspace.terminalFontPointSize", 7...32),
-        "client.setting.terminal.advanced_fonts.character_spacing": number(WorkspacePreference.characterSpacing, -3...16, whole: true),
+        "client.setting.terminal.advanced_fonts.character_spacing": Self(prompt: "Enter a number") { text, _ in
+            guard let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), value.isFinite else { return nil }
+            return { defaults in
+                let unit = defaults.string(forKey: WorkspacePreference.characterSpacingUnit)
+                    .flatMap(TerminalCharacterSpacingUnit.init(rawValue:)) ?? .pixels
+                defaults.set(String(unit.clamped(value)), forKey: WorkspacePreference.characterSpacing)
+            }
+        },
         "client.setting.interface.tabs.count": setting(WorkspacePreference.tabIconCount, prompt: "Enter an icon count (0–5)") {
             Int($0).map { min(5, max(0, $0)) }
         },

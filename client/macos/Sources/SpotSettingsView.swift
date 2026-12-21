@@ -486,6 +486,7 @@ enum WorkspacePreference {
     static let terminalMinimumContrast = "Workspace.terminalMinimumContrast"
     static let terminalForceThemePalette = "Workspace.terminalForceThemePalette"
     static let characterSpacing = "Workspace.terminalCharacterSpacing"
+    static let characterSpacingUnit = "Workspace.terminalCharacterSpacingUnit"
     static let terminalLigatures = "Workspace.terminalAllowsLigatures"
     static let terminalBold = "Workspace.terminalUsesBoldFace"
     static let terminalItalic = "Workspace.terminalUsesItalicFace"
@@ -710,6 +711,7 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var terminalMinimumContrast = true
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var terminalForceThemePalette = false
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
+    @AppStorage(WorkspacePreference.characterSpacingUnit) private var characterSpacingUnit = TerminalCharacterSpacingUnit.pixels
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
     @AppStorage(WorkspacePreference.terminalBold) private var bold = true
     @AppStorage(WorkspacePreference.terminalItalic) private var italic = true
@@ -1445,7 +1447,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             settingsControlHeading("Color scheme")
                                 .accessibilityAddTraits(.isHeader)
-                            HStack(alignment: .top, spacing: 13) {
+                            HStack(alignment: .top, spacing: 12) {
                                 ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
                             }
                         }
@@ -1455,7 +1457,7 @@ struct SpotSettingsView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             settingsControlHeading("Interface style")
                                 .accessibilityAddTraits(.isHeader)
-                            HStack(alignment: .top, spacing: 13) {
+                            HStack(alignment: .top, spacing: 12) {
                                 appearanceOption("Classic", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
                                 } preview: {
@@ -1640,7 +1642,7 @@ struct SpotSettingsView: View {
                         typographyControl("Font size") {
                             typographyNumber("Font size", value: Binding(
                                 get: { Int(fontSize) }, set: { fontSize = Double($0) }
-                            ), range: 7...32, symbol: "textformat.size", unit: "pt")
+                            ), range: 7...32, symbol: "textformat.size", unit: "pt", fieldWidth: 32)
                         }
                         Divider()
                         typographyControl("Weight") {
@@ -1653,7 +1655,7 @@ struct SpotSettingsView: View {
                         typographyControl("Line height") {
                             typographyNumber("Line height adjustment in percent", value: Binding(
                                 get: { Int(lineHeight) - 100 }, set: { lineHeight = Double($0 + 100) }
-                            ), range: 0...75, step: 5, symbol: "line.3.horizontal", unit: "%")
+                            ), range: 0...75, step: 5, symbol: "line.3.horizontal", unit: "%", fieldWidth: 28)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -1863,6 +1865,7 @@ struct SpotSettingsView: View {
                         .disabled(!notificationSound)
                     }
                 }
+                .foregroundStyle(color(dark: (230, 237, 243), light: (31, 35, 40)))
                 card {
                     ForEach(Array(ActivityNotificationEvent.allCases.enumerated()), id: \.element) { index, event in
                         if index > 0 { rule }
@@ -1971,7 +1974,7 @@ struct SpotSettingsView: View {
                 .background {
                     previewBackdrop(radius: 14)
                 }
-                .overlay { selectionOutline(selected, radius: 16, tint: .accentColor) }
+                .overlay { selectionOutline(selected, radius: 16, tint: previewSelectionTint) }
                 Group {
                     if icon == .system {
                         let name = Text("Spot").fontWeight(.semibold).foregroundStyle(.primary)
@@ -2097,7 +2100,7 @@ struct SpotSettingsView: View {
 
     private func colorSchemeOption(_ option: SpotAppearance) -> some View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
-        return appearanceOption(title, selected: appearance == option) {
+        return appearanceOption(title, selected: appearance == option, width: option == .dark ? 76 : 77) {
             appearance = option
         } preview: {
             if option == .system {
@@ -2204,19 +2207,19 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func appearanceOption<Preview: View>(_ title: String, selected: Bool, action: @escaping () -> Void,
+    private func appearanceOption<Preview: View>(_ title: String, selected: Bool, width: CGFloat = 77, action: @escaping () -> Void,
                                                   @ViewBuilder preview: () -> Preview) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 preview()
-                    .frame(width: 76, height: 60)
+                    .frame(width: width, height: 60)
                     .background { previewBackdrop(radius: 12) }
-                    .overlay { selectionOutline(selected, radius: 15, tint: .blue) }
+                    .overlay { selectionOutline(selected, radius: 15, tint: previewSelectionTint) }
                 Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
             }
-            .frame(width: 76)
+            .frame(width: width)
             .fixedSize(horizontal: true, vertical: true)
             .contentShape([.interaction, .accessibility], Rectangle())
         }
@@ -2474,7 +2477,7 @@ struct SpotSettingsView: View {
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    selectionOutline(selected, radius: 15, tint: .accentColor)
+                    selectionOutline(selected, radius: 15, tint: previewSelectionTint)
                 }
                 Text(theme.name).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)
@@ -2486,6 +2489,8 @@ struct SpotSettingsView: View {
         .accessibilityLabel("\(theme.name) theme")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+
+    private var previewSelectionTint: Color { color(dark: (43, 131, 255), light: (0, 97, 246)) }
 
     private func selectionOutline(_ selected: Bool, radius: CGFloat, tint: Color) -> some View {
         Canvas { context, size in
@@ -2512,14 +2517,15 @@ struct SpotSettingsView: View {
     }
 
     private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
-                                  step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false) -> some View {
+                                  step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false,
+                                  fieldWidth: CGFloat = 26) -> some View {
         let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
         return HStack(spacing: 4) {
             HStack(spacing: compact ? 5 : 4) {
                 Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
                     .frame(width: compact ? 14 : nil)
                 TextField(title, value: bounded, format: .number)
-                    .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : 26)
+                    .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : fieldWidth)
                     .accessibilityLabel(title)
                 Stepper(title, value: bounded, in: range, step: step)
                     .labelsHidden().controlSize(.mini)
@@ -2542,7 +2548,8 @@ struct SpotSettingsView: View {
     private var terminalSample: some View {
         let options = TerminalFontOptions(fontName: terminalFontName, baseItalic: baseItalic, weight: fontWeight)
         let font = options.font(size: fontSize)
-        let spacing = CGFloat(Int(characterSpacing) ?? 0)
+        let spacing = characterSpacingUnit.adjustment(CGFloat(Int(characterSpacing) ?? 0),
+                                                      advance: TerminalFontOptions.cellAdvance(for: font))
         return VStack(alignment: .leading, spacing: max(0, options.lineHeight(size: fontSize, percent: lineHeight) -
                                                        options.lineHeight(size: fontSize, percent: 100))) {
             (Text("~/spot").foregroundColor(scheme == .dark ? Color(red: 88/255, green: 166/255, blue: 1) : .blue)
@@ -2558,6 +2565,7 @@ struct SpotSettingsView: View {
                 .tracking(spacing)
         }
         .font(Font(font))
+        .foregroundStyle(settingsPrimaryLabelColor)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8).padding(.horizontal, 12)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 9))
@@ -2582,33 +2590,43 @@ struct SpotSettingsView: View {
     }
 
     private var advancedFontSettings: some View {
+        let spacingLabel = "Character spacing adjustment in \(characterSpacingUnit == .pixels ? "pixels" : "percent")"
         let spacing = Binding(
             get: { Int(characterSpacing) ?? 0 },
-            set: { characterSpacing = String(min(16, max(-3, $0))) }
+            set: { characterSpacing = String(characterSpacingUnit.clamped(Double($0))) }
+        )
+        let unit = Binding(
+            get: { characterSpacingUnit.rawValue },
+            set: {
+                guard let selected = TerminalCharacterSpacingUnit(rawValue: $0) else { return }
+                characterSpacing = String(selected.clamped(Double(spacing.wrappedValue)))
+                characterSpacingUnit = selected
+            }
         )
         return VStack(spacing: 10) {
             card {
                 terminalSample.padding(.horizontal, -4).padding(.top, 6)
                 row("Character spacing", minHeight: 39) {
-                    HStack(spacing: 4) {
-                        VStack(spacing: 0) {
-                            Text("Abc").font(.system(size: 11))
-                            Image(systemName: "arrow.left.and.right").font(.system(size: 7))
+                    HStack(spacing: 5) {
+                        HStack(spacing: 4) {
+                            VStack(spacing: 0) {
+                                Text("Abc").font(.system(size: 11))
+                                Image(systemName: "arrow.left.and.right").font(.system(size: 7))
+                            }
+                            .foregroundStyle(settingsSecondaryLabelColor)
+                            .accessibilityHidden(true)
+                            TextField(spacingLabel, value: spacing, format: .number)
+                                .labelsHidden().textFieldStyle(.plain).frame(width: 28)
+                            Stepper(spacingLabel, value: spacing, in: characterSpacingUnit.range)
+                                .labelsHidden().controlSize(.mini)
                         }
-                        .foregroundStyle(settingsSecondaryLabelColor)
-                        .accessibilityHidden(true)
-                        TextField("Character spacing adjustment in pixels", value: spacing, format: .number)
-                            .labelsHidden().textFieldStyle(.plain).frame(width: 28)
-                            .accessibilityLabel("Character spacing adjustment in pixels")
-                        Stepper("Character spacing adjustment in pixels", value: spacing, in: -3...16)
-                            .labelsHidden().controlSize(.mini)
+                        .padding(.leading, 8)
+                        .frame(width: 79, height: 24, alignment: .leading)
+                        .background(color(dark: (30, 32, 35), light: (250, 251, 252)), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
+                        roundPopUp("Character spacing unit", unit,
+                                   TerminalCharacterSpacingUnit.allCases.map { ($0.rawValue, $0.rawValue) }, width: 54)
                     }
-                    .padding(.leading, 8)
-                    .frame(width: 86, height: 24, alignment: .leading)
-                    .background(color(dark: (30, 32, 35), light: (250, 251, 252)), in: RoundedRectangle(cornerRadius: 5))
-                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)) }
-                    Text("px").foregroundStyle(.primary)
-                        .frame(width: 44, alignment: .leading)
                 }
                 rule
                 row("Ligatures") {
@@ -3000,10 +3018,10 @@ struct SpotSettingsView: View {
                 .font(.system(size: 17))
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 32)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                .background(color(dark: (30, 34, 40), light: (225, 226, 226)), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(alignment: .topTrailing) {
                     if failure != nil {
-                        Circle().fill(.orange).frame(width: 6, height: 6).padding(4)
+                        Circle().fill(.orange).frame(width: 7, height: 7).padding(4)
                     }
                 }
                 .accessibilityHidden(true)

@@ -15,6 +15,29 @@ enum TerminalFontWeight: String, CaseIterable {
     }
 }
 
+enum TerminalCharacterSpacingUnit: String, CaseIterable {
+    case pixels = "px"
+    case percent = "%"
+
+    var range: ClosedRange<Int> {
+        switch self {
+        case .pixels: -3...16
+        case .percent: -100...100
+        }
+    }
+
+    func clamped(_ value: Double) -> Int {
+        Int(min(Double(range.upperBound), max(Double(range.lowerBound), value)).rounded())
+    }
+
+    func adjustment(_ value: CGFloat, advance: CGFloat) -> CGFloat {
+        switch self {
+        case .pixels: value
+        case .percent: advance * value / 100
+        }
+    }
+}
+
 struct TerminalFontOptions: Equatable {
     static let defaultFace = "Menlo-Regular"
 
@@ -49,6 +72,10 @@ struct TerminalFontOptions: Equatable {
         }
         let font = NSFont.monospacedSystemFont(ofSize: size, weight: style & 1 == 0 ? weight.value : .bold)
         return italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
+    }
+
+    static func cellAdvance(for font: NSFont) -> CGFloat {
+        ("M" as NSString).size(withAttributes: [.font: font]).width
     }
 
     func lineHeight(size: CGFloat, percent: Double) -> CGFloat {

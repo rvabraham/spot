@@ -1245,6 +1245,21 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(view.gridGeometry?["columns"], Int(usableWidth / (advance + 3).rounded()))
     }
 
+    @MainActor
+    func testTerminalCharacterSpacingPercentScalesWithFontAdvance() throws {
+        let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 306, height: 160))
+        view.characterSpacingUnit = .percent
+        view.characterSpacing = 25
+        for size in [14.0, 26.0] {
+            view.fontSize = size
+            let font = try XCTUnwrap(NSFont(name: "Menlo-Regular", size: size))
+            let advance = ("M" as NSString).size(withAttributes: [.font: font]).width
+            let adjustedWidth = (advance * 1.25).rounded()
+            XCTAssertEqual(view.gridGeometry?["cell_width_px"], Int(adjustedWidth))
+            XCTAssertEqual(view.gridGeometry?["columns"], Int((view.bounds.width - view.padding.width * 2) / adjustedWidth))
+        }
+    }
+
     private func assertBlockCursorOnlyChangesPixelsInItsOwnCell(
         surface: TerminalSurface, renderer: TerminalMetalRenderer
     ) throws {
@@ -2817,6 +2832,10 @@ final class SpotTests: XCTestCase {
             XCTAssertEqual(defaults.string(forKey: key), expected)
             creditPaletteEffects(action)
         }
+        let spacingAction = "client.setting.terminal.advanced_fonts.character_spacing"
+        defaults.set(TerminalCharacterSpacingUnit.percent.rawValue, forKey: WorkspacePreference.characterSpacingUnit)
+        XCTAssertTrue(workspace.perform(spacingAction, value: "25", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.characterSpacing), "25")
     }
 
     @MainActor
