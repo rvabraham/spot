@@ -6,6 +6,7 @@ final class TerminalMetalRenderer {
     private struct CellBackground {
         let bounds: SIMD4<Float>
         let color: SIMD4<Float>
+        var radius: Float = 0
     }
 
     private struct TextInstance {
@@ -125,6 +126,7 @@ final class TerminalMetalRenderer {
                  transparentBackground: Bool = false,
                  extendCellBackgroundsIntoPadding: Bool = false,
                  smoothResizing: Bool = true, cursorThickness: Double = 1,
+                 selectionRadius: Float = 0, copyPulse: Float = 0,
                  focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init(),
                  colorOptions: TerminalColorOptions = .init(),
                  observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)? = nil) throws -> Bool {
@@ -154,7 +156,8 @@ final class TerminalMetalRenderer {
                                  origin: origin, foreground: foreground, background: background,
                                  focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions,
                                  clearColor: clear, extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
-                                 cursorThickness: cursorThickness, colorOptions: colorOptions)
+                                 cursorThickness: cursorThickness, selectionRadius: selectionRadius,
+                                 copyPulse: copyPulse, colorOptions: colorOptions)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -187,6 +190,7 @@ final class TerminalMetalRenderer {
                         fontOptions: TerminalFontOptions = .init(),
                         clearColor: SIMD4<Float>? = nil, extendCellBackgroundsIntoPadding: Bool = false,
                         cursorThickness: Double = 1,
+                        selectionRadius: Float = 0, copyPulse: Float = 0,
                         colorOptions: TerminalColorOptions) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
@@ -221,11 +225,16 @@ final class TerminalMetalRenderer {
         let textOpacity = min(1, max(0, colorOptions.textOpacity))
         let grid = extendCellBackgroundsIntoPadding ? surface?.gridSize : nil
         var glyphCells: [(column: Int, row: Int, string: String, tint: SIMD4<Float>, flags: UInt16, columns: Int)] = []
-        surface?.forEachRenderCell { column, row, string, fg, bg, flags, columns, selected, ansiIndex in
+        var selectionSpan: (index: Int, row: Int, column: Int)?
+        surface?.forEachRenderCell(defaultForeground: foreground, defaultBackground: background) {
+            column, row, string, fg, bg, flags, columns, selected, ansiIndex in
             let rect = bounds(column, row)
             guard rect.x < Float(target.width), rect.y < Float(target.height) else { return }
-            let inverse = flags & 16 != 0
-            let fill = (inverse ? (fg ?? foreground) : bg).map(Self.components)
+            let inverse = !selected && flags & 16 != 0
+            let fill = (inverse ? (fg ?? foreground) : bg).map {
+                let color = Self.components($0)
+                return selected ? color + (SIMD4(1, 1, 1, color.w) - color) * (0.28 * copyPulse) : color
+            }
             if let fill {
                 var fillBounds = rect
                 if let grid, !selected {
@@ -234,7 +243,17 @@ final class TerminalMetalRenderer {
                     if column == grid.columns - 1 { fillBounds.z = Float(target.width) - fillBounds.x }
                     if row == grid.rows - 1 { fillBounds.w = Float(target.height) - fillBounds.y }
                 }
-                cells.append(CellBackground(bounds: fillBounds, color: fill))
+                if selected, let span = selectionSpan, span.row == row, span.column + 1 == column,
+                   cells[span.index].color == fill {
+                    let previous = cells[span.index]
+                    var merged = previous.bounds
+                    merged.z = rect.x + rect.z - merged.x
+                    cells[span.index] = CellBackground(bounds: merged, color: fill, radius: selectionRadius)
+                    selectionSpan = (span.index, row, column)
+                } else {
+                    if selected { selectionSpan = (cells.count, row, column) }
+                    cells.append(CellBackground(bounds: fillBounds, color: fill, radius: selected ? selectionRadius : 0))
+                }
             }
             guard !string.isEmpty, flags & 32 == 0 else { return }
             let source = inverse ? bg : fg
@@ -413,11 +432,15 @@ final class TerminalMetalRenderer {
         struct CellBackground {
             float4 bounds;
             float4 color;
+            float radius;
         };
 
         struct BackgroundVertex {
             float4 position [[position]];
             float4 color [[flat]];
+            float2 offset;
+            float2 size [[flat]];
+            float radius [[flat]];
         };
 
         vertex BackgroundVertex cell_background_vertex(
@@ -427,10 +450,17 @@ final class TerminalMetalRenderer {
             CellBackground cell = cells[instance];
             float2 offset = float2(corner & 1, corner >> 1) * cell.bounds.zw;
             float2 point = (cell.bounds.xy + offset) / targetSize;
-            return { float4(point * float2(2, -2) + float2(-1, 1), 0, 1), cell.color };
+            return { float4(point * float2(2, -2) + float2(-1, 1), 0, 1), cell.color,
+                     offset, cell.bounds.zw, cell.radius };
         }
 
         fragment float4 cell_background_fragment(BackgroundVertex in [[stage_in]]) {
+            if (in.radius > 0) {
+                float2 halfSize = in.size * 0.5;
+                float radius = min(in.radius, min(halfSize.x, halfSize.y));
+                float2 corner = max(abs(in.offset - halfSize) - (halfSize - radius), 0.0);
+                if (length(corner) > radius) discard_fragment();
+            }
             return in.color;
         }
 

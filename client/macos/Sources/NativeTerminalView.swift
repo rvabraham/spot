@@ -24,6 +24,20 @@ enum TerminalRenderDiagnostics {
     }
 }
 
+enum TerminalSelectionColor: String, CaseIterable {
+    case theme = "Theme", cellForeground = "Cell Foreground", cellBackground = "Cell Background"
+
+    static var choices: [(String, String)] { allCases.map { ($0.rawValue, $0.rawValue) } }
+
+    func resolve(theme: NSColor, foreground: NSColor, background: NSColor) -> NSColor {
+        switch self {
+        case .theme: theme
+        case .cellForeground: foreground
+        case .cellBackground: background
+        }
+    }
+}
+
 struct NativeTerminalView: NSViewRepresentable {
     @ObservedObject var pane: TerminalPane
     @ObservedObject var workspace: Workspace
@@ -63,6 +77,11 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
     @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothResizing = true
     @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothScrolling = false
+    @AppStorage(WorkspacePreference.terminalCopyOnSelection) private var copyOnSelection = false
+    @AppStorage(WorkspacePreference.terminalAnimateCopy) private var animateCopy = true
+    @AppStorage(WorkspacePreference.terminalSelectionForeground) private var selectionForeground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalSelectionBackground) private var selectionBackground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalRoundSelection) private var roundSelection = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
@@ -94,6 +113,11 @@ struct NativeTerminalView: NSViewRepresentable {
         view.cursorThickness = cursorThickness
         view.smoothResizing = smoothResizing && !reduceMotion
         view.smoothScrolling = smoothScrolling && !workspace.showFind
+        view.copyOnSelection = copyOnSelection
+        view.animateCopy = animateCopy && !reduceMotion
+        view.roundSelection = roundSelection
+        view.surface?.selectionForeground = TerminalSelectionColor(rawValue: selectionForeground) ?? .theme
+        view.surface?.selectionBackground = TerminalSelectionColor(rawValue: selectionBackground) ?? .theme
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.extendCellBackgroundsIntoPadding = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
@@ -182,6 +206,10 @@ final class PlatformRenderView: NSView {
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var openRemoteLink: ((String) -> Void)?
+    var copyOnSelection = false
+    var animateCopy = false
+    var roundSelection = false
+    private var selecting = false
     var resize: (([String: Int]) -> Void)?
     var observeDrawable: ((CAMetalDrawable, MTLCommandBuffer) -> Void)?
     var wantsFocus = false {
@@ -368,6 +396,9 @@ final class PlatformRenderView: NSView {
             let programBackground = surface?.programBackground
             bg = programBackground ?? renderBackground(theme: bg)
             colors.textOpacity = textOpacity
+            let copyPulse = animateCopy ? surface?.selectionCopiedAt.map {
+                Float(max(0, 1 - (ProcessInfo.processInfo.systemUptime - $0) / 0.22))
+            } ?? 0 : 0
             let animating = try renderer.present(surface: surface, drawable: drawable,
                                                 cellSize: cell,
                                                 fontSize: fontSize * scale,
@@ -376,11 +407,12 @@ final class PlatformRenderView: NSView {
                                                 transparentBackground: showsBackdrop && programBackground == nil,
                                                 extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
                                                 smoothResizing: smoothResizing, cursorThickness: cursorThickness,
+                                                selectionRadius: roundSelection ? Float(3 * scale) : 0, copyPulse: copyPulse,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions, colorOptions: colors,
                                                 observeDrawable: observeDrawable)
             updateCursorTimer(blinking: cursorShouldBlink)
-            if animating && !resizeUpdatePending {
+            if (animating || copyPulse > 0) && !resizeUpdatePending {
                 resizeUpdatePending = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { [weak self] in
                     self?.resizeUpdatePending = false
@@ -425,6 +457,7 @@ final class PlatformRenderView: NSView {
     override func mouseDown(with event: NSEvent) {
         focus?()
         window?.makeFirstResponder(self)
+        selecting = false
         if event.clickCount == 1, event.modifierFlags.contains(.command), let openRemoteLink {
             let location = convert(event.locationInWindow, from: nil)
             let scale = window?.backingScaleFactor ?? 1
@@ -433,8 +466,31 @@ final class PlatformRenderView: NSView {
             let y = (location.y - padding.height) * scale / cell.height
             if x >= 0, y >= 0, let link = surface?.webLink(column: Int(x), row: Int(y)) {
                 openRemoteLink(link)
+                return
             }
         }
+        guard !event.modifierFlags.contains(.command) else { return }
+        selecting = true
+        select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard selecting else { return }
+        select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG, with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard selecting else { return }
+        selecting = false
+        select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE, with: event)
+        if copyOnSelection { surface?.copySelection(to: .general) }
+    }
+
+    private func select(_ kind: GhosttySelectionGestureEventType, with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        let scale = window?.backingScaleFactor ?? 1
+        let position = CGPoint(x: (location.x - padding.width) * scale, y: (location.y - padding.height) * scale)
+        surface?.select(kind, at: position, cell: cellPixels(scale: scale), timestamp: event.timestamp)
     }
 
     override func scrollWheel(with event: NSEvent) {

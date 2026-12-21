@@ -483,6 +483,11 @@ enum WorkspacePreference {
     static let cursorThickness = "Workspace.cursorThickness"
     static let smoothTerminalResizing = "Workspace.smoothTerminalResizing"
     static let smoothTerminalScrolling = "Workspace.smoothTerminalScrolling"
+    static let terminalCopyOnSelection = "Workspace.terminalCopyOnSelection"
+    static let terminalAnimateCopy = "Workspace.terminalAnimateCopy"
+    static let terminalSelectionForeground = "Workspace.terminalSelectionForeground"
+    static let terminalSelectionBackground = "Workspace.terminalSelectionBackground"
+    static let terminalRoundSelection = "Workspace.terminalRoundSelection"
     static let defaultTerminalFolder = "Workspace.defaultTerminalFolder"
     static let keySequenceHints = "Workspace.terminalKeySequenceHints"
     static let recentTerminalPaths = "Workspace.showRecentTerminalPaths"
@@ -706,6 +711,11 @@ struct SpotSettingsView: View {
     @AppStorage(TerminalOptionKey.preferenceKey) private var terminalOptionKey = TerminalOptionKey.automatic
     @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothTerminalResizing = true
     @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothTerminalScrolling = false
+    @AppStorage(WorkspacePreference.terminalCopyOnSelection) private var terminalCopyOnSelection = false
+    @AppStorage(WorkspacePreference.terminalAnimateCopy) private var terminalAnimateCopy = true
+    @AppStorage(WorkspacePreference.terminalSelectionForeground) private var terminalSelectionForeground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalSelectionBackground) private var terminalSelectionBackground = TerminalSelectionColor.theme.rawValue
+    @AppStorage(WorkspacePreference.terminalRoundSelection) private var terminalRoundSelection = true
     @AppStorage(WorkspacePreference.defaultTerminalFolder) private var defaultTerminalFolder = ""
     @AppStorage(WorkspacePreference.keySequenceHints) private var keySequenceHints = true
     @AppStorage(WorkspacePreference.recentTerminalPaths) private var recentTerminalPaths = true
@@ -1807,6 +1817,24 @@ struct SpotSettingsView: View {
                               subtitle: "Reflow text on the frame a pane changes size, without waiting for the server.")
                 }
             }
+            section("Selection") {
+                card {
+                    selectionPreview
+                    toggleRow("Copy on selection", value: $terminalCopyOnSelection)
+                    rule
+                    toggleRow("Play animation on copy", value: $terminalAnimateCopy)
+                    rule
+                    row("Foreground") {
+                        roundPopUp("Foreground", $terminalSelectionForeground, TerminalSelectionColor.choices, width: 90)
+                    }
+                    rule
+                    row("Background") {
+                        roundPopUp("Background", $terminalSelectionBackground, TerminalSelectionColor.choices, width: 90)
+                    }
+                    rule
+                    toggleRow("Rounded corners", value: $terminalRoundSelection)
+                }
+            }
             section("Integrated Path Browser") {
                 card {
                     toggleRow("Show recently used paths", value: $recentTerminalPaths)
@@ -2716,6 +2744,32 @@ struct SpotSettingsView: View {
         .padding(.vertical, 8).padding(.horizontal, 12)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 9))
         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.09)) }
+    }
+
+    private var selectionPreview: some View {
+        let themes = scheme == .dark ? SettingsTheme.dark : SettingsTheme.light
+        let id = scheme == .dark ? darkTheme : lightTheme
+        let theme = (SettingsTheme.imported(from: importedThemes) + themes).first { $0.id == id }
+        let foreground = theme.map { SettingsTheme.color($0.foreground) } ?? TerminalColors.foreground
+        let background = theme.map { SettingsTheme.color($0.background) } ?? TerminalColors.background
+        func color(_ selection: String, defaultColor: NSColor) -> Color {
+            let source = TerminalSelectionColor(rawValue: selection) ?? .theme
+            return Color(nsColor: source.resolve(theme: defaultColor, foreground: foreground, background: background))
+        }
+        return HStack(spacing: 0) {
+            Text("On branch ")
+            Text("feature/tabs")
+                .foregroundStyle(color(terminalSelectionForeground, defaultColor: .selectedTextColor))
+                .background(color(terminalSelectionBackground, defaultColor: .selectedTextBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: terminalRoundSelection ? 2 : 0))
+        }
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(Color(nsColor: foreground))
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(Color(nsColor: background), in: RoundedRectangle(cornerRadius: 9))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Selection preview: highlighted terminal text.")
     }
 
     private var cursorPreview: some View {

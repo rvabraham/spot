@@ -3236,6 +3236,7 @@ final class SpotTests: HelperOwningTestCase {
         defer { pasteboard.releaseGlobally() }
         XCTAssertFalse(workspace.perform("pane.copy", pasteboard: pasteboard))
         XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertNil(surface.selectionCopiedAt)
         XCTAssertTrue(workspace.perform("pane.select_all"))
         XCTAssertTrue(surface.hasSelection)
         var highlightedEnd = false
@@ -3244,6 +3245,7 @@ final class SpotTests: HelperOwningTestCase {
         }
         XCTAssertTrue(highlightedEnd)
         XCTAssertTrue(workspace.perform("pane.copy", pasteboard: pasteboard))
+        XCTAssertNotNil(surface.selectionCopiedAt)
         let selection = try XCTUnwrap(pasteboard.string(forType: .string))
         XCTAssertTrue(selection.contains("SCROLL_ROW_001"))
         XCTAssertTrue(selection.contains("SCROLL_ROW_120"))
@@ -3265,6 +3267,27 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertFalse(workspace.showFind)
         XCTAssertFalse(surface.hasSelection)
         creditPaletteEffects("client.find.open", "client.find.next", "client.find.previous")
+
+        try surface.append(Data("\u{1b}[2J\u{1b}[Hselect me".utf8))
+        let cellSize = CGSize(width: 8, height: 16)
+        surface.select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, at: CGPoint(x: 0, y: 4),
+                       cell: cellSize, timestamp: 1)
+        surface.select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG, at: CGPoint(x: 71, y: 4),
+                       cell: cellSize, timestamp: 1.1)
+        surface.select(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE, at: CGPoint(x: 71, y: 4),
+                       cell: cellSize, timestamp: 1.2)
+        XCTAssertEqual(surface.selectedText(), "select me")
+        surface.selectionForeground = .cellBackground
+        surface.selectionBackground = .cellForeground
+        var checkedSelectionColors = false
+        surface.forEachRenderCell(defaultForeground: .red, defaultBackground: .blue) { _, _, cell, fg, bg, _, _, selected, _ in
+            if cell == "s", selected {
+                XCTAssertEqual(fg, .blue)
+                XCTAssertEqual(bg, .red)
+                checkedSelectionColors = true
+            }
+        }
+        XCTAssertTrue(checkedSelectionColors)
 
         let transcript = (1...4).map { index in
             "\u{1b}]133;P;k=i\u{7}PALETTE_PROMPT_\(index)\r\n"

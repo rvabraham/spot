@@ -353,7 +353,7 @@ extension Workspace {
             guard let id = activePane?.id else { return false }
             terminal("reset", pane: id, args: [:])
         case "pane.copy":
-            guard let text = activePane?.surface?.selectedText(), copyActionText(text, to: pasteboard) else { return false }
+            guard activePane?.surface?.copySelection(to: pasteboard) == true else { return false }
         case "pane.select_all":
             guard activePane?.surface?.selectAll() == true else { return false }
         case "client.find.open": openFind()

@@ -24,6 +24,10 @@ final class TerminalSurface {
     private let controlPrefix: Data
     private let controlEnd = Data([27, 92])
     private let onChange: () -> Void
+    private var selectionGesture: GhosttySelectionGesture?
+    private(set) var selectionCopiedAt: TimeInterval?
+    var selectionForeground = TerminalSelectionColor.theme
+    var selectionBackground = TerminalSelectionColor.theme
     private var synchronizedOutputTimeout: DispatchWorkItem?
     var holdsPresentation: Bool { synchronizedOutputTimeout != nil }
     private(set) var childExited = false
@@ -43,6 +47,7 @@ final class TerminalSurface {
         ghostty_render_state_row_iterator_new(nil, &iterator)
         ghostty_render_state_row_cells_new(nil, &cells)
         ghostty_render_state_image_iterator_new(nil, &images)
+        ghostty_selection_gesture_new(nil, &selectionGesture)
     }
 
     deinit {
@@ -52,6 +57,7 @@ final class TerminalSurface {
         if let cells { ghostty_render_state_row_cells_free(cells) }
         if let iterator { ghostty_render_state_row_iterator_free(iterator) }
         if let render { ghostty_render_state_free(render) }
+        if let selectionGesture { ghostty_selection_gesture_free(selectionGesture, terminal) }
         if let terminal { ghostty_terminal_free(terminal) }
     }
 
@@ -313,6 +319,52 @@ final class TerminalSurface {
         return true
     }
 
+    func select(_ kind: GhosttySelectionGestureEventType, at position: CGPoint, cell: CGSize,
+                timestamp: TimeInterval) {
+        guard let terminal, let selectionGesture, let grid = gridSize, grid.columns > 0, grid.rows > 0,
+              cell.width >= 1, cell.height >= 1 else { return }
+        var event: GhosttySelectionGestureEvent?
+        guard ghostty_selection_gesture_event_new(nil, &event, kind) == GHOSTTY_SUCCESS, let event else { return }
+        defer { ghostty_selection_gesture_event_free(event) }
+        var point = GhosttyPoint()
+        point.tag = GHOSTTY_POINT_TAG_VIEWPORT
+        point.value.coordinate = GhosttyPointCoordinate(
+            x: UInt16(min(CGFloat(grid.columns - 1), max(0, position.x / cell.width))),
+            y: UInt32(min(CGFloat(grid.rows - 1), max(0, position.y / cell.height))))
+        var reference = GhosttyGridRef()
+        guard ghostty_terminal_grid_ref(terminal, point, &reference) == GHOSTTY_SUCCESS else { return }
+        ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &reference)
+        if kind != GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE {
+            var location = GhosttySurfacePosition(x: position.x, y: position.y)
+            ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &location)
+        }
+        if kind == GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS {
+            ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nil)
+            var time = UInt64(max(0, timestamp) * 1_000_000_000)
+            ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS, &time)
+        }
+        if kind == GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG {
+            var geometry = GhosttySelectionGestureGeometry(columns: UInt32(grid.columns), cell_width: UInt32(cell.width),
+                                                           padding_left: 0, screen_height: UInt32(CGFloat(grid.rows) * cell.height))
+            ghostty_selection_gesture_event_set(event, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geometry)
+        }
+        var selection = GhosttySelection()
+        if ghostty_selection_gesture_event(selectionGesture, terminal, event, &selection) == GHOSTTY_SUCCESS {
+            ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection)
+        }
+        onChange()
+    }
+
+    @discardableResult
+    func copySelection(to pasteboard: NSPasteboard) -> Bool {
+        guard let text = selectedText(), !text.isEmpty else { return false }
+        pasteboard.clearContents()
+        guard pasteboard.setString(text, forType: .string) else { return false }
+        selectionCopiedAt = ProcessInfo.processInfo.systemUptime
+        onChange()
+        return true
+    }
+
     func selectedText() -> String? {
         guard let terminal else { return nil }
         var selection = GhosttySelection()
@@ -336,15 +388,14 @@ final class TerminalSurface {
         }
     }
 
-    func forEachRenderCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int, Bool, Int?) -> Void) {
+    func forEachRenderCell(defaultForeground: NSColor = .textColor, defaultBackground: NSColor = .textBackgroundColor,
+                           _ draw: (Int, Int, String, NSColor?, NSColor?, UInt16, Int, Bool, Int?) -> Void) {
         guard let terminal, let render, let iterator, let cells,
               ghostty_render_state_update(render, terminal) == GHOSTTY_SUCCESS else { return }
         var iteratorRef: GhosttyRenderStateRowIterator? = iterator
         guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &iteratorRef) == GHOSTTY_SUCCESS else { return }
         var buffer = [UInt8](repeating: 0, count: 128)
         let hasSelection = hasSelection
-        let selectionBackground = hasSelection ? NSColor.selectedTextBackgroundColor : nil
-        let selectionForeground = hasSelection ? NSColor.selectedTextColor : nil
         var y = 0
         while ghostty_render_state_row_iterator_next(iterator) {
             var cellsRef: GhosttyRenderStateRowCells? = cells
@@ -371,12 +422,20 @@ final class TerminalSurface {
                 }
                 var fg = GhosttyColorRgb(), bg = GhosttyColorRgb()
                 let selected = selectedRow && x >= selection.start_x && x <= selection.end_x
-                let background = selected ? selectionBackground :
-                    (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil)
-                let foreground = selected ? selectionForeground :
-                    (!text.isEmpty && ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil)
+                var background = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil
+                var foreground = (selected || !text.isEmpty) &&
+                    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil
                 var style = GhosttyStyle()
                 ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
+                if selected {
+                    let inverse = style.flags & 16 != 0
+                    let cellForeground = foreground ?? defaultForeground
+                    let cellBackground = background ?? defaultBackground
+                    let front = inverse ? cellBackground : cellForeground
+                    let back = inverse ? cellForeground : cellBackground
+                    foreground = selectionForeground.resolve(theme: .selectedTextColor, foreground: front, background: back)
+                    background = selectionBackground.resolve(theme: .selectedTextBackgroundColor, foreground: front, background: back)
+                }
                 if !text.isEmpty || background != nil || style.flags & 16 != 0 {
                     var width = 1
                     if !text.isEmpty {
