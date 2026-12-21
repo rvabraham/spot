@@ -189,7 +189,7 @@ struct RemoteHostEditor: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
-                    Text("Save an SSH address to connect from this Mac.")
+                    Text("Spot saves the address and connects to it from this Mac.")
                         .font(.system(size: 13)).foregroundStyle(footnoteColor)
                 }
             }
@@ -202,8 +202,10 @@ struct RemoteHostEditor: View {
                     .padding(.leading, 10)
                 VStack(spacing: 0) {
                     field("URL") {
-                        TextField("Host URL", text: $draft.address, prompt: Text("ssh://you@studio.local"))
+                        TextField("Host URL", text: $draft.address,
+                                  prompt: Text("ssh://you@studio.local").foregroundStyle(.tertiary))
                             .textFieldStyle(.plain)
+                            .modifier(HostTextFieldBezel(focused: urlFocused))
                             .accessibilityLabel("Host URL")
                             .focused($urlFocused)
                     }
@@ -211,6 +213,7 @@ struct RemoteHostEditor: View {
                     field("Name") {
                         TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
                             .textFieldStyle(.plain)
+                            .modifier(HostTextFieldBezel(focused: false))
                             .accessibilityLabel("Host name")
                     }
                     Divider()
@@ -262,6 +265,28 @@ struct RemoteHostEditor: View {
         .background(scheme == .dark ? Color(.sRGB, red: 9 / 255, green: 13 / 255, blue: 19 / 255)
                     : Color(.sRGB, white: 249 / 255))
         .onAppear { urlFocused = true }
+    }
+
+    private struct HostTextFieldBezel: ViewModifier {
+        let focused: Bool
+
+        func body(content: Content) -> some View {
+            content
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(Color(nsColor: .textBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(Color.primary.opacity(0.12))
+                        .allowsHitTesting(false)
+                    if focused {
+                        RoundedRectangle(cornerRadius: 6)
+                            .inset(by: -2)
+                            .strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 3)
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
     }
 
     private struct FooterButton: ButtonStyle {
