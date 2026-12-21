@@ -90,7 +90,7 @@ printf '%s\n' "$version" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-(preview|
     die "invalid version: $version"
 root="${base%/}/v$version"
 asset="spot-$os-$arch.$kind"
-get "$root/checksums.txt" "$stage/checksums" || die "cannot download checksums for $version"
+get "$root/checksums.txt" "$stage/checksums"
 if [ -n "${SPOT_RELEASE_KEYRING:-}" ]; then
     case "$SPOT_RELEASE_KEYRING" in /*) ;; *) die "SPOT_RELEASE_KEYRING must be an absolute path";; esac
     get "$root/checksums.txt.sig" "$stage/checksums.sig" || die "cannot download checksum signature"
@@ -105,7 +105,7 @@ while read -r sum file; do
     fi
 done < "$stage/checksums"
 printf '%s\n' "$sha" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || die "missing or invalid checksum for $asset"
-get "$root/$asset" "$stage/$asset" || die "cannot download $asset"
+get "$root/$asset" "$stage/$asset"
 if has sha256sum; then actual=$(sha256sum "$stage/$asset"); actual=${actual%% *}
 elif has sha256; then actual=$(sha256 -q "$stage/$asset")
 elif has shasum; then actual=$(shasum -a 256 "$stage/$asset"); actual=${actual%% *}

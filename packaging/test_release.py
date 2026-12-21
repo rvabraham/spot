@@ -25,7 +25,11 @@ class ReleaseTest(unittest.TestCase):
             root = Path(tmp)
             (root / "bin").mkdir()
             curl = root / "bin/curl"
-            curl.write_text('#!/bin/sh\ncp "$MIRROR/${6#https://mirror.test/}" "$5"\n')
+            curl.write_text(
+                '#!/bin/sh\n'
+                'if [ "$6" = "${CURL_FAIL_URL:-}" ]; then exit "$CURL_FAIL_STATUS"; fi\n'
+                'cp "$MIRROR/${6#https://mirror.test/}" "$5"\n'
+            )
             curl.chmod(stat.S_IRWXU)
             uname = root / "bin/uname"
             uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
@@ -57,6 +61,17 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn("SHA-256 mismatch", result.stderr)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(subprocess.check_output([installed], text=True).strip(), "1.0.0")
+            for path, status, expected in (
+                ("v1.1.0-preview.1/spot-linux-amd64.tar.gz", 18, 18),
+                ("v1.1.0-preview.1/checksums.txt", 22, 22),
+                ("channel-preview/version.txt", 22, 1),
+            ):
+                with self.subTest(path=path):
+                    fail_env = {**env, "CURL_FAIL_URL": f"https://mirror.test/{path}", "CURL_FAIL_STATUS": str(status)}
+                    result = subprocess.run([*command, "--channel", "preview"], env=fail_env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertEqual(subprocess.check_output([installed], text=True).strip(), "1.0.0")
 
     def test_homebrew_cask_links_bundled_cli_without_installing_a_service(self):
         with tempfile.TemporaryDirectory() as tmp:
