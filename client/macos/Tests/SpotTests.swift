@@ -1731,6 +1731,35 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tabs.count, 2)
     }
 
+    func testKeepingSessionAfterLastPaneClosesAllowsNewTab() throws {
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set("keepSession", forKey: WorkspacePreference.lastTabCloseBehavior)
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let original = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("pane.close", preferences: preferences))
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertNil(workspace.selection)
+        XCTAssertTrue(workspace.tabs.isEmpty)
+        XCTAssertTrue(workspace.perform("client.tab.new"))
+        waitFor { workspace.activePane != nil }
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.tabs.count, 1)
+        XCTAssertNotEqual(workspace.selection, original)
+    }
+
     func testPaletteTabOrderPaneFocusAndZoom() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {

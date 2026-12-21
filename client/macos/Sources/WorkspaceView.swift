@@ -661,6 +661,13 @@ struct WorkspaceView: View {
             }
         } else if let error = workspace.failure {
             ContentUnavailableView("Could Not Open Spot", systemImage: "exclamationmark.triangle", description: Text(error))
+        } else if workspace.currentSession != nil {
+            Button(action: workspace.newTab) {
+                Image(systemName: "plus").font(.title2).padding(12)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New Tab")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ProgressView("Connecting to Spot…").frame(maxWidth: .infinity, maxHeight: .infinity)
         }

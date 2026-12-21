@@ -238,8 +238,10 @@ extension Workspace {
             return true
         case "pane.send_key":
             return activePane != nil && chord.flatMap { Self.terminalKeys[$0] } != nil
+        case "client.tab.new":
+            return currentSession != nil
         case "client.tab.next", "client.tab.previous", "client.tab.move.backward", "client.tab.move.forward",
-             "client.tab.new", "client.tab.close", "pane.close", "client.close",
+             "client.tab.close", "pane.close", "client.close",
              "pane.split.left", "pane.split.right", "pane.split.up", "pane.split.down", "pane.split.auto",
              "pane.zoom", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down",
              "pane.focus_next", "pane.focus_previous", "client.scroll.top", "client.scroll.bottom",
@@ -370,9 +372,9 @@ extension Workspace {
         case "client.window.close": window?.performClose(nil)
         case "client.window.fullscreen.toggle": window?.toggleFullScreen(nil)
         case "client.tab.new": newTab()
-        case "client.tab.close": closeTab()
+        case "client.tab.close": closeTab(preferences: preferences)
         case "client.tab.close_others": closeOtherTabs()
-        case "pane.close", "client.close": closePane()
+        case "pane.close", "client.close": closePane(preferences: preferences)
         case "pane.close_others": closeOtherPanes()
         case "client.tab.next", "client.tab.previous":
             let placement = preferences.string(forKey: WorkspacePreference.toolbarPlacement)

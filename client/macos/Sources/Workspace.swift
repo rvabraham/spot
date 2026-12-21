@@ -974,7 +974,7 @@ final class Workspace: ObservableObject {
     }
 
     func newTab() {
-        guard selection != nil, !modifying else { return }
+        guard currentSession != nil, !modifying else { return }
         let source = activePane?.id
         modifying = true
         update(taking: { runtime in
@@ -1219,12 +1219,12 @@ final class Workspace: ObservableObject {
         })
     }
 
-    func closePane() {
+    func closePane(preferences: UserDefaults = .standard) {
         guard let tab, activePane != nil, !modifying, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         dismissFind()
         zoom = false
         guard tab.panes.count > 1 else {
-            closeTab()
+            closeTab(preferences: preferences)
             return
         }
         send("block.close", ["block_id": tab.focus, "undoable": true])
@@ -1232,7 +1232,7 @@ final class Workspace: ObservableObject {
         tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
     }
 
-    func closeTab(_ id: String? = nil) {
+    func closeTab(_ id: String? = nil, preferences: UserDefaults = .standard) {
         guard let tab = tabs.first(where: { $0.id == (id ?? selection) }) else { return }
         if let blocked = activity.first(where: { item in
             item.session == currentSession && item.state == "blocked" && tab.panes.contains { $0.id == item.block }
@@ -1240,7 +1240,7 @@ final class Workspace: ObservableObject {
             blockedTabClose = blocked
             return
         }
-        closeTabImmediately(tab.id)
+        closeTabImmediately(tab.id, preferences: preferences)
     }
 
     func resolveBlockedTabClose(_ close: Bool, goToPane: Bool = false) {
@@ -1254,17 +1254,20 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func closeTabImmediately(_ id: String) {
+    private func closeTabImmediately(_ id: String, preferences: UserDefaults = .standard) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         dismissFind()
-        guard tabs.count > 1 else { window?.performClose(nil); return }
+        if tabs.count == 1, preferences.string(forKey: WorkspacePreference.lastTabCloseBehavior) != "keepSession" {
+            window?.performClose(nil)
+            return
+        }
         send("session.close_window", ["window_id": id, "undoable": true])
         tabs.remove(at: index)
         mutedTabs.remove(id)
         unreadTabs.remove(id)
         if selection == id {
-            selection = tabs[min(index, tabs.count - 1)].id
-            unreadTabs.remove(tabs[min(index, tabs.count - 1)].id)
+            selection = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
+            if let selection { unreadTabs.remove(selection) }
             zoom = false
         }
     }
