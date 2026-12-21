@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestLinuxPersonalSocket(t *testing.T) {
@@ -46,5 +49,35 @@ func TestLinuxPersonalSocket(t *testing.T) {
 	ep.useDefaultServer()
 	if ep.server != "unix:///example/server.sock" || ep.isLinuxPersonalServer() {
 		t.Fatalf("explicit environment endpoint = %q", ep.server)
+	}
+}
+
+func TestStopDoesNotActivateIdleSystemdSocket(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux systemd socket")
+	}
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	t.Setenv("SPOT_SERVER", "")
+	t.Setenv("SPOT_RUNTIME_DIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", root)
+	const script = `#!/bin/sh
+case "$*" in
+  '--user is-active --quiet spot.socket') exit 0;;
+  '--user show --property=MainPID --value spot.service') echo 0;;
+  *) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "systemctl"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	cmd := NewRoot()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"server", "stop"})
+	if err := cmd.ExecuteContext(ctx); err != nil || out.String() != "No Spot server was running\n" {
+		t.Fatalf("stop = %q, %v", out.String(), err)
 	}
 }
