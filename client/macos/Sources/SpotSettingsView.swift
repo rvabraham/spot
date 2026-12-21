@@ -681,13 +681,35 @@ struct SpotSettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Installed").font(.system(size: 13))
-                            Text("Bundled with Spot.").foregroundStyle(.secondary)
-                            Link("What’s new", destination: URL(string: "https://github.com/rvabraham/spot/releases")!)
+                            Text("Spot Server").foregroundStyle(.secondary)
+                            Button("What’s new") {
+                                NSWorkspace.shared.open(URL(string: "https://github.com/rvabraham/spot/releases")!)
+                            }
+                            .buttonStyle(.link)
                         }
                         .font(.system(size: 11))
                         Spacer(minLength: 12)
                         Text(serverStatus.map { "API revision \($0.apiRevision)" } ?? "Not connected")
                             .font(.system(size: 13)).foregroundStyle(.secondary)
+                        if updateServerChannel != nil {
+                            Menu("Server Channel", systemImage: "ellipsis.circle") {
+                                ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
+                                    Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
+                                }
+                            }
+                            .labelStyle(.iconOnly)
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .accessibilityLabel("Server Channel")
+                            .confirmationDialog("Restart Spot Server?", isPresented: Binding(
+                                get: { confirmServerChannel != nil },
+                                set: { if !$0 { confirmServerChannel = nil } }
+                            ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
+                                Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
+                            } message: { _ in
+                                Text("Restarting the server will stop running processes.")
+                            }
+                        }
                     }
                     .frame(minHeight: 63)
                 }
@@ -713,31 +735,14 @@ struct SpotSettingsView: View {
                     .frame(minHeight: 56)
                 }
             }
-            if updateServerChannel != nil || showBundledServerManagement {
+            if serverUpdateFailure != nil || showBundledServerManagement {
                 section("Server Management") {
                     card {
-                        if updateServerChannel != nil {
-                            row("Server Channel") {
-                                Menu("Choose Channel…") {
-                                    ForEach(ServerHelperCatalog.Channel.allCases, id: \.self) { channel in
-                                        Button(channel.rawValue.capitalized) { confirmServerChannel = channel }
-                                    }
-                                }
-                                .confirmationDialog("Restart Spot Server?", isPresented: Binding(
-                                    get: { confirmServerChannel != nil },
-                                    set: { if !$0 { confirmServerChannel = nil } }
-                                ), titleVisibility: .visible, presenting: confirmServerChannel) { channel in
-                                    Button("Update and Restart", role: .destructive) { updateServerChannel?(channel) }
-                                } message: { _ in
-                                    Text("Restarting the server will stop running processes.")
-                                }
-                            }
-                            if let serverUpdateFailure {
-                                Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
-                            }
+                        if let serverUpdateFailure {
+                            Text(serverUpdateFailure).font(.caption).foregroundStyle(.secondary)
                         }
                         if showBundledServerManagement {
-                            if updateServerChannel != nil { rule }
+                            if serverUpdateFailure != nil { rule }
                             row("Bundled with Spot") {
                                 bundledServerButton
                             }
