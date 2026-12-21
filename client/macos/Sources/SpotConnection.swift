@@ -1,0 +1,170 @@
+import Darwin
+import Foundation
+
+final class ControlConnection {
+    typealias Object = [String: Any]
+    let path: String
+    private let socket: UnixWebSocket
+    private let lock = NSLock()
+    private var pending: [String: (Result<Object, Error>) -> Void] = [:]
+    private var disconnect: Error?
+
+    init(path: String) throws {
+        self.path = path
+        socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1")
+        try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": 31]))
+        let (opcode, bytes) = try socket.receive()
+        guard opcode == 1, let welcome = try JSONSerialization.jsonObject(with: bytes) as? Object,
+              welcome["type"] as? String == "welcome" else {
+            throw SpotError.message("Control connection did not receive WELCOME")
+        }
+        socket.setTimeout(seconds: 0)
+        DispatchQueue.global(qos: .userInitiated).async { [self] in readReplies() }
+    }
+
+    func close() { socket.shutdown() }
+
+    private func readReplies() {
+        do {
+            while true {
+                let (opcode, bytes) = try socket.receive()
+                guard opcode == 1, let reply = try JSONSerialization.jsonObject(with: bytes) as? Object,
+                      let id = reply["id"] as? String,
+                      let type = reply["type"] as? String, type == "response" || type == "error" else { continue }
+                lock.lock()
+                let callback = pending.removeValue(forKey: id)
+                lock.unlock()
+                if let failure = reply["error"] {
+                    let message = (failure as? Object)?["message"] as? String ?? String(describing: failure)
+                    callback?(.failure(SpotError.message(message)))
+                } else if type == "response" {
+                    callback?(.success(reply["payload"] as? Object ?? [:]))
+                } else {
+                    callback?(.failure(SpotError.message("Control request failed")))
+                }
+            }
+        } catch {
+            lock.lock()
+            disconnect = error
+            let callbacks = pending.values
+            pending.removeAll()
+            lock.unlock()
+            callbacks.forEach { $0(.failure(error)) }
+        }
+    }
+
+    func request(_ method: String, _ payload: Object = [:]) throws -> Object {
+        let id = UUID().uuidString
+        let bytes = try JSONSerialization.data(withJSONObject: ["type": "request", "id": id,
+                                                                 "method": method, "payload": payload])
+        let reply = Reply()
+        lock.lock()
+        if let disconnect {
+            lock.unlock()
+            throw disconnect
+        }
+        pending[id] = reply.complete
+        lock.unlock()
+        defer {
+            lock.lock()
+            pending.removeValue(forKey: id)
+            lock.unlock()
+        }
+        try socket.send(opcode: 1, bytes)
+        guard reply.ready.wait(timeout: .now() + 8) == .success, let result = reply.result else {
+            throw SpotError.message("\(method) timed out")
+        }
+        return try result.get()
+    }
+
+    private final class Reply {
+        let ready = DispatchSemaphore(value: 0)
+        var result: Result<Object, Error>?
+
+        func complete(_ result: Result<Object, Error>) {
+            self.result = result
+            ready.signal()
+        }
+    }
+}
+
+final class LocalSpotServer {
+    let path: String
+    private var directory: URL?
+    private var process: Process?
+
+    init() throws {
+        if let endpoint = ProcessInfo.processInfo.environment["SPOT_SERVER"] {
+            guard endpoint.hasPrefix("unix:///") else { throw SpotError.message("Spot requires a Unix socket endpoint") }
+            path = String(endpoint.dropFirst("unix://".count))
+            return
+        }
+        guard let binary = Bundle.main.url(forResource: "spot", withExtension: nil, subdirectory: "bin") else {
+            throw SpotError.message("The Spot app is missing its bundled server")
+        }
+        var template = Array("/tmp/spot.XXXXXXXX".utf8CString)
+        guard mkdtemp(&template) != nil else { throw SpotError.message("Could not create a private Spot runtime directory") }
+        let directory = URL(fileURLWithPath: String(cString: template))
+        self.directory = directory
+        path = directory.appendingPathComponent("s").path
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["server", "run", "--listen", "unix://\(path)", "--restore=false"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.standardError
+        self.process = process
+        try process.run()
+    }
+
+    func connect() throws -> ControlConnection {
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        while let process, !FileManager.default.fileExists(atPath: path) {
+            guard process.isRunning else { throw SpotError.message("The bundled Spot server exited at startup") }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw SpotError.message("The bundled Spot server did not create its socket")
+            }
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        return try ControlConnection(path: path)
+    }
+
+    deinit {
+        if let process, process.isRunning { process.terminate() }
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+    }
+}
+
+final class TerminalStream {
+    static let protocolName = "rex.data.terminal.v1"
+    private let socket: UnixWebSocket
+    let nonce: UInt64
+
+    init(control: ControlConnection, session: String, block: String) throws {
+        let response = try control.request("data.connect", [
+            "session_id": session, "block_id": block,
+            "data_ref_id": "terminal", "subprotocol": Self.protocolName
+        ])
+        guard let encoded = response["ticket"] as? String,
+              let ticket = Data(base64Encoded: encoded.replacingOccurrences(of: "-", with: "+")
+                  .replacingOccurrences(of: "_", with: "/") + "=="), ticket.count == 16 else {
+            throw SpotError.message("Invalid terminal ticket")
+        }
+        socket = try UnixWebSocket(path: control.path, route: "/api/data", subprotocol: Self.protocolName)
+        try socket.send(opcode: 2, Data([1]) + ticket)
+        let (opcode, bytes) = try socket.receive()
+        guard opcode == 2, bytes.count == 32, bytes.first == 0x81 else {
+            throw SpotError.message("Terminal stream did not receive WELCOME")
+        }
+        nonce = bytes.suffix(8).reversed().reduce(0) { ($0 << 8) | UInt64($1) }
+        guard nonce != 0 else { throw SpotError.message("Terminal WELCOME is missing its nonce") }
+        socket.setTimeout(seconds: 0)
+    }
+
+    func receive() throws -> Data {
+        let (opcode, bytes) = try socket.receive()
+        guard opcode == 2 else { throw SpotError.message("Expected binary terminal output") }
+        return bytes
+    }
+
+    func shutdown() { socket.shutdown() }
+}

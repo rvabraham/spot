@@ -1,0 +1,169 @@
+import AppKit
+import Foundation
+
+final class TerminalSurface {
+    private var terminal: GhosttyTerminal?
+    private var render: GhosttyRenderState?
+    private var iterator: GhosttyRenderStateRowIterator?
+    private var cells: GhosttyRenderStateRowCells?
+    private var stream = Data()
+    private var snapshotOffset = 10
+    private let controlPrefix: Data
+    private let controlEnd = Data([27, 92])
+    private let onChange: () -> Void
+    private(set) var childExited = false
+
+    init(nonce: UInt64, onChange: @escaping () -> Void) {
+        controlPrefix = Data("\u{1b}_rex1;\(nonce);".utf8)
+        self.onChange = onChange
+        ghostty_render_state_new(nil, &render)
+        ghostty_render_state_row_iterator_new(nil, &iterator)
+        ghostty_render_state_row_cells_new(nil, &cells)
+    }
+
+    deinit {
+        if let cells { ghostty_render_state_row_cells_free(cells) }
+        if let iterator { ghostty_render_state_row_iterator_free(iterator) }
+        if let render { ghostty_render_state_free(render) }
+        if let terminal { ghostty_terminal_free(terminal) }
+    }
+
+    func append(_ bytes: Data) throws {
+        stream.append(bytes)
+        if terminal == nil {
+            guard try loadSnapshot() else { return }
+        }
+        while let marker = stream.range(of: controlPrefix) {
+            write(stream.prefix(marker.lowerBound))
+            discard(marker.lowerBound)
+            guard let end = stream.range(of: controlEnd, in: controlPrefix.count..<stream.count) else {
+                if stream.count > 1 << 20 { throw SpotError.message("Oversized terminal control record") }
+                onChange()
+                return
+            }
+            let payload = stream.subdata(in: controlPrefix.count..<end.lowerBound)
+            if let record = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] {
+                apply(record)
+            }
+            discard(end.upperBound)
+        }
+        let keep = (1..<controlPrefix.count).reversed().first { length in
+            stream.count >= length && stream.suffix(length).elementsEqual(controlPrefix.prefix(length))
+        } ?? 0
+        write(stream.prefix(stream.count - keep))
+        discard(stream.count - keep)
+        onChange()
+    }
+
+    private func loadSnapshot() throws -> Bool {
+        guard stream.count >= 10 else { return false }
+        guard stream.prefix(10).elementsEqual(Array("GHOSTSNP".utf8) + [1, 0]), stream.count <= 64 << 20 else {
+            throw SpotError.message("Invalid Ghostty snapshot envelope")
+        }
+        while stream.count >= snapshotOffset + 10 {
+            let tag = UInt16(stream[snapshotOffset]) | UInt16(stream[snapshotOffset + 1]) << 8
+            let size = stream[(snapshotOffset + 2)..<(snapshotOffset + 6)].reversed().reduce(0) {
+                ($0 << 8) | Int($1)
+            }
+            guard size <= 64 << 20 else { throw SpotError.message("Oversized Ghostty snapshot record") }
+            let end = snapshotOffset + 10 + size
+            guard stream.count >= end else { return false }
+            snapshotOffset = end
+            if tag == 6 {
+                try stream.prefix(end).withUnsafeBytes { bytes in
+                    var decoder: GhosttySnapshotDecoder?
+                    guard ghostty_snapshot_decoder_new_buf(nil, &decoder, bytes.bindMemory(to: UInt8.self).baseAddress,
+                                                           bytes.count) == GHOSTTY_SUCCESS, let decoder else {
+                        throw SpotError.message("Could not create the Ghostty snapshot decoder")
+                    }
+                    defer { ghostty_snapshot_decoder_free(decoder) }
+                    guard ghostty_snapshot_decoder_decode(decoder, &terminal) == GHOSTTY_SUCCESS, terminal != nil else {
+                        throw SpotError.message("Ghostty rejected the terminal snapshot")
+                    }
+                }
+                discard(end)
+                return true
+            }
+        }
+        return false
+    }
+
+    private func write(_ bytes: Data) {
+        guard let terminal, !bytes.isEmpty else { return }
+        bytes.withUnsafeBytes {
+            ghostty_terminal_vt_write(terminal, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+    }
+
+    private func discard(_ count: Int) {
+        if count > 0 { stream = Data(stream.dropFirst(count)) }
+    }
+
+    private func apply(_ record: [String: Any]) {
+        guard let terminal else { return }
+        switch record["type"] as? String {
+        case "resize":
+            guard let cols = record["cols"] as? Int, let rows = record["rows"] as? Int,
+                  cols > 0, rows > 0, let width = UInt16(exactly: cols), let height = UInt16(exactly: rows) else { return }
+            let cellWidth = UInt32(clamping: record["cell_width_px"] as? Int ?? 0)
+            let cellHeight = UInt32(clamping: record["cell_height_px"] as? Int ?? 0)
+            ghostty_terminal_resize(terminal, width, height, cellWidth, cellHeight)
+        case "child_exited":
+            childExited = true
+        default:
+            break
+        }
+    }
+
+    func scroll(_ tag: GhosttyTerminalScrollViewportTag, delta: Int = 0) {
+        guard let terminal else { return }
+        var scroll = GhosttyTerminalScrollViewport()
+        scroll.tag = tag
+        scroll.value.delta = delta
+        ghostty_terminal_scroll_viewport(terminal, scroll)
+        onChange()
+    }
+
+    func forEachCell(_ draw: (Int, Int, String, NSColor?, NSColor?, UInt16) -> Void) {
+        guard let terminal, let render, let iterator, let cells,
+              ghostty_render_state_update(render, terminal) == GHOSTTY_SUCCESS else { return }
+        var iteratorRef: GhosttyRenderStateRowIterator? = iterator
+        guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &iteratorRef) == GHOSTTY_SUCCESS else { return }
+        var buffer = [UInt8](repeating: 0, count: 128)
+        var y = 0
+        while ghostty_render_state_row_iterator_next(iterator) {
+            var cellsRef: GhosttyRenderStateRowCells? = cells
+            guard ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cellsRef) == GHOSTTY_SUCCESS else { break }
+            var x = 0
+            while ghostty_render_state_row_cells_next(cells) {
+                let text = buffer.withUnsafeMutableBufferPointer { pointer -> String in
+                    var utf8 = GhosttyBuffer(ptr: pointer.baseAddress, cap: pointer.count, len: 0)
+                    guard ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &utf8) == GHOSTTY_SUCCESS else { return "" }
+                    return String(decoding: pointer.prefix(utf8.len), as: UTF8.self)
+                }
+                var fg = GhosttyColorRgb(), bg = GhosttyColorRgb()
+                let background = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS ? Self.color(bg) : nil
+                let foreground = !text.isEmpty && ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) == GHOSTTY_SUCCESS ? Self.color(fg) : nil
+                var style = GhosttyStyle()
+                ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
+                if !text.isEmpty || background != nil || style.flags & 16 != 0 { draw(x, y, text, foreground, background, style.flags) }
+                x += 1
+            }
+            y += 1
+        }
+    }
+
+    var cursor: GhosttyRenderStateCursor? {
+        guard let render, terminal != nil else { return nil }
+        var info = GhosttyRenderStateCursor()
+        info.size = MemoryLayout<GhosttyRenderStateCursor>.size
+        guard ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_CURSOR, &info) == GHOSTTY_SUCCESS,
+              info.viewport_has_value, info.visible else { return nil }
+        return info
+    }
+
+    private static func color(_ value: GhosttyColorRgb) -> NSColor {
+        NSColor(srgbRed: CGFloat(value.r) / 255, green: CGFloat(value.g) / 255,
+                blue: CGFloat(value.b) / 255, alpha: 1)
+    }
+}

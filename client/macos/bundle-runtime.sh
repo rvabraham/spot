@@ -15,7 +15,6 @@ codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$frameworks/libghos
 cd "$SRCROOT/../../server"
 export PKG_CONFIG_PATH="$GHOSTTY_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export CGO_ENABLED=1
-export CGO_LDFLAGS="-Wl,-rpath,@executable_path/../../Frameworks"
 arch="${CURRENT_ARCH:-}"
 if [ "$arch" = undefined_arch ] || [ -z "$arch" ]; then
     arch="${ARCHS%% *}"
@@ -26,6 +25,8 @@ case "$arch" in
     *) echo "error: unsupported architecture $arch" >&2; exit 1 ;;
 esac
 export CGO_CFLAGS="-arch $arch"
-export CGO_LDFLAGS="$CGO_LDFLAGS -arch $arch"
-"$GO_BINARY" build -buildvcs=false -tags ghostty -o "$resources/bin/spot" ./cmd/spot
+export CGO_LDFLAGS="-arch $arch"
+"$GO_BINARY" build -buildvcs=false -tags ghostty \
+    -ldflags '-linkmode external -extldflags -Wl,-rpath,@executable_path/../../Frameworks' \
+    -o "$resources/bin/spot" ./cmd/spot
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$resources/bin/spot"
