@@ -114,17 +114,28 @@ func (t *endpoint) joinPairedServer(cmd *cobra.Command, link, label string) erro
 		return err
 	})
 	if err != nil {
-		var invalid devicepair.InvalidLinkError
-		if errors.As(err, &invalid) {
-			return withExitStatus(2, err)
-		}
-		return err
+		return pairingJoinError(cmd.OutOrStdout(), err)
 	}
 	if err := t.syncPairedLabel(cmd, root, peer.Label); err != nil {
 		return err
 	}
 	target := endpoint{server: peer.Label}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "\nPaired with %s. To reach it, run:\n\n  %s ls\n", peer.Label, target.networkInvocation())
+	return err
+}
+
+func pairingJoinError(out io.Writer, err error) error {
+	var invalid devicepair.InvalidLinkError
+	if errors.As(err, &invalid) {
+		return withExitStatus(2, err)
+	}
+	var unanswered *devicepair.UnansweredPairingError
+	if errors.As(err, &unanswered) {
+		if _, err := fmt.Fprintf(out, "Asking %s to pair with this device.\n", unanswered.Label); err != nil {
+			return err
+		}
+		return withExitStatus(4, errors.New("the server did not answer. The pairing link may have expired or been used already, or the server may be off or unable to reach the network. Ask for a new pairing link on the server and try again"))
+	}
 	return err
 }
 

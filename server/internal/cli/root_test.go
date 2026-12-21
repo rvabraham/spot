@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rvabraham/spot/server/internal/devicepair"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/spf13/cobra"
@@ -175,6 +176,15 @@ func TestPairConnectionTimeout(t *testing.T) {
 	want := "Error: connecting to Spot server " + endpoint + " timed out after 100ms; increase --timeout: context deadline exceeded\n"
 	if ExitStatus(err) != 4 || stderr.String() != want {
 		t.Fatalf("timeout: %q (exit %d)", stderr.String(), ExitStatus(err))
+	}
+}
+
+func TestPairRelaysUnreachable(t *testing.T) {
+	var out bytes.Buffer
+	err := pairingJoinError(&out, &devicepair.UnansweredPairingError{Label: "lab-expired-check", Err: errors.New("could not connect through the pairing relays")})
+	want := "the server did not answer. The pairing link may have expired or been used already, or the server may be off or unable to reach the network. Ask for a new pairing link on the server and try again"
+	if ExitStatus(err) != 4 || err.Error() != want || out.String() != "Asking lab-expired-check to pair with this device.\n" {
+		t.Fatalf("unreachable relays: stdout %q, %v (exit %d)", &out, err, ExitStatus(err))
 	}
 }
 

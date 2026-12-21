@@ -34,6 +34,16 @@ type Peer struct {
 
 type InvalidLinkError string
 
+var errRelaysUnreachable = errors.New("could not connect through the pairing relays")
+
+type UnansweredPairingError struct {
+	Label string
+	Err   error
+}
+
+func (e *UnansweredPairingError) Error() string { return e.Err.Error() }
+func (e *UnansweredPairingError) Unwrap() error { return e.Err }
+
 func (e InvalidLinkError) Error() string {
 	return "not a valid Spot pairing link: " + string(e) + ". Copy the whole link again from the server"
 }
@@ -112,6 +122,9 @@ func Join(ctx context.Context, root, link, label string, progress func(string, s
 	payload, _ := json.Marshal(joinInput{Token: token, Name: device})
 	first, err := exchangePair(ctx, client, http.MethodPost, payload)
 	if err != nil {
+		if errors.Is(err, errRelaysUnreachable) {
+			return Peer{}, &UnansweredPairingError{Label: label, Err: err}
+		}
 		return Peer{}, err
 	}
 	defer func() {
@@ -267,7 +280,7 @@ func (p Peer) HTTPClient() (*http.Client, func()) {
 					return nil, ctx.Err()
 				}
 			}
-			return nil, errors.New("could not connect through the pairing relays")
+			return nil, errRelaysUnreachable
 		},
 	}
 	return &http.Client{
