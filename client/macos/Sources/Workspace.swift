@@ -883,7 +883,7 @@ final class Workspace: ObservableObject {
         guard currentSession != nil, !modifying else { return }
         modifying = true
         update(taking: { runtime in
-            _ = try runtime.request("session.new_window", ["layout": Self.shell], sessionID: id)
+            _ = try runtime.request("session.new_window", ["layout": runtime.shellLayout()], sessionID: id)
             return try runtime.attach(id)
         }, finish: { [weak self] opened in self?.show(opened) })
     }
