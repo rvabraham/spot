@@ -433,6 +433,14 @@ final class SpotTests: XCTestCase {
         }
     }
 
+    func testBuiltInThemeCatalogsHaveDistinctIDsAndValidPalettes() throws {
+        let themes = SettingsTheme.light + SettingsTheme.dark
+        XCTAssertEqual(SettingsTheme.light.first?.id, "merino-light")
+        XCTAssertEqual(SettingsTheme.dark.first?.id, "merino-dark")
+        XCTAssertEqual(Set(themes.map(\.id)).count, themes.count)
+        XCTAssertEqual(SettingsTheme.imported(from: try JSONEncoder().encode(themes)).map(\.id), themes.map(\.id))
+    }
+
     func testImportedThemeValidatesAndPersistsColors() throws {
         let data = Data(#"{"name":"Studio","background":0,"foreground":16777215,"palette":[0,1,2,3,4,5,6,7]}"#.utf8)
         let theme = try SettingsTheme.importing(data)
