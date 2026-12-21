@@ -4,7 +4,7 @@ set -euo pipefail
 version=$1
 assets=$2
 output=$3
-revision=69b11e1781d8c26bb9f7c83531a2aa779c274038
+revision=3e19a8c05577ae74d2e03144b6cd477599312ae9
 source_url="https://raw.githubusercontent.com/rvabraham/spot/$revision/client/macos/Sources"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

@@ -43,7 +43,7 @@ and `server-helper-release.json`. The default dry run uploads workflow artifacts
 only; an explicit non-dry run attaches assets to an existing draft release.
 On publication, Pages verifies the universal ZIP hash and signs
 `channel-CHANNEL/server-helper.json`.
-Give the macOS client the base64-encoded raw 32-byte Ed25519 public key corresponding to the PEM Actions secret `SPOT_SERVER_HELPER_SIGNING_KEY` so it can pin it.
+Give the macOS client the base64-encoded raw 32-byte Ed25519 public key for the PEM Actions secret `SPOT_SERVER_HELPER_SIGNING_KEY` as its `server-helper-public-key` bundle resource.
 
 For a mirror, use `packaging/pages.py --release-base URL --tag vVERSION OUTPUT`
 and set `SPOT_RELEASE_BASE_URL` and `SPOT_PAGES_BASE_URL` to the two mirror roots.
