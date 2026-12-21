@@ -1447,7 +1447,11 @@ struct SpotSettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         card {
                             ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
-                                if index > 0 { rule }
+                                if index > 0 {
+                                    Rectangle()
+                                        .fill(color(dark: (41, 45, 50), light: (225, 226, 228)))
+                                        .frame(height: 1)
+                                }
                                 row(title) {
                                     if title == "Toggle Quick Terminal" {
                                         quickTerminalShortcutEditor
@@ -1484,7 +1488,7 @@ struct SpotSettingsView: View {
                                     recordingShortcut = entry.binding
                                 }
                                     .buttonStyle(.plain)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 13, weight: scheme == .light ? .medium : .semibold))
                                     .frame(width: 160, height: 24)
                                     .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
                                                 in: RoundedRectangle(cornerRadius: 5))
@@ -1960,11 +1964,11 @@ struct SpotSettingsView: View {
             }
         }
         .padding(.leading, 10).padding(.trailing, outlined ? 6 : 10).frame(height: 28)
-        .background(outlined ? color(dark: (30, 32, 35), light: (249, 250, 251)) : .primary.opacity(0.07),
+        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
                     in: Capsule())
         .overlay {
             if outlined {
-                Capsule().strokeBorder(color(dark: (48, 51, 54), light: (218, 219, 220)))
+                Capsule().strokeBorder(color(dark: (48, 51, 54), light: (229, 231, 233)))
                     .allowsHitTesting(false)
             }
         }
