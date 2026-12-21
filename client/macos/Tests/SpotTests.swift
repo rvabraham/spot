@@ -986,7 +986,14 @@ final class SpotTests: HelperOwningTestCase {
         let restored = try XCTUnwrap(SettingsTheme.imported(from: JSONEncoder().encode([theme])).first)
         XCTAssertEqual(restored.id, theme.id)
         XCTAssertEqual(restored.palette, Array(0...7))
+        XCTAssertEqual(restored.previewPromptAccent, restored.previewCursorAccent)
         XCTAssertThrowsError(try SettingsTheme.importing(Data(#"{"name":"Invalid","background":16777216,"foreground":0,"palette":[]}"#.utf8)))
+    }
+
+    func testThemePreviewUsesPaletteColorsForPromptAndCursor() throws {
+        let theme = try XCTUnwrap(SettingsTheme.light.first { $0.id == "buttercream-diner" })
+        XCTAssertEqual(theme.previewPromptAccent, theme.palette[3])
+        XCTAssertEqual(theme.previewCursorAccent, theme.palette[1])
     }
 
     func testToolbarPlacementSelectsAxisAndOrder() {

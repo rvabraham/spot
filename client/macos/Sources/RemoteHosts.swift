@@ -226,6 +226,11 @@ struct RemoteHostEditor: View {
             : Color(.sRGB, red: 0, green: 97 / 255, blue: 246 / 255)
     }
 
+    private func fieldPrompt(_ title: String, text: String, dark: UInt32, light: UInt32) -> SettingsFieldPrompt {
+        SettingsFieldPrompt(title: title, color: Color(nsColor: SettingsTheme.color(scheme == .dark ? dark : light)),
+                            isEmpty: text.isEmpty)
+    }
+
     private var footnoteColor: Color {
         scheme == .dark ? Color(.sRGB, red: 120 / 255, green: 125 / 255, blue: 132 / 255)
             : Color(.sRGB, red: 140 / 255, green: 142 / 255, blue: 144 / 255)
@@ -263,17 +268,20 @@ struct RemoteHostEditor: View {
                     .padding(.leading, 10)
                 VStack(spacing: 0) {
                     field("URL") {
-                        TextField("Host URL", text: $draft.address,
-                                  prompt: Text("ssh://studio.local:22").foregroundStyle(.tertiary))
+                        TextField("Host URL", text: $draft.address, prompt: Text(""))
                             .textFieldStyle(.plain)
+                            .modifier(fieldPrompt("ssh://studio.local:22", text: draft.address,
+                                                  dark: 0x505357, light: 0xc3c5c7))
                             .accessibilityLabel("Host URL")
+                            .accessibilityHint("For example, ssh://studio.local:22")
                             .focused($urlFocused)
                             .modifier(HostTextFieldBezel(focused: urlFocused))
                     }
                     Divider()
                     field("Name") {
-                        TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
+                        TextField("Host name", text: $draft.name, prompt: Text(""))
                             .textFieldStyle(.plain)
+                            .modifier(fieldPrompt("Host Name", text: draft.name, dark: 0x666a6f, light: 0x878a8e))
                             .accessibilityLabel("Host name")
                             .modifier(HostTextFieldBezel(focused: false))
                     }

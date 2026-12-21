@@ -107,6 +107,23 @@ struct SettingsTheme: Identifiable, Codable {
             ([background, foreground] + palette).allSatisfy { $0 <= 0xffffff }
     }
 
+    var previewCursorAccent: UInt32 {
+        switch id {
+        case "buttercream-diner": palette[1]
+        case "cathode-amber": palette[3]
+        case "coastal-linen", "abyssal-trench", "basalt-shore": palette[6]
+        default: palette[4]
+        }
+    }
+
+    var previewPromptAccent: UInt32 {
+        switch id {
+        case "buttercream-diner": palette[3]
+        case "abyssal-trench": palette[4]
+        default: previewCursorAccent
+        }
+    }
+
     static func importing(_ data: Data) throws -> Self {
         struct FileTheme: Decodable {
             let name: String
@@ -268,10 +285,28 @@ private final class SettingsPopUpButton: NSPopUpButton {
     override func accessibilityValue() -> Any? { titleOfSelectedItem }
 }
 
+struct SettingsFieldPrompt: ViewModifier {
+    let title: String
+    let color: Color
+    let isEmpty: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .leading) {
+            if isEmpty {
+                Text(title)
+                    .foregroundStyle(color)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 struct SettingsSegmentedPicker<Value: Equatable>: NSViewRepresentable {
     let title: String
     let options: [(label: String, value: Value, width: CGFloat, symbol: String?)]
     @Binding var selection: Value
+    var segmentImage: ((Value) -> NSImage)? = nil
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSSegmentedControl {
@@ -281,9 +316,9 @@ struct SettingsSegmentedPicker<Value: Equatable>: NSViewRepresentable {
         control.segmentStyle = .rounded
         for (index, option) in options.enumerated() {
             control.setWidth(option.width, forSegment: index)
-            if let symbol = option.symbol {
-                control.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), forSegment: index)
-            }
+            let image = segmentImage?(option.value)
+                ?? option.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            control.setImage(image, forSegment: index)
         }
         control.setAccessibilityLabel(title)
         return control
@@ -381,6 +416,8 @@ final class SettingsWindowTitleView: NSView {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didUpdateNotification, object: nil)
         if let window {
+            window.isOpaque = false
+            window.backgroundColor = .clear
             NotificationCenter.default.addObserver(self, selector: #selector(windowDidUpdate),
                                                    name: NSWindow.didUpdateNotification, object: window)
         }
@@ -879,6 +916,7 @@ struct SpotSettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 460)
         .background(background)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .circular))
         .background {
             SettingsWindowTitle(destination: destination)
                 .accessibilityHidden(true)
@@ -1637,7 +1675,8 @@ struct SpotSettingsView: View {
                 card {
                     row("Toolbar layout", minHeight: 44) {
                         SettingsSegmentedPicker(title: "Toolbar layout",
-                                                options: toolbarLayoutOptions, selection: $toolbarPlacement)
+                                                options: toolbarLayoutOptions, selection: $toolbarPlacement,
+                                                segmentImage: toolbarLayoutImage)
                             .controlSize(.large)
                             .fixedSize()
                             .offset(x: 1)
@@ -1645,7 +1684,7 @@ struct SpotSettingsView: View {
                     rule
                     row("Toolbar behavior") {
                         roundPopUp("Toolbar behavior", $toolbarBehavior,
-                                   [("Always show", ""), ("Show on hover", "onHover")], width: 138)
+                                   [("Always show", ""), ("Show on hover", "onHover")], width: 115)
                     }
                     rule
                     settingsLink("Customize tabs", to: .customizeTabs)
@@ -2402,11 +2441,34 @@ struct SpotSettingsView: View {
 
     private var toolbarLayoutOptions: [(String, WorkspaceToolbarPlacement, CGFloat, String?)] {
         [
-            ("Above", .above, 79, "rectangle.topthird.inset.filled"),
-            ("Left", .left, 64, "rectangle.leftthird.inset.filled"),
-            ("Right", .right, 72, "rectangle.rightthird.inset.filled"),
-            ("Below", .below, 77, "rectangle.bottomthird.inset.filled")
+            ("Above", .above, 79, nil),
+            ("Left", .left, 64, nil),
+            ("Right", .right, 72, nil),
+            ("Below", .below, 77, nil)
         ]
+    }
+
+    private func toolbarLayoutImage(_ placement: WorkspaceToolbarPlacement) -> NSImage {
+        let image = NSImage(size: NSSize(width: 19, height: 14), flipped: false) { _ in
+            NSColor.black.set()
+            let window = NSBezierPath(roundedRect: NSRect(x: 4.5, y: 1.5, width: 14, height: 11),
+                                      xRadius: 1.5, yRadius: 1.5)
+            window.lineWidth = 1
+            window.stroke()
+            switch placement {
+            case .above, .below:
+                NSBezierPath(rect: NSRect(x: 5, y: placement == .above ? 10 : 2, width: 13, height: 2)).fill()
+            case .left, .right:
+                let x: CGFloat = placement == .left ? 5 : 14
+                NSBezierPath(rect: NSRect(x: placement == .left ? 9 : 13, y: 2, width: 1, height: 10)).fill()
+                for y in [4.0, 7.0, 10.0] {
+                    NSBezierPath(rect: NSRect(x: x, y: y, width: 3, height: 1)).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
@@ -2437,9 +2499,9 @@ struct SpotSettingsView: View {
 
     private func previewBackdrop(radius: CGFloat, appIcon: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
-        let top = appIcon ? color(dark: (0, 72, 136), light: (0, 166, 255))
+        let top = appIcon ? color(dark: (0, 68, 132), light: (0, 160, 255))
             : color(dark: (0, 70, 136), light: (0, 168, 255))
-        let bottom = appIcon ? color(dark: (0, 42, 91), light: (0, 89, 196))
+        let bottom = appIcon ? color(dark: (0, 39, 89), light: (0, 80, 183))
             : color(dark: (0, 41, 91), light: (0, 88, 189))
         let highlight = appIcon ? color(dark: (0, 117, 187), light: (0, 194, 255))
             : color(dark: (0, 115, 191), light: (0, 193, 255))
@@ -2577,7 +2639,11 @@ struct SpotSettingsView: View {
                     }
                     .accessibilityLabel("Filter Shortcuts")
             } else {
-                TextField(title, text: text).textFieldStyle(.plain)
+                TextField(title, text: text, prompt: Text(""))
+                    .textFieldStyle(.plain)
+                    .modifier(SettingsFieldPrompt(title: title,
+                        color: color(dark: (130, 135, 140), light: (105, 109, 113)),
+                        isEmpty: text.wrappedValue.isEmpty))
                     .accessibilityLabel(title)
             }
         }
@@ -2759,9 +2825,8 @@ struct SpotSettingsView: View {
         let foreground = Color(nsColor: SettingsTheme.color(theme.foreground))
         let background = Color(nsColor: SettingsTheme.color(theme.background))
         let ringTint = Color(nsColor: SettingsTheme.color(dark ? 0x2b83ff : 0x0061f6))
-        let accentIndex = theme.id == "buttercream-diner" ? 1 : theme.id == "cathode-amber" ? 3
-            : ["coastal-linen", "abyssal-trench", "basalt-shore"].contains(theme.id) ? 6 : 4
-        let accent = Color(nsColor: SettingsTheme.color(theme.palette[accentIndex]))
+        let promptAccent = Color(nsColor: SettingsTheme.color(theme.previewPromptAccent))
+        let cursorAccent = Color(nsColor: SettingsTheme.color(theme.previewCursorAccent))
         return Button { selection.wrappedValue = theme.id } label: {
             VStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 13) {
@@ -2772,9 +2837,10 @@ struct SpotSettingsView: View {
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(selected ? background : foreground)
                             .frame(width: 24, height: 22)
-                            .background(selected ? foreground : accent.opacity(0.20), in: RoundedRectangle(cornerRadius: 4))
+                            .background(selected ? foreground : promptAccent.opacity(dark ? 0.25 : 0.20),
+                                        in: RoundedRectangle(cornerRadius: 4))
                         RoundedRectangle(cornerRadius: 3)
-                            .fill(accent)
+                            .fill(cursorAccent)
                             .frame(width: 12, height: 22)
                             .overlay(alignment: .bottom) {
                                 Capsule().fill(.white.opacity(0.8))
@@ -3439,7 +3505,7 @@ struct SpotSettingsView: View {
                 }
             Image(systemName: host.displayIcon.symbol)
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(color(dark: (111, 116, 121), light: (153, 156, 160)))
                 .frame(width: 32, height: 32)
                 .background(color(dark: (30, 34, 40), light: (225, 226, 226)), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(alignment: .topTrailing) {
@@ -3615,8 +3681,14 @@ struct SpotSettingsView: View {
                 Circle().fill(.indigo.gradient).frame(width: 19, height: 19)
                 Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold))
             case .appearance:
-                RoundedRectangle(cornerRadius: 3).fill(.black.opacity(0.20))
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(color(dark: (34, 34, 35), light: (244, 246, 249)))
                     .padding(.horizontal, 2).padding(.vertical, 3)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 3)
+                            .strokeBorder(color(dark: (100, 108, 117), light: (158, 170, 183)))
+                            .padding(.horizontal, 2).padding(.vertical, 3)
+                    }
                 HStack(spacing: 1) {
                     ForEach([Color.red, .yellow, .green], id: \.self) {
                         Circle().fill($0).frame(width: 3, height: 3)
@@ -3624,18 +3696,38 @@ struct SpotSettingsView: View {
                 }
                 .offset(x: -1, y: -4)
                 HStack(spacing: 1) {
-                    ForEach(0..<3) { _ in RoundedRectangle(cornerRadius: 1).fill(.white.opacity(0.14)) }
+                    ForEach(0..<3) { _ in
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(color(dark: (68, 78, 90), light: (191, 204, 219)))
+                    }
                 }
                 .frame(width: 14, height: 7).offset(y: 3)
+            case .themes:
+                Circle()
+                    .fill(AngularGradient(colors: [.purple, .red, .orange, .yellow, .cyan, .blue, .purple],
+                                          center: .center))
+                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 0.6) }
+                    .frame(width: 17, height: 17)
+                Image(systemName: page.systemImage).font(.system(size: 10, weight: .medium))
             case .fontSize:
-                HStack(alignment: .bottom, spacing: 1) {
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-                    Capsule().frame(width: 5, height: 1.5)
-                }
-                .foregroundStyle(Color(red: 0.66, green: 0.93, blue: 0.50))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold)).offset(x: -2)
+                    .foregroundStyle(Color(nsColor: SettingsTheme.color(0xb4f6a5)))
+                Capsule().fill(Color(nsColor: SettingsTheme.color(0x79b36b)))
+                    .frame(width: 5, height: 1).offset(x: 5, y: 4)
+            case .integrations:
+                Image(systemName: page.systemImage)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(color(dark: (235, 231, 238), light: (81, 76, 89)))
+            case .developer:
+                Image(systemName: page.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(nsColor: SettingsTheme.color(0xf4f7fb)))
             default:
                 Image(systemName: page == .shortcuts ? "command" : page.systemImage)
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(page == .shortcuts
+                        ? color(dark: (255, 255, 255), light: (85, 88, 92)) : .white)
             }
         }
         .foregroundStyle(.white)
@@ -3649,14 +3741,21 @@ struct SpotSettingsView: View {
         let colors: [Color]
         switch page {
         case .server: colors = [.orange, .pink, .purple, .cyan, .yellow]
-        case .appearance: colors = [Color(red: 0.22, green: 0.31, blue: 0.40), Color(red: 0.12, green: 0.15, blue: 0.19)]
-        case .themes: colors = [.cyan, .purple, .orange, .yellow]
-        case .fontSize: colors = [Color(red: 0.25, green: 0.34, blue: 0.23), Color(red: 0.08, green: 0.14, blue: 0.08)]
-        case .shortcuts: colors = [Color(white: 0.48), Color(white: 0.27)]
-        case .integrations: colors = [Color(white: 0.35), Color(white: 0.15), .purple]
-        case .developer: colors = [Color(red: 0.68, green: 0.75, blue: 0.79), Color(red: 0.45, green: 0.53, blue: 0.58)]
+        case .general: colors = [Color(nsColor: SettingsTheme.color(0xb0b7be)), Color(nsColor: SettingsTheme.color(0x8e939c))]
+        case .remoteHosts: colors = [Color(nsColor: SettingsTheme.color(0xda6aff)), Color(nsColor: SettingsTheme.color(0xbb36fe))]
+        case .appearance: colors = [color(dark: (60, 61, 62), light: (244, 246, 249)),
+                                    color(dark: (23, 23, 23), light: (226, 229, 234))]
+        case .themes: colors = [.purple, .pink, .orange, .yellow]
+        case .fontSize: colors = [Color(nsColor: SettingsTheme.color(0x394b36)), Color(nsColor: SettingsTheme.color(0x182014))]
+        case .shortcuts: colors = [color(dark: (109, 110, 110), light: (244, 246, 249)),
+                                   color(dark: (76, 79, 82), light: (225, 227, 233))]
+        case .integrations: colors = [color(dark: (57, 53, 62), light: (255, 240, 235)),
+                                      color(dark: (37, 28, 45), light: (255, 228, 249)),
+                                      color(dark: (22, 22, 22), light: (237, 238, 248))]
+        case .notifications: colors = [Color(nsColor: SettingsTheme.color(0xff8a62)), Color(nsColor: SettingsTheme.color(0xff4c21))]
+        case .developer: colors = [Color(nsColor: SettingsTheme.color(0xc6d5df)), Color(nsColor: SettingsTheme.color(0x879fb3))]
         default: return LinearGradient(colors: [iconColor(page).opacity(0.72), iconColor(page)], startPoint: .top, endPoint: .bottom)
         }
-        return LinearGradient(colors: colors, startPoint: .topTrailing, endPoint: .bottomLeading)
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 }
