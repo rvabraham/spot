@@ -1120,7 +1120,8 @@ struct ActionPalette: View {
                     if event.keyCode == 53 { recordingShortcut = false; return nil }
                     guard !event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                           let chord else { return nil }
-                    let global = QuickTerminalShortcut.decode(UserDefaults.standard.data(forKey: QuickTerminalShortcut.preferenceKey))
+                    let global = UserDefaults.standard.data(forKey: QuickTerminalShortcut.preferenceKey)
+                        .flatMap(QuickTerminalShortcut.decode)
                     shortcutConflict = global?.chord == chord || !ShortcutPreferences.record(
                         chord, for: ShortcutPreferences.editableBinding(for: editingShortcut.id)
                     )
