@@ -1387,12 +1387,14 @@ struct SpotSettingsView: View {
                             .padding(.trailing, 10)
                             .accessibilityElement(children: .contain)
                         }
-                        .padding(5)
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 15)
                         .padding(.bottom, 3)
                         .offset(y: 2)
                     }
                     .scrollIndicators(.hidden)
                     .frame(height: 121)
+                    .padding(.horizontal, -10)
                     rule
                     menu("Show app icon", $appIconVisibility, AppIconVisibility.allCases.map { ($0.rawValue, $0.rawValue) },
                          roundIndicator: true, popupTitlePadding: 48)
@@ -2030,7 +2032,7 @@ struct SpotSettingsView: View {
                     .frame(minHeight: 82)
                 }
             }
-            section("Program Activity", subtitle: "How status from processes and agents is handled") {
+            section("Program Activity", subtitle: "How status from processes and agents is handled", fixedSubtitleLine: true) {
                 card {
                     VStack(spacing: 0) {
                         toggleRow("Show activity in tabs", value: $showsInTabs, controlSize: .mini)
@@ -2584,9 +2586,10 @@ struct SpotSettingsView: View {
                             }
                         }
                     }
-                    .padding(.top, 11).padding(.bottom, 9).padding(.horizontal, 5)
+                    .padding(.top, 11).padding(.bottom, 9).padding(.horizontal, 15)
                 }
                 .scrollIndicators(.hidden)
+                .padding(.horizontal, -10)
                 rule
                 toggleRow("Use extended theme palette", value: extended, controlSize: .mini)
             }
@@ -3376,13 +3379,17 @@ struct SpotSettingsView: View {
     private var settingsSecondaryLabelColor: Color { color(dark: (130, 135, 140), light: (105, 109, 113)) }
 
     private func section<Content: View>(_ title: String, subtitle: String? = nil,
-                                        titleWeight: Font.Weight = .semibold, @ViewBuilder content: () -> Content) -> some View {
+                                        titleWeight: Font.Weight = .semibold, fixedSubtitleLine: Bool = false,
+                                        @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: titleWeight))
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(subtitle)
+                        .font(fixedSubtitleLine ? .system(size: 11) : .caption)
+                        .foregroundStyle(.secondary)
+                        .frame(height: fixedSubtitleLine ? 13 : nil, alignment: .top)
                 }
             }
             .padding(.leading, 10)
