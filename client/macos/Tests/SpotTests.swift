@@ -140,6 +140,9 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(hint(1, [.command, .capsLock]), "⌘2")
         XCTAssertNil(hint(0, [.command, .shift]))
         XCTAssertNil(hint(9, .command))
+        preferences.set(false, forKey: WorkspacePreference.keySequenceHints)
+        XCTAssertNil(hint(1, .command))
+        preferences.removeObject(forKey: WorkspacePreference.keySequenceHints)
         let binding = try XCTUnwrap(ShortcutPreferences.bindings(for: "cmd+1", defaults: preferences).first)
         XCTAssertTrue(ShortcutPreferences.record("", for: binding, defaults: preferences))
         XCTAssertNil(hint(0, .command))
@@ -3322,6 +3325,20 @@ final class SpotTests: HelperOwningTestCase {
         workspace.beginTabRename(try XCTUnwrap(workspace.tab), inline: true)
         workspace.submitRename(restoringDefault: true)
         waitFor { workspace.tab?.title == "Spot OSC title" }
+    }
+
+    func testGeneratedTerminalTitlePreferenceOnlyReplacesTheShellTitle() {
+        let shell: ControlConnection.Object = ["name": "zsh", "pid": 13, "cwd": "/Users/local"]
+        let editor: ControlConnection.Object = ["name": "vim", "pid": 14, "cwd": "/Users/local"]
+        let homes = ["/Users/local"]
+        let shellReport: ControlConnection.Object = ["owner": shell, "title": "Shell title"]
+        let editorReport: ControlConnection.Object = ["owner": editor, "title": "Editor title"]
+        XCTAssertEqual(TerminalPane.identity(foreground: shell, child: shell, homes: homes,
+                                             report: shellReport, preferGenerated: true).title, "zsh ~")
+        XCTAssertEqual(TerminalPane.identity(foreground: shell, child: shell, homes: homes,
+                                             report: shellReport, preferGenerated: false).title, "Shell title")
+        XCTAssertEqual(TerminalPane.identity(foreground: editor, child: shell, homes: homes,
+                                             report: editorReport, preferGenerated: true).title, "Editor title")
     }
 
     @MainActor

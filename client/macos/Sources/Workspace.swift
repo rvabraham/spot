@@ -14,6 +14,7 @@ final class TerminalPane: ObservableObject, Identifiable {
     private let child: ControlConnection.Object?
     private var foreground: ControlConnection.Object?
     private var reportedTitle: ControlConnection.Object?
+    private var titlePreferenceObserver: NSObjectProtocol?
     private(set) var surface: TerminalSurface?
     private var stream: TerminalStream?
     private var grid: [String: Int]?
@@ -33,6 +34,9 @@ final class TerminalPane: ObservableObject, Identifiable {
         foreground = process?["foreground"] as? ControlConnection.Object ?? child
         self.reportedTitle = reportedTitle
         refreshTitle()
+        titlePreferenceObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
+        ) { [weak self] _ in self?.refreshTitle() }
         surface = TerminalSurface(nonce: stream.nonce) { [weak self] in self?.revision &+= 1 }
         DispatchQueue.global(qos: .userInitiated).async { [weak self, stream] in
             do {
@@ -76,13 +80,14 @@ final class TerminalPane: ObservableObject, Identifiable {
            ownerPID != foregroundPID || owner["name"] as? String != foreground?["name"] as? String {
             reportedTitle = nil
         }
-        let identity = Self.identity(foreground: foreground, child: child, homes: [home, resolvedHome], report: reportedTitle)
+        let identity = Self.identity(foreground: foreground, child: child, homes: [home, resolvedHome], report: reportedTitle,
+                                     preferGenerated: UserDefaults.standard.object(forKey: WorkspacePreference.preferGeneratedTerminalTitles) as? Bool ?? true)
         if programName != identity.program { programName = identity.program }
         if automaticTitle != identity.title { automaticTitle = identity.title }
     }
 
     static func identity(foreground: ControlConnection.Object?, child: ControlConnection.Object?, homes: [String?],
-                         report: ControlConnection.Object?) -> (title: String, program: String) {
+                         report: ControlConnection.Object?, preferGenerated: Bool = false) -> (title: String, program: String) {
         let name = foreground?["name"] as? String ?? "zsh"
         let cwd = (foreground?["cwd"] ?? child?["cwd"]) as? String ?? "~"
         let directory: String
@@ -91,11 +96,16 @@ final class TerminalPane: ObservableObject, Identifiable {
         } else {
             directory = cwd
         }
-        let title = report?["title"] as? String ?? ""
+        let owner = report?["owner"] as? ControlConnection.Object
+        let shellTitle = (owner?["pid"] as? Int).map { $0 == child?["pid"] as? Int } ?? false
+        let title = preferGenerated && shellTitle ? "" : (report?["title"] as? String ?? "")
         return (title.isEmpty ? "\(name == "vim" ? "Vim" : name) \(directory)" : title, name)
     }
 
-    deinit { stream?.shutdown() }
+    deinit {
+        if let titlePreferenceObserver { NotificationCenter.default.removeObserver(titlePreferenceObserver) }
+        stream?.shutdown()
+    }
 
     func resized(_ newGrid: [String: Int]) -> Bool {
         guard grid != newGrid else { return false }
@@ -827,6 +837,19 @@ final class Workspace: ObservableObject {
 
     var forwardHostTitle: String {
         remoteHosts.hosts.first { $0.id == currentRemoteHost }?.title ?? "the remote host"
+    }
+
+    private var recentTerminalPathsKey: String {
+        "Workspace.recentTerminalPaths.\(currentRemoteHost?.uuidString ?? "local")"
+    }
+
+    var recentTerminalPaths: [String] {
+        UserDefaults.standard.stringArray(forKey: recentTerminalPathsKey) ?? []
+    }
+
+    func recordTerminalPath(_ path: String) {
+        let paths = [path] + recentTerminalPaths.filter { $0 != path }
+        UserDefaults.standard.set(Array(paths.prefix(8)), forKey: recentTerminalPathsKey)
     }
 
     func forwardPort(_ target: SSHForwardTarget) {

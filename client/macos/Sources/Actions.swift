@@ -510,6 +510,7 @@ struct PaletteInput {
                   let pane = workspace.activePane else { return nil }
             let quoted = "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
             return { _ in
+                workspace.recordTerminalPath(text)
                 workspace.terminal("write", pane: pane.id, args: [
                     "data": changeDirectory ? "\u{15}cd -- \(quoted)\r" : quoted
                 ])

@@ -62,6 +62,7 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
     @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
     @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothResizing = true
+    @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothScrolling = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeNSView(context: Context) -> PlatformRenderView { PlatformRenderView() }
@@ -92,6 +93,7 @@ struct NativeTerminalView: NSViewRepresentable {
         view.cursorBlinkSpeed = cursorBlinkSpeed
         view.cursorThickness = cursorThickness
         view.smoothResizing = smoothResizing && !reduceMotion
+        view.smoothScrolling = smoothScrolling && !workspace.showFind
         view.padding = CGSize(width: paddingX, height: paddingY)
         view.extendCellBackgroundsIntoPadding = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
@@ -173,6 +175,10 @@ final class PlatformRenderView: NSView {
     }
     var cursorThickness = 1.0
     var smoothResizing = true
+    var smoothScrolling = false {
+        didSet { if oldValue != smoothScrolling { scrollRemainder = 0 } }
+    }
+    private var scrollRemainder: CGFloat = 0
     var input: ((String) -> Void)?
     var focus: (() -> Void)?
     var openRemoteLink: ((String) -> Void)?
@@ -432,7 +438,17 @@ final class PlatformRenderView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let delta = Int(event.scrollingDeltaY.rounded(.awayFromZero))
+        let delta: Int
+        if smoothScrolling, event.hasPreciseScrollingDeltas {
+            if event.phase == .began { scrollRemainder = 0 }
+            let scale = window?.backingScaleFactor ?? 1
+            scrollRemainder += event.scrollingDeltaY * scale / max(1, cellPixels(scale: scale).height)
+            delta = Int(scrollRemainder)
+            scrollRemainder -= CGFloat(delta)
+        } else {
+            scrollRemainder = 0
+            delta = Int(event.scrollingDeltaY.rounded(.awayFromZero))
+        }
         if delta != 0 { surface?.scroll(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, delta: -delta) }
     }
 

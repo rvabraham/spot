@@ -482,7 +482,11 @@ enum WorkspacePreference {
     static let cursorShader = "Workspace.cursorShader"
     static let cursorThickness = "Workspace.cursorThickness"
     static let smoothTerminalResizing = "Workspace.smoothTerminalResizing"
+    static let smoothTerminalScrolling = "Workspace.smoothTerminalScrolling"
     static let defaultTerminalFolder = "Workspace.defaultTerminalFolder"
+    static let keySequenceHints = "Workspace.terminalKeySequenceHints"
+    static let recentTerminalPaths = "Workspace.showRecentTerminalPaths"
+    static let preferGeneratedTerminalTitles = "Workspace.preferGeneratedTerminalTitles"
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
     static let darkTheme = "Workspace.darkThemeID"
     static let lightTheme = "Workspace.lightThemeID"
@@ -701,7 +705,11 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
     @AppStorage(TerminalOptionKey.preferenceKey) private var terminalOptionKey = TerminalOptionKey.automatic
     @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothTerminalResizing = true
+    @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothTerminalScrolling = false
     @AppStorage(WorkspacePreference.defaultTerminalFolder) private var defaultTerminalFolder = ""
+    @AppStorage(WorkspacePreference.keySequenceHints) private var keySequenceHints = true
+    @AppStorage(WorkspacePreference.recentTerminalPaths) private var recentTerminalPaths = true
+    @AppStorage(WorkspacePreference.preferGeneratedTerminalTitles) private var preferGeneratedTerminalTitles = true
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.animationStyle) private var animationStyle = WorkspaceAnimationStyle.snappy
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
@@ -1774,6 +1782,8 @@ struct SpotSettingsView: View {
             }
             section("Keyboard") {
                 card {
+                    toggleRow("Show key sequence hints", value: $keySequenceHints)
+                    rule
                     row("Option key") {
                         roundPopUp("Option key", Binding(
                             get: { terminalOptionKey.rawValue },
@@ -1785,10 +1795,29 @@ struct SpotSettingsView: View {
                 }
                 terminalSettingsFootnote("Automatic sends Alt on U.S. layouts and types special keys elsewhere. Applies to all terminals on this Mac, including remote hosts.")
             }
+            section("Scrolling") {
+                card {
+                    toggleRow("Smooth scrolling", value: $smoothTerminalScrolling)
+                }
+                terminalSettingsFootnote("Move through terminal history smoothly with a trackpad or Magic Mouse. Programs that handle scrolling themselves, and scrolling while Find is open, still move by whole lines.")
+            }
             section("Resizing") {
                 card {
-                    toggleRow("Smooth terminal resizing", value: $smoothTerminalResizing)
+                    toggleRow("Smooth terminal resizing", value: $smoothTerminalResizing,
+                              subtitle: "Reflow text on the frame a pane changes size, without waiting for the server.")
                 }
+            }
+            section("Integrated Path Browser") {
+                card {
+                    toggleRow("Show recently used paths", value: $recentTerminalPaths)
+                }
+                terminalSettingsFootnote("Insert Path types the path of a file or folder at the cursor. Recently used paths are shared by every session on the same host.")
+            }
+            section("Titles") {
+                card {
+                    toggleRow("Prefer generated titles", value: $preferGeneratedTerminalTitles)
+                }
+                terminalSettingsFootnote("Show the running program and its directory instead of titles that shells set. Titles that programs set for themselves, and names you give tabs, still appear.")
             }
             section("New Sessions") {
                 card {

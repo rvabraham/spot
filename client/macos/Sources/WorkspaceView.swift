@@ -339,7 +339,8 @@ struct WorkspaceView: View {
 
     static func tabShortcutHint(at index: Int, modifiers: NSEvent.ModifierFlags,
                                 defaults: UserDefaults = .standard) -> String? {
-        guard modifiers.intersection([.command, .control, .option, .shift, .function]) == .command,
+        guard defaults.object(forKey: WorkspacePreference.keySequenceHints) as? Bool ?? true,
+              modifiers.intersection([.command, .control, .option, .shift, .function]) == .command,
               (0..<9).contains(index) else { return nil }
         let chord = "cmd+\(index + 1)"
         guard ShortcutPreferences.bindings(for: chord, defaults: defaults).contains(where: { $0.action == "client.tab.goto" }) else {
@@ -1780,6 +1781,7 @@ struct ActionPalette: View {
     @State private var index = 0
     @State private var inputAction: ClientAction?
     @State private var inputValue = ""
+    @AppStorage(WorkspacePreference.recentTerminalPaths) private var showRecentTerminalPaths = true
     @State private var editingShortcut: ClientAction?
     @State private var choosingShortcut = false
     @State private var previousQuery = ""
@@ -1845,6 +1847,13 @@ struct ActionPalette: View {
                               ? "Port, host:port, or URL on \(workspace.forwardHostTitle)" : "Value", text: $inputValue)
                         .focused($searchFocused)
                         .onSubmit { submit(inputAction) }
+                    if inputAction.id == "pane.insert_path", showRecentTerminalPaths {
+                        ForEach(workspace.recentTerminalPaths, id: \.self) { path in
+                            Button(path) { inputValue = path; submit(inputAction) }
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
                     HStack {
                         Button("Back") { self.inputAction = nil; searchFocused = true }
                         Spacer()
