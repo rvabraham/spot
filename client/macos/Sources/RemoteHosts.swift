@@ -226,6 +226,7 @@ struct RemoteHostEditor: View {
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .frame(width: 101)
+                        .offset(x: 1)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }

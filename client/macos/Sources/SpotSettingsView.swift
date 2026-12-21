@@ -1456,7 +1456,8 @@ struct SpotSettingsView: View {
                     Button { hostEditor = .init() } label: {
                         Text("Add Remote Host…").padding(.horizontal, -2)
                     }
-                        .buttonBorderShape(.capsule)
+                    .buttonBorderShape(.capsule)
+                    .offset(y: 1)
                 }
             }
             section("Install Spot on Other Devices") {
@@ -1572,6 +1573,7 @@ struct SpotSettingsView: View {
                                                 options: toolbarLayoutOptions, selection: $toolbarPlacement)
                             .controlSize(.large)
                             .fixedSize()
+                            .offset(x: 1)
                     }
                     rule
                     row("Toolbar behavior") {
@@ -1588,6 +1590,7 @@ struct SpotSettingsView: View {
                         SettingsSegmentedPicker(title: "Pane style", comfortableValue: "comfortable", selection: $paneDensity)
                             .controlSize(.large)
                             .fixedSize()
+                            .offset(x: 1)
                     }
                     rule
                     menu("Pane header behavior", Binding(
@@ -1757,13 +1760,13 @@ struct SpotSettingsView: View {
             }
             section("Colors") {
                 card {
-                    toggleRow("Use Display P3 color space", value: $terminalDisplayP3, controlSize: .mini)
+                    toggleRow("Use Display P3 color space", value: $terminalDisplayP3, labelOffset: -2, controlSize: .mini)
                     rule
                     toggleRow("Improve text contrast", value: $terminalMinimumContrast,
                               subtitle: "Adjust unreadable text against its background.", labelOffset: 1, controlSize: .mini)
                     rule
                     toggleRow("Force theme palette for text", value: $terminalForceThemePalette,
-                              subtitle: "Map text colors to the nearest theme color.", controlSize: .mini)
+                              subtitle: "Map text colors to the nearest theme color.", subtitleSpacing: 4, controlSize: .mini)
                 }
             }
             section("Cursor") {
@@ -2006,7 +2009,7 @@ struct SpotSettingsView: View {
                                                 }
                                                 .frame(width: 28, height: 14)
                                                 .offset(x: CGFloat(column - 1) * 3,
-                                                        y: row == 0 ? -6 : 6)
+                                                        y: row == 0 ? -7 : 6)
                                                 .frame(width: 34, height: 27)
                                                 .contentShape(Rectangle())
                                         }
@@ -2039,12 +2042,13 @@ struct SpotSettingsView: View {
                     }
                     .offset(y: 1)
                     rule
-                    row("Sound volume") {
+                    row("Sound volume", labelOffset: 1) {
                         HStack(spacing: 6) {
                             Button { notificationVolume = max(0, notificationVolume - 0.1) } label: {
                                 Image(systemName: "speaker.fill").frame(width: 9)
                             }
                             .accessibilityLabel("Volume Lower")
+                            .offset(y: 1)
                             Slider(value: $notificationVolume, in: 0...1, step: NotificationPreference.volumeStep)
                                 .accessibilityLabel("Sound volume")
                                 .help("Sets how loud the blocked, error, and done sounds play.")
@@ -2930,7 +2934,8 @@ struct SpotSettingsView: View {
                 }
             }
             card {
-                row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.") {
+                row("Fallback fonts", subtitle: "Used in order for characters the terminal font doesn’t have.",
+                    subtitleSpacing: 4) {
                     Button { addingFallbackFont = true } label: {
                         Text("Add…").padding(.horizontal, -2)
                     }
@@ -3416,9 +3421,10 @@ struct SpotSettingsView: View {
     }
 
     private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
-                           minHeight: CGFloat? = nil, labelOffset: CGFloat = 0,
+                           minHeight: CGFloat? = nil, subtitleSpacing: CGFloat = 2, labelOffset: CGFloat = 0,
                            controlSize: ControlSize = .mini, prominentSubtitle: Bool = false) -> some View {
-        row(title, subtitle: subtitle, minHeight: minHeight, prominentSubtitle: prominentSubtitle, labelOffset: labelOffset) {
+        row(title, subtitle: subtitle, minHeight: minHeight, prominentSubtitle: prominentSubtitle,
+            subtitleSpacing: subtitleSpacing, labelOffset: labelOffset) {
             Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize).tint(settingsControlTint)
         }
     }
