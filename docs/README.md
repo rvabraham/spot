@@ -20,12 +20,13 @@ with [the reconstruction spec](../../rex-map/spec/REX-RECREATION-SPEC.md),
 
 ## Build and replay
 
-From `server/`, run `go test ./...` or `go build -o ../bin/spot ./cmd/spot`
-after creating `bin/` at the repository root. For Ghostty terminal support,
-install the compatible `libghostty-vt`, make it available to `pkg-config` and the
-dynamic loader, and pass `-tags ghostty`. For a replay build, add
-`-buildvcs=false`: the Wire version check compares the reported dirty bit
-against a release build.
+From the repo root, run `make` to build `bin/spot`. The Linux build requires
+cgo and the compatible `libghostty-vt` visible to `pkg-config` and the dynamic
+loader. It includes terminal screen snapshots, so a client attaching to an
+existing pane receives the saved screen before live output. For a replay build,
+run `make GOFLAGS=-buildvcs=false`: the Wire version check compares the reported
+dirty bit against a release build. From `server/`, `go test ./...` tests the
+dependency-free variant; add `-tags ghostty` to test the Ghostty variant.
 
 From the repo root, with Python 3.12, run the replays below. The queue,
 wire expectations, and helper code are in `tools/parity/vendor/`; the

@@ -173,7 +173,7 @@ def main():
     clean_path = trace / "c"
     clean_path.mkdir(mode=0o700)
     clean = Fixture(args.clean, clean_path, clean_path / "server.log")
-    with CLI_REPLAY["server"](clean, args.clean, "--fixture-filesystem"):
+    with CLI_REPLAY["server"](clean, args.clean, "--fixture-filesystem", "--api-revision=31"):
         with contextlib.ExitStack() as stack:
             peer = Peer(clean, stack)
             for sent, received in zip(status[">"]["frames"], status["<"]["frames"]):
