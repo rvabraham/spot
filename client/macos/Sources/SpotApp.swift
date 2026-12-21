@@ -204,6 +204,7 @@ struct SpotApp: App {
                 menuAction("Close", "client.close")
                 menuAction("Close Tab", "client.tab.close", shortcut: "alt+cmd+w")
                 menuAction("Close Session", "session.close")
+                menuAction("Undo Close", "session.undo_close", shortcut: "cmd+shift+t")
                 menuAction("Close Window", "client.window.close", shortcut: "cmd+shift+w")
             }
             CommandGroup(after: .toolbar) {

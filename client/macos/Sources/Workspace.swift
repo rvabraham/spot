@@ -466,6 +466,22 @@ final class Workspace: ObservableObject {
         })
     }
 
+    func undoClose() {
+        guard canCloseSession else { return }
+        let panes = Dictionary(uniqueKeysWithValues: tabs.flatMap(\.panes).map { ($0.id, $0) })
+        modifying = true
+        update(taking: { try $0.undoClose(reusing: panes) }, finish: { [weak self] opened in
+            guard let self else { return }
+            if let opened {
+                self.show(opened)
+            } else {
+                self.showTransientNotice(TerminalNotice(title: "End of undo history", body: "", open: { [weak self] in
+                    self?.terminalNotice = nil
+                }))
+            }
+        })
+    }
+
     func connectHost(_ host: SSHRemoteHost, password: String? = nil) {
         connectHost(host, password: password, background: false)
     }
@@ -799,6 +815,13 @@ final class Workspace: ObservableObject {
         refreshSessions()
     }
 
+    private func showTransientNotice(_ notice: TerminalNotice) {
+        terminalNotice = notice
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
+        }
+    }
+
     private func receiveActivity(_ envelope: ControlConnection.Object) {
         guard envelope["type"] as? String == "session_event",
               let session = envelope["payload"] as? ControlConnection.Object,
@@ -819,10 +842,7 @@ final class Workspace: ObservableObject {
                   let title = payload["title"] as? String else { return }
             let body = payload["body"] as? String ?? ""
             let notice = makeTerminalNotice(title, body.isEmpty ? tab.title : body, session: sessionID, tab: tab)
-            terminalNotice = notice
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                if self?.terminalNotice?.id == notice.id { self?.terminalNotice = nil }
-            }
+            showTransientNotice(notice)
             if UserDefaults.standard.object(forKey: NotificationPreference.terminalAlerts) as? Bool ?? true {
                 deliverTerminalNotification?(notice.title, notice.body, notice.open)
             }
@@ -1073,7 +1093,7 @@ final class Workspace: ObservableObject {
             closeTab()
             return
         }
-        send("block.close", ["block_id": tab.focus])
+        send("block.close", ["block_id": tab.focus, "undoable": true])
         tabs[index].removePane(tab.focus)
         tabs[index].focus = (tabs[index].visiblePanes.first ?? tabs[index].panes.first)?.id ?? ""
     }
@@ -1083,7 +1103,7 @@ final class Workspace: ObservableObject {
         dismissFind()
         guard tabs.count > 1 else { window?.performClose(nil); return }
         let id = tabs[index].id
-        send("session.close_window", ["window_id": id])
+        send("session.close_window", ["window_id": id, "undoable": true])
         tabs.remove(at: index)
         mutedTabs.remove(id)
         unreadTabs.remove(id)
@@ -1377,7 +1397,21 @@ final class Workspace: ObservableObject {
             }
         }
 
-        func attach(_ id: String) throws -> OpenedSession {
+        func undoClose(reusing panes: [String: TerminalPane]) throws -> OpenedSession? {
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            let reopened: [String: Any]
+            do {
+                reopened = try control.request("client.undo_close")
+            } catch SpotError.message(let message) where message == "nothing to undo" || message == "not_found: nothing to undo" {
+                return nil
+            }
+            guard let id = reopened["session_id"] as? String else {
+                throw SpotError.message("Missing restored session ID")
+            }
+            return try attach(id, reusing: id == session ? panes : [:])
+        }
+
+        func attach(_ id: String, reusing panes: [String: TerminalPane] = [:]) throws -> OpenedSession {
             guard let control else { throw SpotError.message("Spot is not connected") }
             if let label = UserDefaults.standard.string(forKey: WorkspacePreference.clientLabel), !label.isEmpty {
                 try? setClientLabel(label)
@@ -1396,7 +1430,7 @@ final class Workspace: ObservableObject {
                         if let blockID = block["block_id"] as? String { labels[blockID] = block["label"] as? String }
                     }
                     let tree = try (tiled["layout"] as? [String: Any]).map {
-                        try openTree($0, control: control, session: id, labels: labels)
+                        try openTree($0, control: control, session: id, labels: labels, reusing: panes)
                     } ?? .empty
                     let floating = try layers.filter { $0["kind"] as? String == "floating" }.map { layer in
                         guard let layerID = layer["layer_id"] as? String, let bounds = layer["bounds"] as? [Double],
@@ -1405,7 +1439,7 @@ final class Workspace: ObservableObject {
                         }
                         return FloatingPaneLayer(id: layerID, bounds: CGRect(x: bounds[0], y: bounds[1],
                                                                               width: bounds[2], height: bounds[3]),
-                                                 tree: try openTree(layout, control: control, session: id, labels: labels),
+                                                 tree: try openTree(layout, control: control, session: id, labels: labels, reusing: panes),
                                                  minimized: layer["state"] as? String == "minimized")
                     }
                     let focused = window["focused_block_id"] as? String
@@ -1431,16 +1465,17 @@ final class Workspace: ObservableObject {
         }
 
         private func openTree(_ node: [String: Any], control: ControlConnection, session: String,
-                              labels: [String: String]) throws -> PaneTree {
+                              labels: [String: String], reusing panes: [String: TerminalPane]) throws -> PaneTree {
             if let block = node["block_id"] as? String {
+                if let pane = panes[block] { return .terminal(pane) }
                 return .terminal(TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block),
                                               label: labels[block] ?? ""))
             }
             if let split = node["split"] as? [String: Any],
                let first = split["before"] as? [String: Any], let second = split["after"] as? [String: Any] {
                 return try .split(split["direction"] as? String == "horizontal",
-                                  openTree(first, control: control, session: session, labels: labels),
-                                  openTree(second, control: control, session: session, labels: labels))
+                                  openTree(first, control: control, session: session, labels: labels, reusing: panes),
+                                  openTree(second, control: control, session: session, labels: labels, reusing: panes))
             }
             throw SpotError.message("Invalid terminal layout")
         }

@@ -4,6 +4,15 @@ struct ClientAction: Decodable, Identifiable {
     let id: String
     let title: String
     let group: String
+
+    var searchAliases: String {
+        id == "session.undo_close" ? "reopen last pane reopen last tab" : ""
+    }
+
+    func matches(_ terms: [Substring]) -> Bool {
+        let haystack = "\(title) \(group) \(id) \(searchAliases)"
+        return terms.allSatisfy { haystack.localizedCaseInsensitiveContains(String($0)) }
+    }
 }
 
 struct DefaultShortcut: Decodable {
@@ -125,6 +134,8 @@ extension Workspace {
             return currentSession != nil
         case "session.close":
             return canCloseSession
+        case "session.undo_close":
+            return canCloseSession
         case "client.tab.rename", "client.tab.mute", "client.tab.unread":
             return tab != nil
         case "pane.rename", "pane.copy_id", "pane.paste", "com.superlogical.terminal.reset":
@@ -240,6 +251,7 @@ extension Workspace {
         case "session.switch", "session.select": showSessionPicker()
         case "session.new": newSession()
         case "session.close": closeSession()
+        case "session.undo_close": undoClose()
         case "session.refresh": refreshSessions()
         case "session.rename":
             if let id = currentSession {

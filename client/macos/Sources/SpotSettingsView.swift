@@ -1475,7 +1475,8 @@ struct SpotSettingsView: View {
         for shortcut in ShortcutPreferences.recordable {
             guard let action = actions[shortcut.action],
                   shortcutSearch.isEmpty ||
-                  "\(action.title) \(ShortcutPreferences.chord(for: shortcut))".localizedCaseInsensitiveContains(shortcutSearch) else { continue }
+                  "\(action.title) \(ShortcutPreferences.chord(for: shortcut)) \(action.searchAliases)"
+                    .localizedCaseInsensitiveContains(shortcutSearch) else { continue }
             if groups[action.group] == nil { names.append(action.group) }
             groups[action.group, default: []].append((action.title, shortcut))
         }

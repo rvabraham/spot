@@ -1004,8 +1004,7 @@ struct ActionPalette: View {
     private var rows: [ClientAction] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         let matches = ActionCatalog.actions.filter { action in
-            let haystack = "\(action.title) \(action.group) \(action.id)"
-            return workspace.supports(action.id) && terms.allSatisfy { haystack.localizedCaseInsensitiveContains(String($0)) }
+            workspace.supports(action.id) && action.matches(terms)
         }
         guard terms.isEmpty else { return matches }
         let suggested = Self.suggested.compactMap { id in matches.first { $0.id == id } }

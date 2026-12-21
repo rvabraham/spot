@@ -1563,6 +1563,61 @@ final class SpotTests: XCTestCase {
         XCTAssertNotEqual(workspace.activePane?.id, right.id)
     }
 
+    func testUndoCloseRestoresPaneTabAndSession() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        let action = try XCTUnwrap(ActionCatalog.actions.first { $0.id == "session.undo_close" })
+        for query in ["Undo Close", "reopen last pane", "reopen last tab"] {
+            XCTAssertTrue(action.matches(query.split(separator: " ")))
+            XCTAssertTrue("\(action.title) \(action.searchAliases)".localizedCaseInsensitiveContains(query))
+        }
+        XCTAssertTrue(ActionCatalog.byAction[action.id]?.contains { $0.chord == "cmd+shift+t" } == true)
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let session = try XCTUnwrap(workspace.currentSession)
+        let original = try XCTUnwrap(workspace.activePane)
+        XCTAssertTrue(workspace.perform("pane.split.right"))
+        waitFor { workspace.tab?.panes.count == 2 }
+        let split = try XCTUnwrap(workspace.activePane?.id)
+        workspace.terminal("write", pane: split, args: ["data": "export SPOT_UNDO_MARKER=keptalive\r"])
+        XCTAssertTrue(workspace.perform("pane.close"))
+        XCTAssertTrue(workspace.perform(action.id, chord: "cmd+shift+t"))
+        waitFor { workspace.tab?.panes.contains { $0.id == split } == true }
+        XCTAssertTrue(workspace.tab?.panes.contains { $0 === original } == true)
+        workspace.terminal("write", pane: split, args: ["data": "printf 'UNDO_%s\\n' \"$SPOT_UNDO_MARKER\"\r"])
+        waitFor {
+            var output = ""
+            workspace.tab?.panes.first { $0.id == split }?.surface?.forEachCell { _, _, cell, _, _, _, _ in
+                output += cell
+            }
+            return output.contains("UNDO_keptalive")
+        }
+
+        XCTAssertTrue(workspace.perform("client.tab.new"))
+        waitFor { workspace.tabs.count == 2 }
+        let tab = try XCTUnwrap(workspace.selection)
+        XCTAssertTrue(workspace.perform("client.tab.close"))
+        XCTAssertTrue(workspace.perform(action.id))
+        waitFor { workspace.selection == tab && workspace.tabs.count == 2 }
+
+        XCTAssertTrue(workspace.perform("session.close"))
+        waitFor { workspace.currentSession != nil && workspace.currentSession != session }
+        XCTAssertTrue(workspace.perform(action.id))
+        waitFor { workspace.currentSession == session && workspace.tabs.count == 2 }
+
+        XCTAssertTrue(workspace.perform(action.id))
+        waitFor { workspace.terminalNotice?.title == "End of undo history" }
+        XCTAssertEqual(workspace.currentSession, session)
+        XCTAssertEqual(workspace.tabs.count, 2)
+    }
+
     func testPaletteTabOrderPaneFocusAndZoom() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {
