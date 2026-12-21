@@ -2,11 +2,34 @@ package cli
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestDarwinServerInAppBundle(t *testing.T) {
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "Spot.app", "Contents", "MacOS")
+	if err := os.MkdirAll(bundle, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bundled := filepath.Join(bundle, "spot")
+	standalone := filepath.Join(dir, "spot")
+	for _, file := range []string{bundled, standalone} {
+		if err := os.WriteFile(file, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, "symlink")
+	if err := os.Symlink(bundled, link); err != nil {
+		t.Fatal(err)
+	}
+	if !serverInAppBundle(bundled) || !serverInAppBundle(link) || serverInAppBundle(standalone) {
+		t.Fatal("expected launchd only for the app-bundled executable")
+	}
+}
 
 func TestDarwinDefaultServerEndpoint(t *testing.T) {
 	home := t.TempDir()

@@ -41,6 +41,13 @@ func unloadServerJob(ctx context.Context, socket string) error {
 }
 
 func launchServer(ctx context.Context, socket string, opts serverStartOptions, stdin io.Reader) (startedServer, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return startedServer{}, err
+	}
+	if !serverInAppBundle(executable) {
+		return launchDetachedServer(socket, opts, stdin)
+	}
 	if _, err := launchctl(ctx, "print", serverJobDomain()); err != nil {
 		return startedServer{}, err
 	}
@@ -87,6 +94,15 @@ func launchServer(ctx context.Context, socket string, opts serverStartOptions, s
 	}
 	job.cleanup = cleanup
 	return job, nil
+}
+
+func serverInAppBundle(executable string) bool {
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return false
+	}
+	path, err := filepath.Abs(resolved)
+	return err == nil && strings.Contains(path, ".app/Contents/MacOS/")
 }
 
 func startLaunchdJob(ctx context.Context, socket string, opts serverStartOptions, logPath string) (startedServer, error) {
