@@ -906,7 +906,10 @@ final class SpotTests: XCTestCase {
     func testSessionPickerReopensSplitSession() throws {
         let root = URL(fileURLWithPath: "/tmp/spot-sessions-" + UUID().uuidString.prefix(8))
         defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = Workspace(bundle: try appBundle(), serverRoot: root)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace(bundle: try appBundle(), serverRoot: root, sidebarPreferences: defaults)
         func waitFor(_ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(8)
             while !predicate(), workspace.failure == nil, Date() < deadline {
@@ -948,6 +951,10 @@ final class SpotTests: XCTestCase {
         XCTAssertNil(WorkspaceSessionLink.sessionID(from: try XCTUnwrap(URL(string: link.absoluteString + "?host=remote"))))
         workspace.moveSession(other, by: -1)
         waitFor { workspace.sessions.first?.id == other }
+        workspace.moveSession(other, to: 1)
+        waitFor { workspace.sessions.last?.id == other }
+        workspace.moveSession(other, to: 0)
+        waitFor { workspace.sessions.first?.id == other }
         workspace.newTab(in: other)
         waitFor { workspace.currentSession == other && workspace.tabs.count == 2 }
         workspace.switchSession(first)
@@ -959,6 +966,8 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         XCTAssertTrue(workspace.perform("session.collapse_others"))
         XCTAssertEqual(workspace.collapsedSessions, [other])
+        let reopened = Workspace(bundle: try appBundle(), sidebarPreferences: defaults)
+        XCTAssertEqual(reopened.collapsedSessions, [other])
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         creditPaletteEffects("session.collapse", "session.expand", "session.collapse_others")
         XCTAssertTrue(workspace.perform("session.next"))

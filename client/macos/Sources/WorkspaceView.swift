@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
@@ -9,6 +10,8 @@ struct WorkspaceView: View {
     @State private var hoveringToolbar = false
     @State private var hoveredPane: String?
     @State private var showReconnectDiagnostics = false
+    @State private var draggedSession: String?
+    @State private var sessionDropTarget: String?
     @FocusState private var tabRenameFocused: Bool
     @FocusState private var sidebarFilterFocused: Bool
     @Environment(\.colorScheme) private var scheme
@@ -326,7 +329,7 @@ struct WorkspaceView: View {
     }
 
     private var sidebarSessions: some View {
-        ForEach(workspace.sessions) { session in
+        ForEach(previewSessionOrder) { session in
             let active = session.id == workspace.currentSession
             let collapsed = workspace.collapsedSessions.contains(session.id)
             Button {
@@ -344,15 +347,63 @@ struct WorkspaceView: View {
                 }
                 .disabled(!active)
                 Button(collapsed ? "Expand Session" : "Collapse Session") {
-                    workspace.setSessionCollapsed(!collapsed)
+                    workspace.setSessionCollapsed(!collapsed, id: session.id)
                 }
-                .disabled(!active)
                 Button("Collapse Other Sessions", action: workspace.collapseOtherSessions)
                     .disabled(!active)
+                Button("Move Session Up") { workspace.moveSession(session.id, by: -1) }
+                    .disabled(workspace.sessions.first?.id == session.id)
+                Button("Move Session Down") { workspace.moveSession(session.id, by: 1) }
+                    .disabled(workspace.sessions.last?.id == session.id)
             }
+            .onDrag {
+                draggedSession = session.id
+                sessionDropTarget = nil
+                return NSItemProvider(object: session.id as NSString)
+            }
+            .onDrop(of: [.plainText], delegate: SessionHeaderDrop(
+                target: session.id, dragged: $draggedSession, preview: $sessionDropTarget, move: { id, target in
+                    if let index = workspace.sessions.firstIndex(where: { $0.id == target }) {
+                        workspace.moveSession(id, to: index)
+                    }
+                }
+            ))
             if active {
                 ForEach(workspace.sidebarTabs) { tab in tabButton(tab, width: 168) }
             }
+        }
+    }
+
+    private var previewSessionOrder: [WorkspaceSession] {
+        var sessions = workspace.sessions
+        if let source = sessions.firstIndex(where: { $0.id == draggedSession }),
+           let target = sessions.firstIndex(where: { $0.id == sessionDropTarget }) {
+            let moving = sessions.remove(at: source)
+            sessions.insert(moving, at: target)
+        }
+        return sessions
+    }
+
+    private struct SessionHeaderDrop: DropDelegate {
+        let target: String
+        @Binding var dragged: String?
+        @Binding var preview: String?
+        let move: (String, String) -> Void
+
+        func validateDrop(info: DropInfo) -> Bool { dragged != nil }
+        func dropEntered(info: DropInfo) {
+            if dragged != target { preview = target }
+        }
+        func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+        func dropExited(info: DropInfo) {
+            if preview == target { preview = nil }
+        }
+        func performDrop(info: DropInfo) -> Bool {
+            guard let dragged else { return false }
+            move(dragged, preview ?? target)
+            self.dragged = nil
+            preview = nil
+            return true
         }
     }
 

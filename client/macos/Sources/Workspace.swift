@@ -191,6 +191,7 @@ struct WorkspaceRename {
 }
 
 final class Workspace: ObservableObject {
+    private static let collapsedSessionsKey = "Workspace.collapsedSessions"
     static func remoteRetryDelay(after failures: Int) -> TimeInterval {
         let delays: [TimeInterval] = [1, 2, 4, 8, 16]
         return failures < delays.count ? delays[failures] : 30
@@ -209,6 +210,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var toolbarRevealed = false
     @Published private(set) var revealedPaneHeader: String?
     @Published private(set) var collapsedSessions = Set<String>()
+    private let sidebarPreferences: UserDefaults
     @Published private(set) var showFind = false
     @Published private(set) var findCount = ""
     private weak var findPane: TerminalPane?
@@ -284,16 +286,22 @@ final class Workspace: ObservableObject {
         tabFilterFocus &+= 1
     }
 
-    func setSessionCollapsed(_ collapsed: Bool) {
-        guard let currentSession else { return }
-        if collapsed { collapsedSessions.insert(currentSession) }
-        else { collapsedSessions.remove(currentSession) }
+    func setSessionCollapsed(_ collapsed: Bool, id: String? = nil) {
+        guard let id = id ?? currentSession else { return }
+        if collapsed { collapsedSessions.insert(id) }
+        else { collapsedSessions.remove(id) }
+        saveCollapsedSessions()
     }
 
     func collapseOtherSessions() {
         guard let currentSession else { return }
         collapsedSessions.formUnion(sessions.lazy.map(\.id).filter { $0 != currentSession })
         collapsedSessions.remove(currentSession)
+        saveCollapsedSessions()
+    }
+
+    private func saveCollapsedSessions() {
+        sidebarPreferences.set(collapsedSessions.sorted(), forKey: Self.collapsedSessionsKey)
     }
 
     func openFind() {
@@ -328,9 +336,12 @@ final class Workspace: ObservableObject {
     }
     var showsFullReconnect: Bool { reconnectingHost != nil && reconnectFailures >= 6 }
 
-    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil, serverRoot: URL? = nil) {
+    init(bundle: Bundle = .main, remoteHosts: RemoteHosts = RemoteHosts(), sshKnownHosts: URL? = nil, serverRoot: URL? = nil,
+         sidebarPreferences: UserDefaults = .standard) {
         self.remoteHosts = remoteHosts
         self.sshKnownHosts = sshKnownHosts
+        self.sidebarPreferences = sidebarPreferences
+        collapsedSessions = Set(sidebarPreferences.stringArray(forKey: Self.collapsedSessionsKey) ?? [])
         runtime = Runtime(bundle: bundle, serverRoot: serverRoot)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in
@@ -785,15 +796,21 @@ final class Workspace: ObservableObject {
     }
 
     func moveSession(_ id: String, by delta: Int) {
-        guard currentSession != nil, !modifying, delta == -1 || delta == 1 else { return }
+        guard delta == -1 || delta == 1, let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        moveSession(id, to: index + delta)
+    }
+
+    func moveSession(_ id: String, to index: Int) {
+        guard currentSession != nil, !modifying, sessions.indices.contains(index),
+              let source = sessions.firstIndex(where: { $0.id == id }), source != index else { return }
+        var order = sessions
+        let moving = order.remove(at: source)
+        order.insert(moving, at: index)
+        let before = index + 1 < order.count ? order[index + 1].id : nil
         modifying = true
         update(taking: { runtime in
-            var order = try runtime.listSessions().map(\.id)
-            guard let index = order.firstIndex(of: id), order.indices.contains(index + delta) else { return }
-            order.remove(at: index)
-            let target = index + delta
             var arguments: [String: Any] = [:]
-            if order.indices.contains(target) { arguments["before_session_id"] = order[target] }
+            if let before { arguments["before_session_id"] = before }
             _ = try runtime.request("session.move", arguments, sessionID: id)
         }, finish: { [weak self] _ in self?.refreshSessions() })
     }
