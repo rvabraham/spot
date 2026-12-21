@@ -48,6 +48,9 @@ func (t *endpoint) terminalBlockInput(cmd *cobra.Command, o terminalOptions, com
 	}
 	if len(command) != 0 {
 		payload["command"] = command
+		if o.shell != "none" {
+			payload["login"] = true
+		}
 	}
 	if len(env) != 0 {
 		payload["env"] = env
