@@ -1272,24 +1272,14 @@ struct SpotSettingsView: View {
             section("Toolbar") {
                 card {
                     row("Toolbar layout") {
-                        Picker("Toolbar layout", selection: $toolbarPlacement) {
-                            ForEach(WorkspaceToolbarPlacement.allCases, id: \.self) { placement in
-                                Label(placement.rawValue.capitalized, systemImage: toolbarPlacementSymbol(placement))
-                                    .tag(placement)
-                            }
+                        settingsSegments("Toolbar layout", selection: $toolbarPlacement,
+                                         options: WorkspaceToolbarPlacement.allCases) {
+                            Label($0.rawValue.capitalized, systemImage: toolbarPlacementSymbol($0))
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 295)
                     }
                     rule
-                    row("Toolbar behavior") {
-                        Picker("Toolbar behavior", selection: $toolbarBehavior) {
-                            Text("Always show").tag("")
-                            Text("Show on hover").tag("onHover")
-                        }
-                        .labelsHidden().frame(width: 152)
-                    }
+                    menu("Toolbar behavior", $toolbarBehavior, [("Always show", ""), ("Show on hover", "onHover")],
+                         roundIndicator: true)
                     rule
                     settingsLink("Customize tabs", to: .customizeTabs)
                 }
@@ -1297,11 +1287,9 @@ struct SpotSettingsView: View {
             section("Panes") {
                 card {
                     row("Pane style") {
-                        Picker("Pane style", selection: $paneDensity) {
-                            Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("comfortable")
-                            Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
+                        settingsSegments("Pane style", selection: $paneDensity, options: ["comfortable", "compact"]) {
+                            Label($0.capitalized, systemImage: $0 == "compact" ? "rectangle.split.2x2" : "rectangle.grid.2x2")
                         }
-                        .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
                     rule
                     menu("Pane header behavior", Binding(
@@ -1938,6 +1926,31 @@ struct SpotSettingsView: View {
         }
     }
 
+    private func settingsSegments<Value: Hashable, Label: View>(_ title: String, selection: Binding<Value>,
+                                                                  options: [Value],
+                                                                  @ViewBuilder label: @escaping (Value) -> Label) -> some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.self) { option in
+                let selected = selection.wrappedValue == option
+                Button {
+                    selection.wrappedValue = option
+                } label: {
+                    label(option)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .foregroundStyle(selected ? Color.white : .primary)
+                        .background(selected ? Color.accentColor : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .background(.primary.opacity(0.07), in: Capsule())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
     private func appearanceWindow(dark: Bool) -> some View {
         let divider = dark ? Color(white: 0.16) : Color(white: 0.90)
         let detail = dark ? Color(white: 0.09) : Color(white: 0.96)
@@ -2101,7 +2114,7 @@ struct SpotSettingsView: View {
     }
 
     private func menu(_ title: String, _ selection: Binding<String>, _ choices: [(String, String)],
-                      subtitle: String? = nil, borderless: Bool = false) -> some View {
+                      subtitle: String? = nil, borderless: Bool = false, roundIndicator: Bool = false) -> some View {
         row(title, subtitle: subtitle) {
             let picker = Picker(title, selection: selection) {
                 ForEach(choices, id: \.1) { choice in
@@ -2109,7 +2122,25 @@ struct SpotSettingsView: View {
                 }
             }
             .labelsHidden().fixedSize()
-            if borderless {
+            if roundIndicator {
+                Menu {
+                    picker.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(choices.first { $0.1 == selection.wrappedValue }?.0 ?? title)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 20, height: 20)
+                            .background(.primary.opacity(0.08), in: Circle())
+                    }
+                    .frame(height: 24)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .padding(.trailing, 3)
+                .accessibilityLabel(title)
+                .accessibilityValue(choices.first { $0.1 == selection.wrappedValue }?.0 ?? "")
+            } else if borderless {
                 picker.buttonStyle(.borderless)
             } else {
                 picker
@@ -2279,18 +2310,24 @@ struct SpotSettingsView: View {
     }
 
     private func typographyNumber(_ title: String, value: Binding<Int>, range: ClosedRange<Int>,
-                                  step: Int = 1, symbol: String, unit: String? = nil) -> some View {
+                                  step: Int = 1, symbol: String, unit: String? = nil, compact: Bool = false) -> some View {
         let bounded = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
         return HStack(spacing: 4) {
             HStack(spacing: 4) {
                 Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField(title, value: bounded, format: .number)
-                    .labelsHidden().textFieldStyle(.plain).frame(width: 26)
+                    .labelsHidden().textFieldStyle(.plain).frame(width: compact ? 20 : 26)
                 Stepper(title, value: bounded, in: range, step: step)
-                    .labelsHidden().controlSize(.small)
+                    .labelsHidden().controlSize(compact ? .mini : .small)
             }
             .padding(.leading, 6)
             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+            .overlay {
+                if compact {
+                    RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.11))
+                        .allowsHitTesting(false)
+                }
+            }
             if let unit { Text(unit).foregroundStyle(.secondary) }
         }
     }
@@ -2430,10 +2467,10 @@ struct SpotSettingsView: View {
                 row("Minimum size") {
                     typographyNumber("Horizontal padding", value: Binding(
                         get: { Int(paddingX) }, set: { paddingX = Double($0) }
-                    ), range: 0...40, symbol: "arrow.left.and.right")
+                    ), range: 0...40, symbol: "arrow.left.and.right", compact: true)
                     typographyNumber("Vertical padding", value: Binding(
                         get: { Int(paddingY) }, set: { paddingY = Double($0) }
-                    ), range: 0...40, symbol: "arrow.up.and.down")
+                    ), range: 0...40, symbol: "arrow.up.and.down", compact: true)
                 }
                 rule
                 row("Fill with program colors", subtitle: "Extends background colors into the padding area.") {
@@ -2442,6 +2479,10 @@ struct SpotSettingsView: View {
                         set: { paddingColor = $0 ? "extend-always" : "" }
                     ))
                     .frame(width: 110, height: 24)
+                    .background(alignment: .trailing) {
+                        Circle().fill(.primary.opacity(0.08))
+                            .frame(width: 20, height: 20).padding(.trailing, 1)
+                    }
                 }
                 rule
                 toggleRow("Include pane header", value: $tintPaneHeader,
@@ -2494,10 +2535,10 @@ struct SpotSettingsView: View {
         section("Window") {
             card {
                 menu("Open on", $quickDisplay, [("Display containing mouse", ""), ("Primary display", "primary")],
-                     borderless: true)
+                     roundIndicator: true)
                 rule
                 menu("Toolbar", $quickToolbar, [("Always show", ""), ("Show on hover", "onHover"), ("Hidden", "hidden")],
-                     borderless: true)
+                     roundIndicator: true)
                 rule
                 row("Hide during screen sharing",
                     subtitle: "Leave the quick terminal out of screen sharing, recordings, and screenshots.") {
@@ -2509,7 +2550,7 @@ struct SpotSettingsView: View {
         section("Position") {
             card {
                 menu("Pin to", $quickPin, [("Off", ""), ("Top", "top"), ("Left", "left"), ("Right", "right"), ("Bottom", "bottom")],
-                     borderless: true)
+                     roundIndicator: true)
                 if !quickPin.isEmpty {
                     let vertical = quickPin == "top" || quickPin == "bottom"
                     rule
@@ -2521,7 +2562,7 @@ struct SpotSettingsView: View {
         }
         section("Style") {
             card {
-                menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], borderless: true)
+                menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], roundIndicator: true)
                 rule
                 row("Pane style", minHeight: 40) {
                     HStack(spacing: 1) {
@@ -2536,6 +2577,7 @@ struct SpotSettingsView: View {
                 rule
                 percent("Transparency", Binding(get: { Double(quickTransparency) / 100 },
                                                  set: { quickTransparency = Int(($0 * 100).rounded()) }))
+                    .disabled(quickStyle != "custom")
             }
         }
     }
@@ -2547,11 +2589,11 @@ struct SpotSettingsView: View {
             quickDensity = value
         } label: {
             Label(title, systemImage: icon)
-                .foregroundStyle(.primary.opacity(enabled ? 1 : selected ? 0.32 : 0.18))
+                .foregroundStyle(enabled ? Color.primary : selected ? .white.opacity(0.7) : .primary.opacity(0.28))
                 .frame(width: width, height: 28)
                 .background {
                     if selected {
-                        Capsule().fill(Color.accentColor.opacity(enabled ? 0.65 : 0.24))
+                        Capsule().fill(Color.accentColor.opacity(enabled ? 0.65 : 0.34))
                     }
                 }
                 .contentShape(Capsule())
@@ -2596,14 +2638,16 @@ struct SpotSettingsView: View {
                     Text("\(tabIconCount)").foregroundStyle(.secondary)
                 }
                 rule
-                menu("Use color for tab icons", $tabIconColor, [("Always", ""), ("Never", "never")], borderless: true)
+                menu("Use color for tab icons", $tabIconColor, [("Always", ""), ("Never", "never")],
+                     borderless: true, roundIndicator: scheme == .light)
                 rule
-                menu("Shell icon theme", $shellIconTheme, [("Default", ""), ("Use theme", "themed")], borderless: true)
+                menu("Shell icon theme", $shellIconTheme, [("Default", ""), ("Use theme", "themed")],
+                     borderless: true, roundIndicator: scheme == .light)
             }
         }
         section("Closing tabs") {
             card { menu("Closing last tab", $lastTabClose, [("Close session", ""), ("Keep session", "keepSession")],
-                        borderless: true) }
+                        borderless: true, roundIndicator: scheme == .light) }
             Text("Applies when you close a session’s last tab and when the program in it exits. A kept session stays in the sidebar with no tabs until you open one.")
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2631,7 +2675,7 @@ struct SpotSettingsView: View {
                         .font(.system(size: 9))
                         .foregroundStyle(tabIconColor == "never" ? Color.secondary : Color.green)
                         .frame(width: 23, height: 16)
-                        .background(color(dark: (46, 50, 52), light: (223, 226, 230)),
+                        .background(color(dark: (46, 50, 52), light: (42, 48, 46)),
                                     in: RoundedRectangle(cornerRadius: 5))
                 }
                 .accessibilityHidden(true)
@@ -2643,7 +2687,12 @@ struct SpotSettingsView: View {
         .frame(height: 29)
         .background {
             if selected {
-                Capsule().fill(scheme == .dark && interfaceStyle.isGlass ? .black.opacity(0.3) : .primary.opacity(0.09))
+                if scheme == .light {
+                    Capsule().fill(Color(white: 0.98))
+                        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                } else {
+                    Capsule().fill(interfaceStyle.isGlass ? .black.opacity(0.3) : .primary.opacity(0.09))
+                }
             }
         }
     }
@@ -2715,7 +2764,7 @@ struct SpotSettingsView: View {
 
     private func settingsRemoteHostRow(_ host: SSHRemoteHost) -> some View {
         let failure = remoteHosts.failures[host.id]
-        return HStack(spacing: 12) {
+        return HStack(spacing: 8) {
             Image(systemName: "globe")
                 .font(.system(size: 17))
                 .foregroundStyle(.secondary)
@@ -2728,7 +2777,7 @@ struct SpotSettingsView: View {
                 }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(host.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(host.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 HStack(spacing: 5) {
                     Text(host.address.absoluteString).foregroundStyle(.secondary).lineLimit(1)
                     if let failure {
@@ -2740,7 +2789,7 @@ struct SpotSettingsView: View {
                 }
                 .font(.system(size: 11))
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 5)
             if failure != nil, let retryRemoteHost {
                 Button("Retry") { retryRemoteHost(host) }
                     .font(.system(size: 10, weight: .semibold))
@@ -2749,6 +2798,7 @@ struct SpotSettingsView: View {
                     .frame(height: 20)
                     .background(.orange.opacity(0.16), in: Capsule())
                     .buttonStyle(.plain)
+                    .padding(.trailing, 4)
             }
             Button { hostEditor = .init(host) } label: {
                 Image(systemName: "info.circle").font(.system(size: 18)).foregroundStyle(.secondary)
