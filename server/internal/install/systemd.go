@@ -37,7 +37,7 @@ func personalUnitDir() (string, error) {
 	return filepath.Join(config, "systemd", "user"), nil
 }
 
-func InstallSystemdUser(ctx context.Context) (Result, error) {
+func InstallSystemdUser(ctx context.Context, sessionOnly bool) (Result, error) {
 	result := Result{Manager: "systemd"}
 	if err := userSystemctl(ctx, "show-environment"); err != nil {
 		return result, fmt.Errorf("cannot reach systemd's user manager for your account: %w", err)
@@ -86,6 +86,10 @@ func InstallSystemdUser(ctx context.Context) (Result, error) {
 		return result, err
 	}
 	result.Socket = "started"
+	if sessionOnly {
+		result.Linger = "skipped"
+		return result, nil
+	}
 	uid := strconv.Itoa(os.Getuid())
 	linger, _ := exec.CommandContext(ctx, "loginctl", "show-user", uid, "-p", "Linger", "--value").Output()
 	if strings.TrimSpace(string(linger)) == "yes" {

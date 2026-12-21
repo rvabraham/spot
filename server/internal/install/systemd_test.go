@@ -24,7 +24,14 @@ func TestInstallSystemdUserRequestsLinger(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := InstallSystemdUser(context.Background())
+	result, err := InstallSystemdUser(context.Background(), true)
+	if err != nil || result.Linger != "skipped" {
+		t.Fatalf("session-only install: linger=%q, err=%v", result.Linger, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "linger")); !os.IsNotExist(err) {
+		t.Fatalf("session-only install requested lingering: %v", err)
+	}
+	result, err = InstallSystemdUser(context.Background(), false)
 	if err != nil || result.Linger != "on" {
 		t.Fatalf("InstallSystemdUser: linger=%q, err=%v", result.Linger, err)
 	}

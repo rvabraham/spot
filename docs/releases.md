@@ -4,6 +4,8 @@ Download the installer from [GitHub Pages](https://rvabraham.github.io/spot/inst
 Run `sh install.sh --user` or add `--channel preview`, `--channel snapshot`, or
 `--version VERSION`. The SSH installer uses the same script and enables the
 personal systemd socket with lingering.
+On Linux, local `spot server install --user` skips enabling lingering.
+Both install and uninstall reject `--user` with an SSH endpoint.
 
 1. Dispatch **Release artifacts** for `X.Y.Z`, `X.Y.Z-preview.N` or
    `X.Y.Z-snapshot.N`.

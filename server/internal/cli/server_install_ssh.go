@@ -25,6 +25,9 @@ func serverInstallArgs(cmd *cobra.Command, args []string) error {
 	if len(operands) == 0 {
 		return nil
 	}
+	if sessionOnly, _ := cmd.Flags().GetBool("user"); sessionOnly {
+		return errors.New("--user cannot be used with an ssh:// endpoint. A server that stops at logout would stop as soon as ssh disconnects, so over ssh the server always starts at boot")
+	}
 	if hasServerArgs {
 		return errors.New("server flags after -- cannot be used with an ssh:// endpoint. On the other machine, set them in a drop-in file for spot.service with \"systemctl --user edit spot.service\"")
 	}
