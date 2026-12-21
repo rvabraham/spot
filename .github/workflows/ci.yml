@@ -33,6 +33,10 @@ jobs:
         if: runner.os == 'macOS'
         run: bash packaging/check-macos-release.sh
         working-directory: .
+      - name: Verify native Ghostty snapshots on macOS
+        if: matrix.runner == 'macos-15'
+        run: bash packaging/check-macos-ghostty.sh
+        working-directory: .
       - if: runner.os == 'Linux'
         run: python3 -m unittest discover -s packaging
         working-directory: .
