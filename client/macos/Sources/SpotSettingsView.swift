@@ -1954,7 +1954,7 @@ struct SpotSettingsView: View {
                 creatingTheme = true
             } label: {
                 Label("New", systemImage: "plus.circle")
-                    .font(.caption)
+                    .font(.system(size: 13))
                     .foregroundStyle(Color.accentColor)
             }
             .buttonStyle(.plain)
@@ -2024,9 +2024,9 @@ struct SpotSettingsView: View {
                             }
                     }
                     .padding(.horizontal, 5)
-                    HStack(spacing: -2) {
+                    HStack(spacing: -1) {
                         ForEach(Array(theme.palette.prefix(8).enumerated()), id: \.offset) { _, rgb in
-                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 14, height: 14)
+                            Circle().fill(Color(nsColor: SettingsTheme.color(rgb))).frame(width: 13, height: 13)
                                 .overlay { Circle().strokeBorder(background, lineWidth: 1) }
                         }
                     }
@@ -2037,8 +2037,11 @@ struct SpotSettingsView: View {
                 .background(background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
+                    if selected {
+                        RoundedRectangle(cornerRadius: 15)
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .padding(-4)
+                    }
                 }
                 Text(theme.name).font(.caption)
                     .foregroundStyle(selected ? .primary : .secondary)
