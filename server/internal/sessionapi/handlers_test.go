@@ -49,7 +49,7 @@ func TestCreationValidation(t *testing.T) {
 	if err := (WindowSpec{Layout: leaf}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := (NewSplitInput{Anchor: apitypes.NewBlockID(), WindowID: apitypes.NewWindowID(), Layout: leaf}).Validate(); err == nil {
+	if err := (NewSplitInput{Anchor: SplitPlacementAnchor{block: apitypes.NewBlockID()}, WindowID: apitypes.NewWindowID(), Layout: leaf}).Validate(); err == nil {
 		t.Fatal("accepted both a block anchor and a window")
 	}
 	if err := (NewLayerInput{Bounds: []float64{0, 0, 1, 1}}).Validate(); err == nil {

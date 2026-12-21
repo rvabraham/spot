@@ -155,5 +155,8 @@ func matchPlacement[T any](items []T, selector string, keys func(T) (string, str
 		return found, nil
 	}
 	var zero T
+	if count == 0 {
+		return zero, &targetError{kind: "placement", result: targetResult{Query: selector, Status: "not_found"}}
+	}
 	return zero, fmt.Errorf("expected one match for %q, found %d", selector, count)
 }

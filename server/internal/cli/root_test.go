@@ -1009,6 +1009,21 @@ func TestRunAndSplitWait(t *testing.T) {
 	if _, _, err := run("new", "wait-test"); err != nil {
 		t.Fatal(err)
 	}
+	for _, tt := range []struct {
+		args       []string
+		code       int
+		diagnostic string
+	}{
+		{[]string{"focus", "-s", "wait-test"}, 2, "accepts 1 arg"},
+		{[]string{"focus", "-s", "wait-test", "MissingWindowFixture"}, 3, "MissingWindowFixture"},
+		{[]string{"send", "-s", "wait-test", "-b", "MissingBlockFixture", "marker"}, 3, "MissingBlockFixture"},
+		{[]string{"window", "list", "-s", "MissingSessionFixture"}, 3, "MissingSessionFixture"},
+	} {
+		_, diagnostics, err := run(tt.args...)
+		if ExitStatus(err) != tt.code || !strings.Contains(diagnostics, tt.diagnostic) {
+			t.Fatalf("%v: %q status %d: %v", tt.args, diagnostics, ExitStatus(err), err)
+		}
+	}
 	out, diagnostics, err := run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "sh", "-c", "exit 0")
 	if err != nil || !strings.HasPrefix(out, "block:") || diagnostics != "" {
 		t.Fatalf("run: %q %q %v", out, diagnostics, err)
@@ -1027,6 +1042,14 @@ func TestRunAndSplitWait(t *testing.T) {
 	out, _, err = run("run", "--wait", "--session", "wait-test", "--shell=none", "--", "/nonexistent/spot-test-command")
 	if err == nil || out != "" {
 		t.Fatalf("failed creation: %q %v", out, err)
+	}
+	out, diagnostics, err = run("run", "-s", "wait-test", "--wait", "--", "true")
+	if err != nil || !strings.HasPrefix(out, "block:") || diagnostics != "" {
+		t.Fatalf("run with default shell: %q %q %v", out, diagnostics, err)
+	}
+	out, diagnostics, err = run("split", "-s", "wait-test", "--wait", "--", "sh", "-c", "sleep 0.5; exit 23")
+	if ExitStatus(err) != 23 || diagnostics != "Error: exit status 23\n" || !strings.HasPrefix(out, "block:") {
+		t.Fatalf("split with default shell: %q %q %v", out, diagnostics, err)
 	}
 }
 

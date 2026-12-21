@@ -11,8 +11,13 @@ import (
 func (t *endpoint) newFocusCommand() *cobra.Command {
 	var session, window string
 	var wrap bool
-	cmd := &cobra.Command{Use: "focus TARGET|DIRECTION", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return t.runFocus(cmd, args[0], session, window, wrap)
+	cmd := &cobra.Command{Use: "focus TARGET|DIRECTION", Args: func(cmd *cobra.Command, args []string) error {
+		if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+			return commandUsageError(cmd, err)
+		}
+		return nil
+	}, RunE: func(cmd *cobra.Command, args []string) error {
+		return reportMissingPlacement(cmd, t.runFocus(cmd, args[0], session, window, wrap))
 	}}
 	cmd.Flags().StringVarP(&session, "session", "s", "", "use session SESSION")
 	cmd.Flags().StringVarP(&window, "window", "w", "", "use window WINDOW")
@@ -131,7 +136,7 @@ func resolveFocusTarget(l *placementLookup, target, window string, input map[str
 			}
 		}
 	}
-	return "", fmt.Errorf("focus target %q not found", target)
+	return "", &targetError{kind: "focus", result: targetResult{Query: target, Status: "not_found"}}
 }
 
 func (t *endpoint) newWindowFocusCommand() *cobra.Command {

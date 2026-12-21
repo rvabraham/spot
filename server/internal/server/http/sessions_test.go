@@ -814,6 +814,23 @@ func TestSessionControlLifecycle(t *testing.T) {
 	if len(split.BlockIDs) != 1 || len(split.SplitIDs) != 1 || windowView.Focused.String() != split.BlockIDs[0] || windowView.Layers[0].Layout.Split.Before.Split.ID.String() != split.SplitIDs[0] {
 		t.Fatal(split, windowView)
 	}
+	group := windowView.Layers[0].Layout.Split.ID.String()
+	var groupSplit struct {
+		AnchorID string   `json:"anchor_id"`
+		BlockIDs []string `json:"block_ids"`
+		SplitIDs []string `json:"split_ids"`
+	}
+	call("session.new_split", map[string]any{
+		"session_id": created.SessionID, "anchor_id": group, "direction": "horizontal", "side": "after",
+		"layout": map[string]any{"block": map[string]string{"flavor": "fixture.Shell"}},
+	}, &groupSplit)
+	call("session.view", created, &view)
+	root := view.Windows[0].Layers[0].Layout.Split
+	if groupSplit.AnchorID != group || len(groupSplit.BlockIDs) != 1 || len(groupSplit.SplitIDs) != 1 ||
+		root.ID.String() != groupSplit.SplitIDs[0] || root.Before.Split == nil || root.Before.Split.ID.String() != group ||
+		root.After.BlockID.String() != groupSplit.BlockIDs[0] {
+		t.Fatal(groupSplit, root)
+	}
 	var terminal struct {
 		BlockID string `json:"block_id"`
 	}

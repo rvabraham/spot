@@ -57,7 +57,7 @@ func (t *endpoint) runWait(ctx context.Context, query string, scope scopeOptions
 	}
 	defer client.Close()
 	call := t.waitCall(ctx, client)
-	if err := call("session.attach_all", map[string]string{"event_scope": "session"}, nil); err != nil {
+	if err := call("session.attach_all", map[string]string{"event_scope": "all"}, nil); err != nil {
 		return nil, 0, err
 	}
 	var target targetCandidate

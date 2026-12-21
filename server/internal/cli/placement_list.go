@@ -28,7 +28,7 @@ func (e *listSessionCountError) Error() string {
 
 func newPlacementListCommand(opts *placementListOptions, withWindow bool, run func(*cobra.Command, placementListOptions) error) *cobra.Command {
 	cmd := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		return run(cmd, *opts)
+		return reportMissingPlacement(cmd, run(cmd, *opts))
 	}}
 	cmd.Flags().StringVarP(&opts.session, "session", "s", "", "use session SESSION")
 	if withWindow {
@@ -147,6 +147,9 @@ func (t *endpoint) listSessionIDs(cmd *cobra.Command, selector string, all bool)
 		}
 	}
 	if !all && len(ids) != 1 {
+		if len(ids) == 0 && selector != "" {
+			return nil, &targetError{kind: "session", result: targetResult{Query: selector, Status: "not_found"}}
+		}
 		return nil, &listSessionCountError{count: len(ids)}
 	}
 	return ids, nil

@@ -4,22 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
 
 type NewSplitInput struct {
-	WindowID  apitypes.WindowID `json:"window_id"`
-	Anchor    apitypes.BlockID  `json:"anchor_id"`
-	Direction string            `json:"direction"`
-	Side      string            `json:"side"`
-	Ratio     *float64          `json:"ratio"`
-	Layout    *LayoutSpec       `json:"layout"`
-	Focus     bool              `json:"focus"`
+	WindowID  apitypes.WindowID    `json:"window_id"`
+	Anchor    SplitPlacementAnchor `json:"anchor_id"`
+	Direction string               `json:"direction"`
+	Side      string               `json:"side"`
+	Ratio     *float64             `json:"ratio"`
+	Layout    *LayoutSpec          `json:"layout"`
+	Focus     bool                 `json:"focus"`
 }
 
-// ? This path handles block or focused-pane anchors and a single new leaf.
+type SplitPlacementAnchor struct {
+	block apitypes.BlockID
+	split apitypes.SplitID
+}
+
+func (a *SplitPlacementAnchor) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = SplitPlacementAnchor{}
+	if strings.HasPrefix(value, "split:") {
+		return json.Unmarshal(data, &a.split)
+	}
+	return json.Unmarshal(data, &a.block)
+}
+
+func (a SplitPlacementAnchor) IsZero() bool { return a.block.IsZero() && a.split.IsZero() }
+
+// This path handles a single new leaf.
 func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput, owner string) (any, error) {
 	if err := args.Validate(); err != nil {
 		return nil, err
@@ -35,8 +55,8 @@ func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput, ow
 	if err != nil {
 		return nil, err
 	}
-	anchor := args.Anchor
-	if anchor.IsZero() {
+	anchor := args.Anchor.block
+	if args.Anchor.IsZero() {
 		w := sess.FocusedWindow()
 		if !args.WindowID.IsZero() {
 			w = sess.Window(args.WindowID)
@@ -52,6 +72,11 @@ func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput, ow
 	options := []session.SplitOption{session.WithSplitDirection(direction), session.WithSplitSide(side), session.WithSplitRatio(ratio)}
 	if args.Focus {
 		options = append(options, session.WithSplitFocus())
+	}
+	var anchorID any = anchor
+	if !args.Anchor.split.IsZero() {
+		options = append(options, session.WithSplitAnchor(session.SplitAnchor(args.Anchor.split)))
+		anchorID = args.Anchor.split
 	}
 	block, err := args.Layout.Block.Create(ctx, sess)
 	if err != nil {
@@ -70,10 +95,10 @@ func NewSplit(ctx context.Context, sess *session.Session, args NewSplitInput, ow
 	}
 	return struct {
 		Revision uint64             `json:"revision"`
-		Anchor   apitypes.BlockID   `json:"anchor_id"`
+		Anchor   any                `json:"anchor_id"`
 		Blocks   []apitypes.BlockID `json:"block_ids"`
 		Splits   []apitypes.SplitID `json:"split_ids"`
-	}{rev, anchor, []apitypes.BlockID{block.ID()}, []apitypes.SplitID{split}}, nil
+	}{rev, anchorID, []apitypes.BlockID{block.ID()}, []apitypes.SplitID{split}}, nil
 }
 
 type BlockSpec struct {

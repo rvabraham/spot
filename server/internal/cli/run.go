@@ -135,7 +135,7 @@ func (t *endpoint) createAndWaitForTerminal(cmd *cobra.Command, sessionID, metho
 		}
 		return json.Unmarshal(reply, output)
 	}
-	if err := call("session.attach_all", map[string]string{"event_scope": "session"}, nil); err != nil {
+	if err := call("session.attach_all", map[string]string{"event_scope": "all"}, nil); err != nil {
 		return err
 	}
 	reply, err := request(method, raw)
