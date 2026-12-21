@@ -1575,7 +1575,7 @@ struct SpotSettingsView: View {
                     HStack(spacing: 0) {
                         VStack(spacing: 10) {
                             Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 24))
-                                .foregroundStyle(.secondary).offset(y: -1).accessibilityHidden(true)
+                                .foregroundStyle(.secondary).offset(x: -2, y: -2).accessibilityHidden(true)
                             Text("Use on another device").font(.system(size: 13, weight: .semibold))
                             Button("Set Up…") { showPairing.wrappedValue = true }
                                 .buttonBorderShape(.capsule)
@@ -1584,8 +1584,8 @@ struct SpotSettingsView: View {
                         Divider().frame(height: 98)
                         VStack(spacing: 10) {
                             HStack(spacing: 10) {
-                                Image(systemName: "face.smiling")
-                                Image(systemName: "terminal")
+                                Image(systemName: "face.smiling.inverse")
+                                Image(systemName: "terminal.fill")
                                 Image(systemName: "square.grid.2x2.fill")
                             }
                             .font(.system(size: 24)).foregroundStyle(.secondary)
@@ -2375,6 +2375,7 @@ struct SpotSettingsView: View {
                 .disabled(!updates.canChangeChannel)
             Button { appUpdateAutomationVisible = true } label: {
                 Image(systemName: "info.circle").frame(width: 17, height: 17)
+                    .offset(y: -2)
                     .contentShape(Rectangle())
             }
                 .offset(x: -1)
@@ -2455,18 +2456,18 @@ struct SpotSettingsView: View {
     }
 
     private func toolbarLayoutImage(_ placement: WorkspaceToolbarPlacement) -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 14), flipped: false) { _ in
+        let image = NSImage(size: NSSize(width: 22, height: 14), flipped: false) { _ in
             NSColor.black.set()
-            let window = NSBezierPath(roundedRect: NSRect(x: 5.5, y: 1.5, width: 14, height: 11),
+            let window = NSBezierPath(roundedRect: NSRect(x: 7.5, y: 1.5, width: 14, height: 11),
                                       xRadius: 1.5, yRadius: 1.5)
             window.lineWidth = 1
             window.stroke()
             switch placement {
             case .above, .below:
-                NSBezierPath(rect: NSRect(x: 6, y: placement == .above ? 10 : 2, width: 13, height: 2)).fill()
+                NSBezierPath(rect: NSRect(x: 8, y: placement == .above ? 10 : 2, width: 13, height: 2)).fill()
             case .left, .right:
-                let x: CGFloat = placement == .left ? 8 : 16
-                NSBezierPath(rect: NSRect(x: placement == .left ? 10 : 14, y: 2, width: 1, height: 10)).fill()
+                let x: CGFloat = placement == .left ? 10 : 18
+                NSBezierPath(rect: NSRect(x: placement == .left ? 12 : 16, y: 2, width: 1, height: 10)).fill()
                 for y in [6.0, 9.0] {
                     NSBezierPath(rect: NSRect(x: x, y: y, width: 1, height: 1)).fill()
                 }
@@ -2531,7 +2532,7 @@ struct SpotSettingsView: View {
                         facet([.init(x: 0, y: 0.32), .init(x: 0.25, y: 0.69), .init(x: 0.06, y: 1),
                                .init(x: 0, y: 1)], gradient([.clear, highlight.opacity(0.82), .clear]))
                         facet([.init(x: 0.04, y: 1), .init(x: 0.46, y: 0), .init(x: 0.62, y: 0),
-                               .init(x: 0.19, y: 1)], gradient([.clear, shadow.opacity(0.37), shadow.opacity(0.54)]))
+                               .init(x: 0.19, y: 1)], gradient([shadow.opacity(0.20), shadow.opacity(0.37), shadow.opacity(0.54)]))
                         facet([.init(x: 0.32, y: 1), .init(x: 1, y: 0.25), .init(x: 1, y: 0.51),
                                .init(x: 0.56, y: 1)], gradient([.clear, highlight.opacity(0.17), highlight.opacity(0.44)]))
                     } else {
@@ -2541,11 +2542,11 @@ struct SpotSettingsView: View {
                         }
                         facet([.init(x: 0.29, y: 0), .init(x: 0.48, y: 0), .init(x: 1, y: 0.44),
                                .init(x: 1, y: 0.68)], diagonalGradient([shadow.opacity(0.65), shadow.opacity(0.20)]))
-                        facet([.init(x: 0.40, y: 0), .init(x: 0.56, y: 0), .init(x: 0.10, y: 1),
-                               .init(x: 0, y: 1), .init(x: 0, y: 0.68)],
-                              diagonalGradient([.clear, highlight.opacity(0.85), highlight.opacity(0.25)]))
+                        facet([.init(x: 0.37, y: 0), .init(x: 0.52, y: 0), .init(x: 0.06, y: 1),
+                               .init(x: 0, y: 1), .init(x: 0, y: 0.65)],
+                              diagonalGradient([.clear, highlight.opacity(0.68), highlight.opacity(0.22)]))
                         facet([.init(x: 0.39, y: 1), .init(x: 1, y: 0.47), .init(x: 1, y: 0.70),
-                               .init(x: 0.64, y: 1)], diagonalGradient([.clear, highlight.opacity(0.50)]))
+                               .init(x: 0.64, y: 1)], diagonalGradient([.clear, highlight.opacity(0.35)]))
                     }
                 }
                 .clipShape(shape)
@@ -2838,6 +2839,7 @@ struct SpotSettingsView: View {
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 7) {
                         Text("Aa").font(.system(size: 19, weight: .medium))
+                            .offset(y: 1)
                         Spacer(minLength: 0)
                         Text("~/")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
@@ -3559,11 +3561,11 @@ struct SpotSettingsView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.title).font(.system(size: 13)).foregroundStyle(settingsPrimaryLabelColor).lineLimit(1)
-                HStack(spacing: 7) {
+                HStack(spacing: 4) {
                     Text(host.address.absoluteString)
                         .foregroundStyle(settingsSecondaryLabelColor)
                         .lineLimit(1)
-                        .frame(maxWidth: 187, alignment: .leading)
+                        .frame(maxWidth: 183, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
                     if let failure {
                         Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -3573,7 +3575,6 @@ struct SpotSettingsView: View {
                     }
                 }
                 .font(.system(size: 11))
-                .offset(y: -0.5)
             }
             .offset(y: 0.5)
             Spacer(minLength: 5)

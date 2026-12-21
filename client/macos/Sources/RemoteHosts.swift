@@ -265,6 +265,13 @@ struct RemoteHostEditor: View {
             : Color(.sRGB, red: 140 / 255, green: 142 / 255, blue: 144 / 255)
     }
 
+    private var sheetDivider: some View {
+        Rectangle()
+            .fill(Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x25292e : 0xe5e6e7)))
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+
     var body: some View {
         if let join {
             PairingJoinView(helper: join.context.helper, state: join.context.state, connect: { endpoint, label in
@@ -283,9 +290,11 @@ struct RemoteHostEditor: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 20) {
                 Image(systemName: draft.icon.symbol).font(.system(size: 26))
+                    .offset(y: -1)
                     .frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 18, weight: .semibold))
+                    Text(draft.isNew ? "Add Remote Host" : "Edit Host").font(.system(size: 17.5, weight: .semibold))
+                        .offset(y: -1)
                         .accessibilityAddTraits(.isHeader)
                     Text("Spot connects to the address and saves it on this Mac.")
                         .font(.system(size: 13)).foregroundStyle(footnoteColor)
@@ -293,7 +302,7 @@ struct RemoteHostEditor: View {
             }
             .padding(.horizontal, 20)
             .frame(height: 63)
-            Divider()
+            sheetDivider
             VStack(alignment: .leading, spacing: 10) {
                 Text("Host Details").font(.system(size: 13, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
@@ -344,7 +353,7 @@ struct RemoteHostEditor: View {
             }
             .padding([.horizontal, .top], 20)
             .padding(.bottom, 16)
-            Divider()
+            sheetDivider.offset(y: 1)
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -413,13 +422,10 @@ struct RemoteHostEditor: View {
                             .inset(by: -3)
                             .strokeBorder(focus, lineWidth: 3)
                             .allowsHitTesting(false)
+                        let innerFocus = Color(nsColor: SettingsTheme.color(scheme == .dark ? 0x2a5696 : 0x75a4ec))
                         RoundedRectangle(cornerRadius: 5)
                             .inset(by: -1)
-                            .strokeBorder(border.opacity(0.75), lineWidth: 2)
-                            .allowsHitTesting(false)
-                        RoundedRectangle(cornerRadius: 5)
-                            .inset(by: -1)
-                            .strokeBorder(focus.opacity(0.72), lineWidth: 2)
+                            .strokeBorder(innerFocus, lineWidth: 1)
                             .allowsHitTesting(false)
                     } else {
                         RoundedRectangle(cornerRadius: 5)
