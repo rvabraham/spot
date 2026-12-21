@@ -1394,8 +1394,9 @@ struct SpotSettingsView: View {
         case .shortcuts:
             searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
             Text("Shortcuts you set here override the defaults. Search for a key, such as cmd+k, to see what it does.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.top, -16)
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+                .frame(minHeight: 28, alignment: .topLeading)
+                .padding(.horizontal, 10).padding(.top, -14).padding(.bottom, -2)
             let globalTitles = GlobalShortcutSettings.titles(matching: shortcutSearch)
             if !globalTitles.isEmpty {
                 section("Global") {
@@ -1410,7 +1411,8 @@ struct SpotSettingsView: View {
                                         Button("Record Shortcut") {}
                                             .buttonStyle(.plain)
                                             .frame(width: 160, height: 24)
-                                            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                                            .background(color(dark: (29, 33, 39), light: (229, 230, 230)),
+                                                        in: RoundedRectangle(cornerRadius: 5))
                                             .disabled(true)
                                             .accessibilityLabel("Record a shortcut for \(title)")
                                     }
@@ -1438,7 +1440,7 @@ struct SpotSettingsView: View {
                                     recordingShortcut = entry.binding
                                 }
                                     .buttonStyle(.plain)
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.system(size: 13, weight: .semibold))
                                     .frame(width: 160, height: 24)
                                     .background(color(dark: (63, 68, 74), light: (217, 217, 218)),
                                                 in: RoundedRectangle(cornerRadius: 5))
@@ -1872,8 +1874,8 @@ struct SpotSettingsView: View {
                 TextField(title, text: text).textFieldStyle(.plain)
             }
         }
-        .padding(.horizontal, 10).frame(height: 28)
-        .background(outlined ? color(dark: (30, 32, 35), light: (250, 251, 252)) : .primary.opacity(0.07),
+        .padding(.leading, 10).padding(.trailing, outlined ? 6 : 10).frame(height: 28)
+        .background(outlined ? color(dark: (30, 32, 35), light: (249, 250, 251)) : .primary.opacity(0.07),
                     in: Capsule())
         .overlay {
             if outlined {
@@ -1919,12 +1921,21 @@ struct SpotSettingsView: View {
         }
     }
 
-    private func percent(_ title: String, _ value: Binding<Double>, controlSize: ControlSize = .regular) -> some View {
+    private func percent(_ title: String, _ value: Binding<Double>, controlSize: ControlSize = .regular,
+                         showsTickMarks: Bool = true) -> some View {
         row(title) {
-            Slider(value: value, in: 0...1, step: 0.05) { Text(title) }
-                .labelsHidden().controlSize(controlSize).frame(width: 120)
+            Group {
+                if showsTickMarks {
+                    Slider(value: value, in: 0...1, step: 0.05) { Text(title) }
+                } else {
+                    Slider(value: Binding(get: { value.wrappedValue },
+                                          set: { value.wrappedValue = ($0 * 20).rounded() / 20 }),
+                           in: 0...1) { Text(title) }
+                }
+            }
+            .labelsHidden().controlSize(controlSize).frame(width: 120)
             Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
-                .foregroundStyle(.secondary).monospacedDigit().frame(width: 44, alignment: .trailing)
+                .foregroundStyle(.secondary).monospacedDigit().frame(width: 41, alignment: .trailing)
         }
     }
 
@@ -2233,14 +2244,14 @@ struct SpotSettingsView: View {
         section("Active Pane") { card { toggleRow("Highlight active pane edges", value: $activePaneBorder, controlSize: .mini) } }
         section("Inactive Panes") {
             card {
-                percent("Content opacity", $inactiveContent, controlSize: .small)
+                percent("Content opacity", $inactiveContent, controlSize: .small, showsTickMarks: false)
                 rule
-                percent("Surface opacity", $inactiveSurface, controlSize: .small)
+                percent("Surface opacity", $inactiveSurface, controlSize: .small, showsTickMarks: false)
             }
         }
         section("Splits & Focus") {
             card {
-                toggleRow("Autobalance splits", value: $autobalance)
+                toggleRow("Autobalance splits", value: $autobalance, controlSize: .mini)
                 rule
                 toggleRow("Focus follows mouse", value: $focusFollowsMouse)
             }
@@ -2263,7 +2274,7 @@ struct SpotSettingsView: View {
         .buttonStyle(.plain)
         .foregroundStyle(shortcut == nil ? .secondary : .primary)
         .frame(width: 160, height: 24)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+        .background(color(dark: (29, 33, 39), light: (229, 230, 230)), in: RoundedRectangle(cornerRadius: 5))
         .accessibilityLabel(shortcut == nil ? "Record a shortcut for Toggle Quick Terminal" : "Change the shortcut for Toggle Quick Terminal")
         .contextMenu {
             if shortcut != nil {
@@ -2305,7 +2316,7 @@ struct SpotSettingsView: View {
             card {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], borderless: true)
                 rule
-                row("Pane style") {
+                row("Pane style", minHeight: 40) {
                     Picker("Pane style", selection: $quickDensity) {
                         Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("")
                         Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
@@ -2533,7 +2544,8 @@ struct SpotSettingsView: View {
 
     private var rule: some View { Rectangle().fill(.primary.opacity(0.12)).frame(height: 1) }
 
-    private func row<Content: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+    private func row<Content: View>(_ title: String, subtitle: String? = nil, minHeight: CGFloat? = nil,
+                                    @ViewBuilder content: () -> Content) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -2545,7 +2557,7 @@ struct SpotSettingsView: View {
             content()
         }
         .font(.system(size: 13))
-        .frame(minHeight: subtitle == nil ? 38 : 45)
+        .frame(minHeight: minHeight ?? (subtitle == nil ? 38 : 45))
     }
 
     private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
