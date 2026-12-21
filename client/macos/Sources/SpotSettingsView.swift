@@ -481,6 +481,8 @@ enum WorkspacePreference {
     static let tintsPanesWithProgramBackground = "Workspace.tintsPanesWithProgramBackground"
     static let cursorShader = "Workspace.cursorShader"
     static let cursorThickness = "Workspace.cursorThickness"
+    static let roundCursor = "Workspace.roundCursor"
+    static let smoothCursorMovement = "Workspace.smoothCursorMovement"
     static let smoothTerminalResizing = "Workspace.smoothTerminalResizing"
     static let smoothTerminalScrolling = "Workspace.smoothTerminalScrolling"
     static let terminalCopyOnSelection = "Workspace.terminalCopyOnSelection"
@@ -708,6 +710,9 @@ struct SpotSettingsView: View {
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
     @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
     @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
+    @AppStorage(WorkspacePreference.roundCursor) private var roundCursor = false
+    @AppStorage(WorkspacePreference.smoothCursorMovement) private var smoothCursorMovement = false
+    @State private var cursorPreviewColumn = 0
     @AppStorage(TerminalOptionKey.preferenceKey) private var terminalOptionKey = TerminalOptionKey.automatic
     @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothTerminalResizing = true
     @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothTerminalScrolling = false
@@ -1772,6 +1777,10 @@ struct SpotSettingsView: View {
                             .labelsHidden().frame(width: 160)
                     }
                     rule
+                    toggleRow("Rounded corners", value: $roundCursor)
+                    rule
+                    toggleRow("Smooth movement", value: $smoothCursorMovement)
+                    rule
                     toggleRow("Force style", value: $forceCursorShape,
                               subtitle: "Ignore program requests to change cursor shape.")
                     rule
@@ -1873,7 +1882,7 @@ struct SpotSettingsView: View {
                         .font(.system(.body, design: .monospaced))
                         .frame(minHeight: 48)
                         .accessibilityLabel("Startup command")
-                    Text("Executable and arguments. Use quotes to group arguments. Applies to new terminals on this Mac. Remote hosts use their own default shell. New tabs and splits use the source terminal’s working directory when available. Otherwise, they use the server’s default directory.")
+                    Text("Executable and arguments. Use quotes to group arguments. Applies to new terminals on this Mac. Remote hosts use their own default shell.")
                         .font(.caption).foregroundStyle(.secondary)
                     if ShellStartupCommand.arguments(shellStartupCommand) == nil {
                         Text("Enter a valid executable and arguments. Until then, new terminals use the default shell.")
@@ -2773,21 +2782,34 @@ struct SpotSettingsView: View {
     }
 
     private var cursorPreview: some View {
-        HStack(spacing: 1) {
-            Text("~/spot ❯").padding(.trailing, 5)
-            Rectangle()
+        let prompt = "~/spot ❯"
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let promptWidth = (prompt as NSString).size(withAttributes: [.font: font]).width + 14
+        let cellWidth = (" " as NSString).size(withAttributes: [.font: font]).width
+        return HStack(spacing: 1) {
+            Text(prompt).padding(.trailing, 5)
+            RoundedRectangle(cornerRadius: roundCursor ? 2 : 0)
                 .fill(Color.accentColor)
                 .frame(width: cursorShape == .bar ? 2 * cursorThickness : 8,
                        height: cursorShape == .underline ? 2 * cursorThickness : 14)
+                .offset(x: CGFloat(cursorPreviewColumn) * cellWidth)
         }
         .font(.system(size: fontSize, design: .monospaced))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8)
         .frame(height: 30)
         .background(sidebarColor, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .onTapGesture { location in
+            let column = max(0, Int((location.x - promptWidth - cellWidth) / cellWidth))
+            withAnimation(smoothCursorMovement && !reduceMotion ? .easeOut(duration: 0.1) : nil) {
+                cursorPreviewColumn = column
+            }
+        }
         .padding(.top, 5)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Cursor preview: the selected cursor at a terminal prompt")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Cursor preview: the selected cursor at a terminal prompt. Click its input line to move the cursor.")
+        .padding(.horizontal, -4)
     }
 
     private func terminalSettingsFootnote(_ text: String) -> some View {

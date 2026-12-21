@@ -70,6 +70,7 @@ final class TerminalMetalRenderer {
     private var liveScene: MTLTexture?
     private var previousScene: (texture: MTLTexture, started: CFTimeInterval)?
     private var comet = CursorComet()
+    private var cursorGlide = CursorGlide()
     private var atlas: (fontSize: CGFloat, cellSize: CGSize, options: TerminalFontOptions, value: TerminalGlyphAtlas)?
 
     init(device: MTLDevice, pixelFormat: MTLPixelFormat = .rgba8Unorm) throws {
@@ -126,6 +127,7 @@ final class TerminalMetalRenderer {
                  transparentBackground: Bool = false,
                  extendCellBackgroundsIntoPadding: Bool = false,
                  smoothResizing: Bool = true, cursorThickness: Double = 1,
+                 cursorRadius: Float = 0, smoothCursorMovement: Bool = false,
                  selectionRadius: Float = 0, copyPulse: Float = 0,
                  focused: Bool, blinkVisible: Bool, cometEnabled: Bool, fontOptions: TerminalFontOptions = .init(),
                  colorOptions: TerminalColorOptions = .init(),
@@ -145,6 +147,7 @@ final class TerminalMetalRenderer {
             if smoothResizing, let liveScene { previousScene = (liveScene, now) }
             liveScene = next
             comet = CursorComet()
+            cursorGlide = CursorGlide()
         }
         guard let scene = liveScene else { throw SpotError.message("Missing live terminal scene") }
         let position = cometEnabled && focused ? surface?.cursor.map {
@@ -157,7 +160,8 @@ final class TerminalMetalRenderer {
                                  focused: focused, blinkVisible: blinkVisible, cursorComet: segments, fontOptions: fontOptions,
                                  clearColor: clear, extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
                                  cursorThickness: cursorThickness, selectionRadius: selectionRadius,
-                                 copyPulse: copyPulse, colorOptions: colorOptions)
+                                 copyPulse: copyPulse, cursorRadius: cursorRadius,
+                                 cursorGlideTime: smoothCursorMovement ? now : nil, colorOptions: colorOptions)
         let previousWeight: Float
         if let previousScene {
             previousWeight = Float(max(0, 1 - (now - previousScene.started) / 0.12))
@@ -181,7 +185,7 @@ final class TerminalMetalRenderer {
             }
         }
         command.commit()
-        return previousWeight > 0 || !segments.isEmpty
+        return previousWeight > 0 || !segments.isEmpty || cursorGlide.isMoving
     }
 
     private func encode(surface: TerminalSurface?, target: MTLTexture, cellSize: CGSize, fontSize: CGFloat,
@@ -191,6 +195,7 @@ final class TerminalMetalRenderer {
                         clearColor: SIMD4<Float>? = nil, extendCellBackgroundsIntoPadding: Bool = false,
                         cursorThickness: Double = 1,
                         selectionRadius: Float = 0, copyPulse: Float = 0,
+                        cursorRadius: Float = 0, cursorGlideTime: CFTimeInterval? = nil,
                         colorOptions: TerminalColorOptions) throws -> MTLCommandBuffer {
         guard let command = queue.makeCommandBuffer() else {
             throw SpotError.message("Could not allocate a terminal Metal command buffer")
@@ -279,9 +284,12 @@ final class TerminalMetalRenderer {
                 cells.append(CellBackground(bounds: SIMD4(rect.x, rect.y + floor(rect.w / 2), rect.z, 1), color: color))
             }
         }
-        let cursor = surface?.cursor.flatMap { cursor in
+        let actualCursor = surface?.cursor
+        let cursor = actualCursor.flatMap { cursor in
             focused && cursor.blinking && !blinkVisible ? nil : cursor
         }
+        let cursorPosition = actualCursor.map { CGPoint(x: Int($0.viewport_x), y: Int($0.viewport_y)) }
+        let glidePosition = cursorGlide.update(focused ? cursorPosition : nil, at: cursorGlideTime)
         if TerminalRenderDiagnostics.enabled {
             let rows = Dictionary(grouping: glyphCells, by: \.row)
             let probe = rows.first { $0.value.map(\.string).joined().contains(TerminalRenderDiagnostics.probe) }
@@ -289,7 +297,11 @@ final class TerminalMetalRenderer {
         }
         let cursorStyle = focused ? cursor?.visual_style : GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW
         if let cursor {
-            let rect = bounds(Int(cursor.viewport_x), Int(cursor.viewport_y))
+            var rect = bounds(Int(cursor.viewport_x), Int(cursor.viewport_y))
+            if let glidePosition {
+                rect.x = Float(origin.x + glidePosition.x * cellSize.width)
+                rect.y = Float(origin.y + glidePosition.y * cellSize.height)
+            }
             let color = Self.components(surface?.cursorColor ?? .systemBlue)
             let blue = Self.components(.systemBlue)
             for segment in cursorComet {
@@ -300,7 +312,7 @@ final class TerminalMetalRenderer {
                 let tint = clear + (blue - clear) * segment.strength
                 cells.append(CellBackground(bounds: SIMD4(x, y, width, height), color: tint))
             }
-            func append(_ rect: SIMD4<Float>) { cells.append(CellBackground(bounds: rect, color: color)) }
+            func append(_ rect: SIMD4<Float>) { cells.append(CellBackground(bounds: rect, color: color, radius: cursorRadius)) }
             let thickness = min(4, max(0.5, Float(cursorThickness))) * 2
             switch cursorStyle {
             case GHOSTTY_CURSOR_STYLE_BLOCK: append(rect)
@@ -536,6 +548,40 @@ final class TerminalMetalRenderer {
             return float4(color.rgb, color.a * atlas.read(uint2(in.atlas)).r);
         }
         """
+}
+
+struct CursorGlide {
+    private var source: CGPoint?
+    private var target: CGPoint?
+    private var started: TimeInterval = 0
+    var isMoving: Bool { source != nil }
+
+    mutating func update(_ destination: CGPoint?, at time: TimeInterval?) -> CGPoint? {
+        guard let destination, let time else {
+            source = nil
+            target = nil
+            return destination
+        }
+        let current = position(at: time)
+        if destination != target {
+            source = current
+            target = destination
+            started = time
+        }
+        return position(at: time)
+    }
+
+    private mutating func position(at time: TimeInterval) -> CGPoint? {
+        guard let source, let target else { return target }
+        let fraction = min(1, max(0, (time - started) / 0.10))
+        if fraction == 1 {
+            self.source = nil
+            return target
+        }
+        let progress = 1 - pow(1 - fraction, 3)
+        return CGPoint(x: source.x + (target.x - source.x) * progress,
+                       y: source.y + (target.y - source.y) * progress)
+    }
 }
 
 struct CursorComet {

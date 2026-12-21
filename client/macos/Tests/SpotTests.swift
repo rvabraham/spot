@@ -2336,6 +2336,14 @@ final class SpotTests: HelperOwningTestCase {
         let previous = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.removeObject(forKey: key)
         defer { UserDefaults.standard.set(previous, forKey: key) }
+        let folderKey = WorkspacePreference.defaultTerminalFolder
+        let previousFolder = UserDefaults.standard.object(forKey: folderKey)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer {
+            UserDefaults.standard.set(previousFolder, forKey: folderKey)
+            try? FileManager.default.removeItem(at: folder)
+        }
         let primary = Workspace(bundle: try appBundle())
         defer { primary.shutdown() }
         func waitFor(_ predicate: () -> Bool) {
@@ -2363,6 +2371,7 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { primary.tab?.panes.count == 2 && showsStartup(primary.activePane) }
 
         let quickTerminal = QuickTerminal()
+        UserDefaults.standard.set(folder.path, forKey: folderKey)
         var quick: Workspace?
         quickTerminal.toggle(primary: primary) { quick = $0 }
         defer {
@@ -2370,6 +2379,13 @@ final class SpotTests: HelperOwningTestCase {
             quick?.shutdown()
         }
         waitFor { showsStartup(quick?.activePane) }
+        let quickPane = try XCTUnwrap(quick?.activePane)
+        quick?.terminal("write", pane: quickPane.id, args: ["data": "printf 'FOLDER_%s\\n' \"${PWD##*/}\"\r"])
+        waitFor {
+            var output = ""
+            quickPane.surface?.forEachCell { _, _, text, _, _, _, _ in output += text }
+            return output.contains("FOLDER_" + folder.lastPathComponent)
+        }
     }
 
     func testNewTabAndSplitInheritTheSourceWorkingDirectory() throws {
@@ -3953,6 +3969,19 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertNotEqual(pixel(18, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(20, 2), [0, 0, 0, 255])
         XCTAssertEqual(pixel(2, 10), [0, 0, 0, 255])
+
+        var glide = CursorGlide()
+        let destination = CGPoint(x: 2, y: 3)
+        XCTAssertEqual(glide.update(.zero, at: 1), .zero)
+        XCTAssertEqual(glide.update(destination, at: 1.01), .zero)
+        XCTAssertTrue(glide.isMoving)
+        let halfway = try XCTUnwrap(glide.update(destination, at: 1.06))
+        XCTAssertGreaterThan(halfway.x, 0)
+        XCTAssertLessThan(halfway.x, destination.x)
+        XCTAssertEqual(glide.update(destination, at: 1.12), destination)
+        XCTAssertFalse(glide.isMoving)
+        XCTAssertEqual(glide.update(.zero, at: nil), .zero)
+        XCTAssertFalse(glide.isMoving)
 
         var comet = CursorComet()
         XCTAssertTrue(comet.update(.zero, at: 1).isEmpty)

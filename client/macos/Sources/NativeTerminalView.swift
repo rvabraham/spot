@@ -75,6 +75,8 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(TerminalOptionKey.preferenceKey) private var optionKey = TerminalOptionKey.automatic
     @AppStorage(TerminalCursorBlinkSpeed.preferenceKey) private var cursorBlinkSpeed = TerminalCursorBlinkSpeed.normal
     @AppStorage(WorkspacePreference.cursorThickness) private var cursorThickness = 1.0
+    @AppStorage(WorkspacePreference.roundCursor) private var roundCursor = false
+    @AppStorage(WorkspacePreference.smoothCursorMovement) private var smoothCursorMovement = false
     @AppStorage(WorkspacePreference.smoothTerminalResizing) private var smoothResizing = true
     @AppStorage(WorkspacePreference.smoothTerminalScrolling) private var smoothScrolling = false
     @AppStorage(WorkspacePreference.terminalCopyOnSelection) private var copyOnSelection = false
@@ -111,6 +113,8 @@ struct NativeTerminalView: NSViewRepresentable {
         view.optionKey = optionKey
         view.cursorBlinkSpeed = cursorBlinkSpeed
         view.cursorThickness = cursorThickness
+        view.roundCursor = roundCursor
+        view.smoothCursorMovement = smoothCursorMovement && !reduceMotion
         view.smoothResizing = smoothResizing && !reduceMotion
         view.smoothScrolling = smoothScrolling && !workspace.showFind
         view.copyOnSelection = copyOnSelection
@@ -198,6 +202,8 @@ final class PlatformRenderView: NSView {
         didSet { if cursorBlinkSpeed != oldValue { resetCursorBlink() } }
     }
     var cursorThickness = 1.0
+    var roundCursor = false
+    var smoothCursorMovement = false
     var smoothResizing = true
     var smoothScrolling = false {
         didSet { if oldValue != smoothScrolling { scrollRemainder = 0 } }
@@ -407,6 +413,8 @@ final class PlatformRenderView: NSView {
                                                 transparentBackground: showsBackdrop && programBackground == nil,
                                                 extendCellBackgroundsIntoPadding: extendCellBackgroundsIntoPadding,
                                                 smoothResizing: smoothResizing, cursorThickness: cursorThickness,
+                                                cursorRadius: roundCursor ? Float(2 * scale) : 0,
+                                                smoothCursorMovement: smoothCursorMovement,
                                                 selectionRadius: roundSelection ? Float(3 * scale) : 0, copyPulse: copyPulse,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions, colorOptions: colors,
