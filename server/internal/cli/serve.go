@@ -53,6 +53,11 @@ func newServerRunCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if runtime.GOOS == "darwin" && opts.stateDir == "" && stateDir != "" {
+			if err := os.MkdirAll(stateDir, 0700); err != nil {
+				return err
+			}
+		}
 		if opts.listeners.tailscale && opts.listeners.tailscaleKey != "" {
 			key, err := readTailscaleAuthKey(cmd.InOrStdin(), opts.listeners.tailscaleKey)
 			if err != nil {
@@ -83,12 +88,20 @@ func (opts serverRunOptions) lifecycleConfig() (socket, stateDir string, err err
 	if err := validateServerPlatform(runtime.GOOS); err != nil {
 		return "", "", err
 	}
-	socket, ok := strings.CutPrefix(opts.listen, "unix://")
+	listen := opts.listen
+	if runtime.GOOS == "darwin" {
+		listen = (&endpoint{server: listen}).serverEndpoint()
+	}
+	socket, ok := strings.CutPrefix(listen, "unix://")
 	if !ok || !filepath.IsAbs(socket) {
 		return "", "", errors.New("server run requires an explicit --listen unix:// socket")
 	}
 	if !opts.restore {
 		return socket, "", nil
+	}
+	if runtime.GOOS == "darwin" && opts.stateDir == "" {
+		stateDir, err := serverStateRoot("")
+		return socket, stateDir, err
 	}
 	if !filepath.IsAbs(opts.stateDir) {
 		return "", "", errors.New("server run: --restore requires an explicit absolute --state-dir")

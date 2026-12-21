@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/blocks/filesystem"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newCpCommand() *cobra.Command {
@@ -165,7 +165,7 @@ func (t *cpTransfer) download(ctx context.Context, src, dst string, recursive bo
 }
 
 func (t *endpoint) openCopyTransport(ctx context.Context) (*control.ControlClient, func(context.Context, string) (*control.BytesClient, error), error) {
-	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok {
+	if socket, ok := strings.CutPrefix(t.serverEndpoint(), "unix://"); ok {
 		if !filepath.IsAbs(socket) {
 			return nil, nil, errors.New("an absolute Unix socket path is required")
 		}

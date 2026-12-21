@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -86,21 +87,30 @@ func writeUnappliedEnvWarning(out io.Writer, env []string) error {
 	return err
 }
 
-// ? The fixture does not delegate to service managers or discover a default socket.
 func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) error {
+	defaultState := runtime.GOOS == "darwin" && opts.stateDir == ""
+	if defaultState {
+		var err error
+		opts.stateDir, err = serverStateRoot("")
+		if err != nil {
+			return err
+		}
+	}
 	if err := opts.validate(); err != nil {
 		return err
 	}
 	if err := t.refuseHostLabel(); err != nil {
 		return err
 	}
-	address := t.server
-	if address == "" {
-		address = os.Getenv("SPOT_SERVER")
-	}
+	address := t.serverEndpoint()
 	socket, ok := strings.CutPrefix(address, "unix://")
 	if !ok || !filepath.IsAbs(socket) {
 		return errors.New("server start requires an explicit local unix:// socket")
+	}
+	if defaultState {
+		if err := os.MkdirAll(opts.stateDir, 0700); err != nil {
+			return err
+		}
 	}
 	for _, path := range []string{filepath.Dir(socket), opts.stateDir} {
 		if err := requirePrivateDirectory(path); err != nil {
@@ -116,20 +126,19 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 		if !missingServerSocket(err) {
 			return err
 		}
-		child, err := launchFixtureServer(socket, opts, cmd.InOrStdin())
+		child, err := launchServer(ctx, socket, opts, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
-		done := make(chan error, 1)
-		go func() { done <- child.Wait() }()
 		tick := time.NewTicker(20 * time.Millisecond)
 		defer tick.Stop()
+		defer child.cleanup()
 		for {
 			select {
-			case err = <-done:
+			case err = <-child.done:
 				return fmt.Errorf("starting the server: process exited: %v; see %s", err, shellQuote(serverLogPath(opts.stateDir, socket)))
 			case <-ctx.Done():
-				_ = child.Process.Kill()
+				child.stop()
 				return fmt.Errorf("starting the server: %w", ctx.Err())
 			case <-tick.C:
 				raw, err = readStatus()
@@ -138,8 +147,8 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 				}
 			}
 			var report statusReport
-			if err = json.Unmarshal(raw, &report); err != nil || report.PID != child.Process.Pid {
-				_ = child.Process.Kill()
+			if err = json.Unmarshal(raw, &report); err != nil || !child.matchesPID(report.PID) {
+				child.stop()
 				return errors.New("starting the server: unexpected server PID")
 			}
 			started = true
@@ -171,7 +180,14 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	return err
 }
 
-func launchFixtureServer(socket string, opts serverStartOptions, stdin io.Reader) (*exec.Cmd, error) {
+type startedServer struct {
+	done       <-chan error
+	matchesPID func(int) bool
+	stop       func()
+	cleanup    func()
+}
+
+func serverCommand(socket string, opts serverStartOptions) (*exec.Cmd, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -190,17 +206,6 @@ func launchFixtureServer(socket string, opts serverStartOptions, stdin io.Reader
 	args = opts.listeners.appendArgs(args)
 	args = append(args, "--log-max-size", opts.logMax.String())
 	child := exec.Command(exe, args...)
-	if opts.listeners.tailscale && opts.listeners.tailscaleKey == "-" {
-		key, err := readTailscaleAuthKey(stdin, "-")
-		if err != nil {
-			return nil, err
-		}
-		child.Stdin = strings.NewReader(key)
-	}
-	if err := detachFixtureServer(child); err != nil {
-		return nil, err
-	}
-	child.Env = os.Environ()
 	if opts.config != "" {
 		child.Args = append(child.Args, "--config", opts.config)
 	}
@@ -215,21 +220,46 @@ func launchFixtureServer(socket string, opts serverStartOptions, stdin io.Reader
 		}
 		child.Env = append(child.Env, name+"="+value)
 	}
-	logPath := serverLogPath(opts.stateDir, socket)
+	return child, nil
+}
+
+func prepareServerLog(logPath string) (*os.File, error) {
 	if err := os.Mkdir(filepath.Dir(logPath), 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, err
 	}
 	if err := requirePrivateDirectory(filepath.Dir(logPath)); err != nil {
 		return nil, err
 	}
-	log, err := openDetachedServerLog(logPath)
+	return openDetachedServerLog(logPath)
+}
+
+func launchDetachedServer(socket string, opts serverStartOptions, stdin io.Reader) (startedServer, error) {
+	child, err := serverCommand(socket, opts)
 	if err != nil {
-		return nil, err
+		return startedServer{}, err
+	}
+	child.Env = append(os.Environ(), child.Env...)
+	if opts.listeners.tailscale && opts.listeners.tailscaleKey == "-" {
+		key, err := readTailscaleAuthKey(stdin, "-")
+		if err != nil {
+			return startedServer{}, err
+		}
+		child.Stdin = strings.NewReader(key)
+	}
+	if err := detachFixtureServer(child); err != nil {
+		return startedServer{}, err
+	}
+	log, err := prepareServerLog(serverLogPath(opts.stateDir, socket))
+	if err != nil {
+		return startedServer{}, err
 	}
 	defer log.Close()
 	child.Stdout, child.Stderr = log, log
 	if err := child.Start(); err != nil {
-		return nil, err
+		return startedServer{}, err
 	}
-	return child, nil
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	return startedServer{done, func(pid int) bool { return pid == child.Process.Pid },
+		func() { _ = child.Process.Kill() }, func() {}}, nil
 }

@@ -50,6 +50,9 @@ func (t *endpoint) callAPIMethod(cmd *cobra.Command, session, method string, pay
 }
 
 func (t *endpoint) invokeAPI(ctx context.Context, session, method string, payload json.RawMessage) (json.RawMessage, error) {
+	target := *t
+	target.server = t.serverEndpoint()
+	t = &target
 	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
 		client, err := t.openHostControl(ctx)
 		if err != nil {
@@ -88,6 +91,9 @@ func (t *endpoint) connect(ctx context.Context) (*control.ControlClient, error) 
 }
 
 func (t *endpoint) openControl(ctx context.Context) (*control.ControlClient, error) {
+	target := *t
+	target.server = t.serverEndpoint()
+	t = &target
 	if t.isHostLabel() || strings.HasPrefix(t.server, "pair://") {
 		return t.openHostControl(ctx)
 	}

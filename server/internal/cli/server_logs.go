@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -35,15 +36,17 @@ func (t *endpoint) newServerLogsCommand() *cobra.Command {
 	return cmd
 }
 
-// ? The fixture only resolves the log for an explicit Unix endpoint and state directory.
 func (t *endpoint) serverLogs(ctx context.Context, out io.Writer, stateDir string, lines int, follow bool) error {
-	endpoint := t.server
-	if endpoint == "" {
-		endpoint = os.Getenv("SPOT_SERVER")
-	}
-	socket, ok := strings.CutPrefix(endpoint, "unix://")
+	socket, ok := strings.CutPrefix(t.serverEndpoint(), "unix://")
 	if !ok || !filepath.IsAbs(socket) {
 		return errors.New("server logs requires an explicit local unix:// socket")
+	}
+	if stateDir == "" && runtime.GOOS == "darwin" {
+		var err error
+		stateDir, err = serverStateRoot("")
+		if err != nil {
+			return err
+		}
 	}
 	if !filepath.IsAbs(stateDir) {
 		return errors.New("server logs requires an explicit absolute --state-dir")

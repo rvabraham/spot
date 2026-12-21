@@ -7,8 +7,8 @@ import (
 	"io"
 	"runtime"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/internal/install"
+	"github.com/spf13/cobra"
 )
 
 type serverInstallOptions struct {
@@ -50,7 +50,7 @@ func (t *endpoint) serverInstall(cmd *cobra.Command, operands []string, opts ser
 		if err := remoteOnlyFlag(cmd, "label", "channel", "package"); err != nil {
 			return err
 		}
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		return localInstallUnsupported()
 	}
 	if opts.user || cmd.Flags().Changed("label") {
 		// ? The remote installer does not expose service-lifetime or host-registration controls.
@@ -75,9 +75,16 @@ func remoteOnlyFlag(cmd *cobra.Command, flags ...string) error {
 
 func (t *endpoint) serverUninstall(cmd *cobra.Command, operands []string, opts serverInstallOptions) error {
 	if len(operands) == 0 {
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		return localInstallUnsupported()
 	}
 	return t.serverUninstallSSH(cmd, operands[0], opts)
+}
+
+func localInstallUnsupported() error {
+	if runtime.GOOS == "darwin" {
+		return errors.New(`Run "spot server start" for a server that runs until the machine restarts. spot server install, which starts one at boot, is not supported on macOS yet`)
+	}
+	return &install.UnsupportedError{OS: runtime.GOOS}
 }
 
 func writeServerInstallJSON(out io.Writer, result any) error {

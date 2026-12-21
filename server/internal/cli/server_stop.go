@@ -8,13 +8,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/server/persist"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newServerStopCommand() *cobra.Command {
@@ -30,11 +31,7 @@ func (t *endpoint) newServerStopCommand() *cobra.Command {
 }
 
 func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir string) error {
-	endpoint := t.server
-	if endpoint == "" {
-		endpoint = os.Getenv("SPOT_SERVER")
-	}
-	socket, ok := strings.CutPrefix(endpoint, "unix://")
+	socket, ok := strings.CutPrefix(t.serverEndpoint(), "unix://")
 	if !ok || !filepath.IsAbs(socket) {
 		return errors.New("server stop requires an explicit local unix:// socket")
 	}
@@ -56,7 +53,10 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, socket, stateDir, err == nil))
 	}
 	if err == nil {
-		return withExitStatus(1, waitServerStopped(ctx, socket))
+		if err = waitServerStopped(ctx, socket); err == nil {
+			err = unloadServerJob(ctx, socket)
+		}
+		return withExitStatus(1, err)
 	}
 	if err := serverStopError(err); err != nil {
 		cmd.PrintErrln("Error:", err)
@@ -86,7 +86,9 @@ func missingServerSocket(err error) bool {
 }
 
 func (t *endpoint) serverStateDir(dir string) (string, error) {
-	// ? The fixture has no default state root; it requires explicit opt-in.
+	if dir == "" && runtime.GOOS == "darwin" {
+		return serverStateRoot("")
+	}
 	if !filepath.IsAbs(dir) {
 		return "", errors.New("server stop: --discard requires an explicit absolute --state-dir")
 	}

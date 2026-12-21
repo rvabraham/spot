@@ -54,7 +54,7 @@ func (t *endpoint) serverStatus(cmd *cobra.Command, asJSON bool) error {
 	if err := json.Unmarshal(raw, &report); err != nil {
 		return err
 	}
-	return renderServerStatus(cmd.OutOrStdout(), t.server, report)
+	return renderServerStatus(cmd.OutOrStdout(), t.serverEndpoint(), report)
 }
 
 func (t *endpoint) readServerStatus(cmd *cobra.Command) (json.RawMessage, error) {

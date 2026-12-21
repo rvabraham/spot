@@ -3,11 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
-	control "github.com/rvabraham/spot/server/internal/server/http"
 )
 
 type blockSelection struct{ session, window, block string }
@@ -29,17 +26,7 @@ func (s blockSelection) terminalCall(t *endpoint, cmd *cobra.Command) (func(stri
 		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
-	var client *control.ControlClient
-	if socket, ok := strings.CutPrefix(t.server, "unix://"); ok && filepath.IsAbs(socket) {
-		client, err = control.OpenUnixControl(ctx, socket)
-	} else {
-		url, urlErr := t.url("/api/control")
-		if urlErr != nil {
-			cancel()
-			return nil, nil, urlErr
-		}
-		client, err = control.OpenControl(ctx, url.String(), nil)
-	}
+	client, err := t.openControl(ctx)
 	if err != nil {
 		cancel()
 		return nil, nil, err

@@ -8,8 +8,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/spf13/cobra"
 	control "github.com/rvabraham/spot/server/internal/server/http"
+	"github.com/spf13/cobra"
 )
 
 func (t *endpoint) newWaitCommand() *cobra.Command {
@@ -46,12 +46,8 @@ func (t *endpoint) runWait(ctx context.Context, query string, scope scopeOptions
 	if err := checkTarget(query); err != nil {
 		return nil, 0, err
 	}
-	url, err := t.url("/api/control")
-	if err != nil {
-		return nil, 0, err
-	}
 	open, cancel := context.WithTimeout(ctx, t.timeout)
-	client, err := control.OpenControl(open, url.String(), nil)
+	client, err := t.openControl(open)
 	cancel()
 	if err != nil {
 		return nil, 0, err

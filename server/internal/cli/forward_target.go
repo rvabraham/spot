@@ -126,7 +126,7 @@ func serverForwardHost(bind netip.Addr, t *endpoint) string {
 	if u, err := t.url("/api/control"); err == nil {
 		return u.Hostname()
 	}
-	if strings.HasPrefix(t.server, "unix://") {
+	if strings.HasPrefix(t.serverEndpoint(), "unix://") {
 		return "localhost"
 	}
 	return bind.String()

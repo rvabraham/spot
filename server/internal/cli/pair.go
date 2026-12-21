@@ -85,9 +85,7 @@ func validatePairArgs(cmd *cobra.Command, args []string) error {
 
 func (t *endpoint) pairEndpoint() endpoint {
 	local := *t
-	if local.server == "" {
-		local.server = os.Getenv("SPOT_SERVER")
-	}
+	local.server = t.serverEndpoint()
 	if local.server == "" {
 		if root, err := serverStateRoot(""); err == nil {
 			local.server = "unix://" + filepath.Join(root, "run", "server.sock")
