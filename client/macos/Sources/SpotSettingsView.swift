@@ -237,6 +237,48 @@ private struct SettingsPopUpPicker: NSViewRepresentable {
     }
 }
 
+struct SettingsPaneStylePicker: NSViewRepresentable {
+    let title: String
+    let comfortableValue: String
+    @Binding var selection: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: ["Comfortable", "Compact"], trackingMode: .selectOne,
+                                         target: context.coordinator, action: #selector(Coordinator.select(_:)))
+        control.controlSize = .large
+        control.segmentStyle = .rounded
+        control.setWidth(116, forSegment: 0)
+        control.setWidth(95, forSegment: 1)
+        control.setImage(NSImage(systemSymbolName: "rectangle.grid.2x2", accessibilityDescription: nil), forSegment: 0)
+        control.setImage(NSImage(systemSymbolName: "rectangle.split.2x2", accessibilityDescription: nil), forSegment: 1)
+        control.setAccessibilityLabel(title)
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.picker = self
+        control.selectedSegment = selection == "compact" ? 1 : 0
+        control.isEnabled = isEnabled
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(picker: self) }
+
+    final class Coordinator: NSObject {
+        var picker: SettingsPaneStylePicker
+
+        init(picker: SettingsPaneStylePicker) { self.picker = picker }
+
+        @objc func select(_ control: NSSegmentedControl) {
+            switch control.selectedSegment {
+            case 0: picker.selection = picker.comfortableValue
+            case 1: picker.selection = "compact"
+            default: break
+            }
+        }
+    }
+}
+
 private struct SettingsWindowTitle: NSViewRepresentable {
     let destination: SettingsDestination
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1334,9 +1376,8 @@ struct SpotSettingsView: View {
             section("Panes") {
                 card {
                     row("Pane style", minHeight: 44) {
-                        settingsSegments("Pane style", selection: $paneDensity, options: [("comfortable", 116), ("compact", 95)]) {
-                            Label($0.capitalized, systemImage: $0 == "compact" ? "rectangle.split.2x2" : "rectangle.grid.2x2")
-                        }
+                        SettingsPaneStylePicker(title: "Pane style", comfortableValue: "comfortable", selection: $paneDensity)
+                            .fixedSize()
                     }
                     rule
                     menu("Pane header behavior", Binding(
@@ -2568,14 +2609,8 @@ struct SpotSettingsView: View {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")], roundIndicator: true)
                 rule
                 row("Pane style") {
-                    settingsSegments("Quick terminal pane style", selection: $quickDensity,
-                                     options: [("", 116), ("compact", 95)]) {
-                        if $0 == "compact" {
-                            Label("Compact", systemImage: "rectangle.split.2x2")
-                        } else {
-                            Label("Comfortable", systemImage: "rectangle.grid.2x2")
-                        }
-                    }
+                    SettingsPaneStylePicker(title: "Quick terminal pane style", comfortableValue: "", selection: $quickDensity)
+                    .fixedSize()
                     .disabled(quickStyle != "custom")
                 }
                 rule
