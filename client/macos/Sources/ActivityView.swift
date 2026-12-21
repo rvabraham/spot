@@ -85,13 +85,14 @@ struct TerminalActivity: Identifiable {
 
     private var workingLabel: String { message.flatMap { $0.isEmpty ? nil : $0 } ?? title }
 
-    init?(_ record: ControlConnection.Object, session: String, block: String) {
+    init?(_ record: ControlConnection.Object, session: String, block: String, paneLabel: String? = nil) {
         guard let state = record["state"] as? String else { return nil }
         self.session = session
         self.block = block
         self.state = state
         recordID = record["id"] as? String ?? ""
-        title = record["title"] as? String ?? record["effective_app"] as? String ?? record["app"] as? String ?? "Terminal"
+        let fallback = paneLabel.flatMap { $0.isEmpty ? nil : $0 } ?? "Terminal"
+        title = record["title"] as? String ?? record["effective_app"] as? String ?? record["app"] as? String ?? fallback
         message = record["msg"] as? String
         progress = record["progress"] as? Int
     }

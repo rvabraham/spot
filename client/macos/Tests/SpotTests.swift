@@ -2701,13 +2701,19 @@ final class SpotTests: XCTestCase {
         workspace.split(.right)
         waitFor { workspace.tab?.panes.count == 2 }
         let pane = try XCTUnwrap(workspace.activePane?.id)
+        XCTAssertTrue(workspace.perform("pane.rename"))
+        workspace.rename?.label = "Reporting Pane"
+        workspace.submitRename()
+        waitFor { workspace.activePane?.title == "Reporting Pane" }
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working:title=UzIzIFdvcmtpbmc=:progress=41\\007'\r"])
         waitFor { workspace.activity.first?.state == "working" }
+        XCTAssertEqual(workspace.activity.first?.title, "S23 Working")
         workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working:progress=41:msg=UzIzIFdvcmtpbmc=\\033\\\\'; sleep 30\r"])
         waitFor { workspace.activity.first?.message == "S23 Working" }
         waitFor { workspace.activity.first?.state == "working" }
         XCTAssertEqual(workspace.activity.first?.block, pane)
         XCTAssertEqual(workspace.activity.first?.message, "S23 Working")
+        XCTAssertEqual(workspace.activity.first?.title, "Reporting Pane")
         XCTAssertTrue(try XCTUnwrap(workspace.activity.first).matches("WORKING"))
         XCTAssertEqual(workspace.activity.first?.tabStatus, "S23 Working · 41%")
         let tab = try XCTUnwrap(workspace.tab)
