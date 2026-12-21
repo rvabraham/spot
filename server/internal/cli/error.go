@@ -85,3 +85,11 @@ func commandUsageError(cmd *cobra.Command, err error) error {
 	fmt.Fprintf(cmd.ErrOrStderr(), "Error: %v\n\nUsage:\n  %s\n\nRun %q for more information.\n", err, cmd.UseLine(), cmd.CommandPath()+" --help")
 	return withExitStatus(2, err)
 }
+
+func reportMissingPlacement(cmd *cobra.Command, err error) error {
+	var target *targetError
+	if errors.As(err, &target) {
+		cmd.PrintErrln(target)
+	}
+	return err
+}

@@ -21,7 +21,7 @@ func (t *endpoint) newBlockSendCommand() *cobra.Command {
 			}
 			input = strings.NewReader(args[0])
 		}
-		return t.blockSend(cmd, sel, input, submit)
+		return reportMissingPlacement(cmd, t.blockSend(cmd, sel, input, submit))
 	}}
 	sel.flags(cmd)
 	cmd.Flags().BoolVar(&submit, "submit", false, "press Enter after sending input")
