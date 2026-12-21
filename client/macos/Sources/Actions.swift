@@ -912,6 +912,12 @@ private struct PalettePreference {
                   values: Dictionary(uniqueKeysWithValues: TerminalOptionKey.allCases.map {
                       ($0.rawValue.replacingOccurrences(of: "-", with: "_"), $0.rawValue)
                   })),
+        "client.setting.terminal.keyboard.sequence_hints": toggle(WorkspacePreference.keySequenceHints, initial: true),
+        "client.setting.terminal.scrolling.smooth": toggle(WorkspacePreference.smoothTerminalScrolling, initial: false),
+        "client.setting.terminal.resizing.smooth": toggle(WorkspacePreference.smoothTerminalResizing, initial: true),
+        "client.setting.terminal.selection.copy_on_select": toggle(WorkspacePreference.terminalCopyOnSelection, initial: false),
+        "client.setting.terminal.selection.play_animation_on_copy":
+            toggle(WorkspacePreference.terminalAnimateCopy, initial: true),
         "client.setting.terminal.cursor.force": toggle(TerminalCursorShape.forcePreferenceKey, initial: false),
         "client.setting.terminal.titles.prefer_generated":
             toggle(WorkspacePreference.prefersGeneratedTitles, initial: true, acceptsValue: true),

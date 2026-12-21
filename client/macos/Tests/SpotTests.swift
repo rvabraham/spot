@@ -2426,6 +2426,13 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { workspace.activePane != nil }
         let session = try XCTUnwrap(workspace.currentSession)
         let pane = try XCTUnwrap(workspace.activePane?.id)
+        func terminalContains(_ marker: String) -> Bool {
+            var text = ""
+            workspace.activePane?.surface?.forEachCell { _, _, cell, _, _, _, _ in text += cell }
+            return text.contains(marker)
+        }
+        workspace.terminal("write", pane: pane, args: ["data": "printf '%s%s\\n' SPOT_UNIX_ BEFORE_DROP\n"])
+        waitFor { terminalContains("SPOT_UNIX_BEFORE_DROP") }
         func client() throws -> ControlConnection.Object {
             let result = try probe.request("session.list_clients", ["session_id": session])
             let clients = try XCTUnwrap(result["clients"] as? [ControlConnection.Object])
@@ -2439,6 +2446,7 @@ final class SpotTests: HelperOwningTestCase {
         try? FileManager.default.removeItem(atPath: path)
         waitFor { workspace.reconnectFailures == 1 }
         XCTAssertNil(workspace.remoteSignIn)
+        XCTAssertTrue(terminalContains("SPOT_UNIX_BEFORE_DROP"))
         XCTAssertEqual(try client()["connection_state"] as? String, "lost")
         let deadSocket = socket(AF_UNIX, SOCK_STREAM, 0)
         XCTAssertGreaterThanOrEqual(deadSocket, 0)
@@ -2466,6 +2474,8 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertEqual(workspace.activePane?.id, pane)
         XCTAssertEqual(try client()["client_id"] as? String, id)
         XCTAssertEqual(try client()["connection_state"] as? String, "connected")
+        workspace.terminal("write", pane: pane, args: ["data": "printf '%s%s\\n' SPOT_UNIX_ AFTER_RESUME\n"])
+        waitFor { terminalContains("SPOT_UNIX_BEFORE_DROP") && terminalContains("SPOT_UNIX_AFTER_RESUME") }
     }
 
     @MainActor
@@ -3748,6 +3758,11 @@ final class SpotTests: HelperOwningTestCase {
             ("client.setting.terminal.advanced_fonts.ligatures", WorkspacePreference.terminalLigatures, true),
             ("client.setting.terminal.advanced_fonts.smoothing", WorkspacePreference.terminalSmoothing, false),
             ("client.setting.terminal.cursor.force", TerminalCursorShape.forcePreferenceKey, false),
+            ("client.setting.terminal.keyboard.sequence_hints", WorkspacePreference.keySequenceHints, true),
+            ("client.setting.terminal.scrolling.smooth", WorkspacePreference.smoothTerminalScrolling, false),
+            ("client.setting.terminal.resizing.smooth", WorkspacePreference.smoothTerminalResizing, true),
+            ("client.setting.terminal.selection.copy_on_select", WorkspacePreference.terminalCopyOnSelection, false),
+            ("client.setting.terminal.selection.play_animation_on_copy", WorkspacePreference.terminalAnimateCopy, true),
             ("client.setting.developer.mode.enabled", "rex.developer-mode-enabled", false)
         ] {
             XCTAssertNil(defaults.object(forKey: key))
