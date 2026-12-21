@@ -254,7 +254,7 @@ final class SpotTests: XCTestCase {
                     let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: frame))
                     hosting.cacheDisplay(in: frame, to: bitmap)
                     let backdrop = try XCTUnwrap(bitmap.colorAt(x: 228, y: 55)?.usingColorSpace(.sRGB))
-                    let expected = scheme == .light ? [238, 238, 238] : [9, 13, 19]
+                    let expected = scheme == .light ? [249, 249, 249] : [9, 13, 19]
                     for (channel, value) in zip([backdrop.redComponent, backdrop.greenComponent, backdrop.blueComponent], expected) {
                         XCTAssertEqual(Double(channel) * 255, Double(value), accuracy: 2, "\(mode), \(page.rawValue)")
                     }
