@@ -1156,7 +1156,7 @@ struct SpotSettingsView: View {
                             ForEach(Array(globalTitles.enumerated()), id: \.element) { index, title in
                                 if index > 0 { rule }
                                 row(title) {
-                                Button("Record Shortcut") {}
+                                    Button("Record Shortcut") {}
                                         .buttonStyle(.plain)
                                         .frame(width: 160, height: 24)
                                         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
