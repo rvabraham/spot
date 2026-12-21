@@ -121,6 +121,10 @@ final class Workspace: ObservableObject {
     @Published private(set) var sessions: [WorkspaceSession] = []
     @Published private(set) var currentSession: String?
     @Published var sessionPicker = false
+    @Published var activityVisible = false
+    @Published var activityGrouping = ActivityGrouping.session
+    @Published var activityPane: String?
+    @Published private(set) var activity: [TerminalActivity] = []
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
     private var modifying = false
@@ -143,7 +147,9 @@ final class Workspace: ObservableObject {
         guard !starting else { return }
         starting = true
         update(taking: { runtime in
-            try runtime.newSession()
+            try runtime.newSession(onEvent: { [weak self] event in
+                DispatchQueue.main.async { self?.receiveActivity(event) }
+            })
         }, finish: { [weak self] opened in self?.show(opened) })
     }
 
@@ -187,7 +193,37 @@ final class Workspace: ObservableObject {
         zoom = false
         currentSession = opened.id
         sessionPicker = false
+        activityPane = nil
+        for record in opened.activity where !activity.contains(where: { $0.id == record.id }) {
+            activity.append(record)
+        }
         refreshSessions()
+    }
+
+    private func receiveActivity(_ envelope: ControlConnection.Object) {
+        guard envelope["type"] as? String == "session_event",
+              let session = envelope["payload"] as? ControlConnection.Object,
+              let sessionID = session["session_id"] as? String,
+              let event = session["event"] as? ControlConnection.Object,
+              let data = event["payload"] as? ControlConnection.Object,
+              let block = data["block_id"] as? String else { return }
+        if event["type"] as? String == "block_closed" {
+            activity.removeAll { $0.session == sessionID && $0.block == block }
+            return
+        }
+        guard event["type"] as? String == "block_event",
+              let payload = data["payload"] as? ControlConnection.Object else { return }
+        switch data["name"] as? String {
+        case "program_status_changed":
+            guard let record = payload["record"] as? ControlConnection.Object,
+                  let item = TerminalActivity(record, session: sessionID, block: block) else { return }
+            activity.removeAll { $0.id == item.id }
+            activity.append(item)
+        case "program_status_removed":
+            let ids = payload["ids"] as? [String] ?? []
+            activity.removeAll { $0.session == sessionID && $0.block == block && ids.contains($0.recordID) }
+        default: break
+        }
     }
 
     func newTab() {
@@ -325,7 +361,7 @@ final class Workspace: ObservableObject {
     private final class Runtime {
         typealias OpenedPane = (id: String, stream: TerminalStream)
         typealias OpenedWindow = (id: String, pane: OpenedPane)
-        typealias OpenedSession = (id: String, tabs: [WorkspaceTab], active: String?)
+        typealias OpenedSession = (id: String, tabs: [WorkspaceTab], active: String?, activity: [TerminalActivity])
         let bundle: Bundle
         var server: LocalSpotServer?
         var control: ControlConnection?
@@ -333,10 +369,10 @@ final class Workspace: ObservableObject {
 
         init(bundle: Bundle) { self.bundle = bundle }
 
-        func newSession() throws -> OpenedSession {
+        func newSession(onEvent: @escaping (ControlConnection.Object) -> Void = { _ in }) throws -> OpenedSession {
             if control == nil {
                 let server = try LocalSpotServer(bundle: bundle)
-                control = try server.connect()
+                control = try server.connect(onEvent: onEvent)
                 self.server = server
             }
             guard let control else { throw SpotError.message("Spot is not connected") }
@@ -373,7 +409,13 @@ final class Workspace: ObservableObject {
                 let active = view["active_window_id"] as? String
                 if !session.isEmpty && session != id { _ = try control.request("session.detach", ["session_id": session]) }
                 session = id
-                return (id, tabs, active)
+                let activity = tabs.flatMap { $0.tree.panes }.flatMap { pane -> [TerminalActivity] in
+                    let status = try? request("com.superlogical.terminal.program_status", ["block_id": pane.id])
+                    return (status?["records"] as? [ControlConnection.Object] ?? []).compactMap {
+                        TerminalActivity($0, session: id, block: pane.id)
+                    }
+                }
+                return (id, tabs, active, activity)
             } catch {
                 if session != id { _ = try? control.request("session.detach", ["session_id": id]) }
                 throw error

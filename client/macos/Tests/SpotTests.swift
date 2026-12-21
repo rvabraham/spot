@@ -138,6 +138,33 @@ final class SpotTests: XCTestCase {
         XCTAssertNotNil(renderer.cgImage)
     }
 
+    @MainActor
+    func testActivityReceivesPrivateTerminalStatusAndClear() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=working\\007'\r"])
+        waitFor { workspace.activity.first?.state == "working" }
+        XCTAssertEqual(workspace.activity.first?.block, pane)
+        XCTAssertTrue(workspace.perform("client.sidebar.activity.by_priority"))
+        XCTAssertEqual(workspace.activityGrouping, .priority)
+        XCTAssertTrue(workspace.activityVisible)
+        let renderer = ImageRenderer(content: ActivityView(activity: workspace.activity, sessions: workspace.sessions,
+                                                           grouping: .constant(.priority)).frame(height: 240))
+        XCTAssertNotNil(renderer.cgImage)
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\033]7501;id=build:state=clear\\007'\r"])
+        waitFor { workspace.activity.isEmpty }
+    }
+
     func testPrivateServerRunsShellAndRendersOffscreen() throws {
         let endpoint = "SPOT_SERVER"
         let previous = getenv(endpoint).map { String(cString: $0) }

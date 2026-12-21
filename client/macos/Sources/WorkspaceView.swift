@@ -16,6 +16,10 @@ struct WorkspaceView: View {
             HStack(spacing: 0) {
                 if workspace.sidebar { sidebar }
                 content.padding(.horizontal, 5).padding(.bottom, 5)
+                if workspace.activityVisible {
+                    ActivityView(activity: workspace.activity.filter { workspace.activityPane == nil || $0.block == workspace.activityPane },
+                                 sessions: workspace.sessions, grouping: $workspace.activityGrouping)
+                }
             }
         }
         .frame(minWidth: 640, minHeight: 420)
@@ -61,6 +65,7 @@ struct WorkspaceView: View {
             }
             Spacer(minLength: 2)
             chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
+            chromeButton("waveform", label: "Toggle Activity") { workspace.perform("client.sidebar.activity.toggle") }
             chromeButton("plus", label: "New Tab") { workspace.newTab() }
         }
         .padding(.trailing, 8)

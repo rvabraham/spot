@@ -9,7 +9,7 @@ final class ControlConnection {
     private var pending: [String: (Result<Object, Error>) -> Void] = [:]
     private var disconnect: Error?
 
-    fileprivate init(path: String) throws {
+    fileprivate init(path: String, onEvent: @escaping (Object) -> Void) throws {
         self.path = path
         socket = try UnixWebSocket(path: path, route: "/api/control", subprotocol: "rex.control.v1")
         try socket.send(opcode: 1, JSONSerialization.data(withJSONObject: ["type": "hello", "api_revision": 31]))
@@ -19,16 +19,21 @@ final class ControlConnection {
             throw SpotError.message("Control connection did not receive WELCOME")
         }
         socket.setTimeout(seconds: 0)
-        DispatchQueue.global(qos: .userInitiated).async { [self] in readReplies() }
+        DispatchQueue.global(qos: .userInitiated).async { [self] in readReplies(onEvent: onEvent) }
     }
 
     func close() { socket.shutdown() }
 
-    private func readReplies() {
+    private func readReplies(onEvent: (Object) -> Void) {
         do {
             while true {
                 let (opcode, bytes) = try socket.receive()
-                guard opcode == 1, let reply = try JSONSerialization.jsonObject(with: bytes) as? Object,
+                guard opcode == 1, let reply = try JSONSerialization.jsonObject(with: bytes) as? Object else { continue }
+                if reply["type"] as? String == "event", let event = reply["payload"] as? Object {
+                    onEvent(event)
+                    continue
+                }
+                guard
                       let id = reply["id"] as? String,
                       let type = reply["type"] as? String, type == "response" || type == "error" else { continue }
                 lock.lock()
@@ -129,7 +134,7 @@ final class LocalSpotServer {
         }
     }
 
-    func connect() throws -> ControlConnection {
+    func connect(onEvent: @escaping (ControlConnection.Object) -> Void = { _ in }) throws -> ControlConnection {
         let deadline = ProcessInfo.processInfo.systemUptime + 8
         while !FileManager.default.fileExists(atPath: path) {
             guard process.isRunning else { throw SpotError.message("The bundled Spot server exited at startup") }
@@ -138,7 +143,7 @@ final class LocalSpotServer {
             }
             Thread.sleep(forTimeInterval: 0.025)
         }
-        return try ControlConnection(path: path)
+        return try ControlConnection(path: path, onEvent: onEvent)
     }
 
     deinit {
