@@ -331,7 +331,7 @@ final class SpotTests: XCTestCase {
         }
         let actions = try read("actions", as: [ClientAction].self)
         let shortcuts = try read("default-shortcuts", as: [DefaultShortcut].self)
-        XCTAssertEqual(Set(actions.map(\.id)).count, 235)
+        XCTAssertEqual(Set(actions.map(\.id)).count, 236)
         XCTAssertEqual(shortcuts.count, 86)
         XCTAssertEqual(Set(shortcuts.map(\.chord)).count, 84)
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
