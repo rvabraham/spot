@@ -1424,6 +1424,8 @@ struct SpotSettingsView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(index == 0 ? "Default" : index == 1 ? "Built-in" : " ")
                                     .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .accessibilityHidden(index > 1)
                                 themeButton(theme, selection: selection)
                             }
                             if index == 0 {
@@ -1431,7 +1433,7 @@ struct SpotSettingsView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 10).padding(.horizontal, 4)
+                    .padding(.vertical, 11.5).padding(.horizontal, 5)
                 }
                 .scrollIndicators(.hidden)
                 rule
@@ -1484,11 +1486,12 @@ struct SpotSettingsView: View {
                 .background(Color(nsColor: SettingsTheme.color(theme.background)), in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12))
-                    RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2).padding(-4)
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
                 }
                 Text(theme.name).font(.caption)
                     .foregroundStyle(selected ? .primary : .secondary)
             }
+            .frame(width: 112, height: 88)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.name) theme")
