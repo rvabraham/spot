@@ -618,7 +618,6 @@ enum WorkspacePreference {
     static let terminalDisplayP3 = "Workspace.terminalDisplayP3"
     static let terminalMinimumContrast = "Workspace.terminalMinimumContrast"
     static let terminalForceThemePalette = "Workspace.terminalForceThemePalette"
-    static let terminalBoldBrightColors = "Workspace.terminalBoldBrightColors"
     static let characterSpacing = "Workspace.terminalCharacterSpacing"
     static let characterSpacingUnit = "Workspace.terminalCharacterSpacingUnit"
     static let terminalLigatures = "Workspace.terminalAllowsLigatures"
@@ -822,6 +821,8 @@ struct SpotSettingsView: View {
     @State private var shortcutConflict = false
     @AppStorage(SSHAgentChoice.preferenceKey) private var sshAgent = SSHAgentChoice.system
     @AppStorage(SSHAgentChoice.socketPreferenceKey) private var sshAgentSocket = ""
+    @State private var sshAgentStatus: SSHAgentStatus?
+    @State private var sshAgentStatusRefresh = 0
     @State private var history: [SettingsDestination] = []
     @State private var forward: [SettingsDestination] = []
     @AppStorage(WorkspacePreference.paddingX) private var paddingX = 8.0
@@ -889,7 +890,8 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.terminalDisplayP3) private var terminalDisplayP3 = false
     @AppStorage(WorkspacePreference.terminalMinimumContrast) private var terminalMinimumContrast = true
     @AppStorage(WorkspacePreference.terminalForceThemePalette) private var terminalForceThemePalette = false
-    @AppStorage(WorkspacePreference.terminalBoldBrightColors) private var terminalBoldBrightColors = false
+    @AppStorage(TerminalBoldBrightMode.preferenceKey) private var terminalBoldBrightMode = ""
+    @AppStorage(TerminalBoldBrightMode.legacyPreferenceKey) private var legacyBoldBright = false
     @AppStorage(WorkspacePreference.characterSpacing) private var characterSpacing = "0"
     @AppStorage(WorkspacePreference.characterSpacingUnit) private var characterSpacingUnit = TerminalCharacterSpacingUnit.pixels
     @AppStorage(WorkspacePreference.terminalLigatures) private var ligatures = true
@@ -1662,6 +1664,18 @@ struct SpotSettingsView: View {
                                 .labelsHidden().frame(width: 230)
                         }
                     }
+                    rule
+                    row("SSH agent status") {
+                        Text(sshAgentStatus?.title ?? "Checking…").foregroundStyle(.secondary)
+                        Button("Check Again") { sshAgentStatusRefresh += 1 }
+                    }
+                    .task(id: "\(sshAgent.rawValue):\(sshAgent == .custom ? sshAgentSocket : ""):\(sshAgentStatusRefresh)") {
+                        sshAgentStatus = nil
+                        do { try await Task.sleep(for: .milliseconds(200)) }
+                        catch { return }
+                        let status = await sshAgent.status(sshAgentSocket)
+                        if !Task.isCancelled { sshAgentStatus = status }
+                    }
                 }
             }
         case .appearance:
@@ -1922,9 +1936,9 @@ struct SpotSettingsView: View {
                     let title = "Bold text uses bright colors"
                     row(title) {
                         roundPopUp(title, Binding(
-                            get: { terminalBoldBrightColors ? "On" : "Off" },
-                            set: { terminalBoldBrightColors = $0 == "On" }
-                        ), [("Off", "Off"), ("On", "On")], width: 70)
+                            get: { TerminalBoldBrightMode(value: terminalBoldBrightMode, legacyEnabled: legacyBoldBright).rawValue },
+                            set: { terminalBoldBrightMode = $0 }
+                        ), TerminalBoldBrightMode.choices, width: 104)
                     }
                 }
             }

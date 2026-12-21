@@ -674,6 +674,10 @@ struct PaletteInput {
             adjustableNumber(TerminalCursorBlinkSpeed.intervalKey, TerminalCursorBlinkSpeed.intervalRange,
                              step: TerminalCursorBlinkSpeed.intervalStep,
                              initial: Double(TerminalCursorBlinkSpeed.defaultInterval), integerOnly: true),
+        "client.setting.terminal.new_sessions.default_folder":
+            setting(WorkspacePreference.defaultTerminalFolder, prompt: "Enter an absolute folder path") {
+                $0.isEmpty || $0.hasPrefix("/") ? $0 : nil
+            },
         "client.setting.terminal.cursor.shader": Self(prompt: "Off or Comet") { text, _ in
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard value == "off" || value == "comet" else { return nil }
@@ -912,12 +916,39 @@ private struct PalettePreference {
                   values: Dictionary(uniqueKeysWithValues: TerminalOptionKey.allCases.map {
                       ($0.rawValue.replacingOccurrences(of: "-", with: "_"), $0.rawValue)
                   })),
-        "client.setting.terminal.keyboard.sequence_hints": toggle(WorkspacePreference.keySequenceHints, initial: true),
-        "client.setting.terminal.scrolling.smooth": toggle(WorkspacePreference.smoothTerminalScrolling, initial: false),
-        "client.setting.terminal.resizing.smooth": toggle(WorkspacePreference.smoothTerminalResizing, initial: true),
-        "client.setting.terminal.selection.copy_on_select": toggle(WorkspacePreference.terminalCopyOnSelection, initial: false),
+        "client.setting.terminal.keyboard.sequence_hints": toggle(WorkspacePreference.keySequenceHints, initial: true, acceptsValue: true),
+        "client.setting.terminal.scrolling.smooth": toggle(WorkspacePreference.smoothTerminalScrolling, initial: false, acceptsValue: true),
+        "client.setting.terminal.resizing.smooth": toggle(WorkspacePreference.smoothTerminalResizing, initial: true, acceptsValue: true),
+        "client.setting.terminal.selection.copy_on_select":
+            toggle(WorkspacePreference.terminalCopyOnSelection, initial: false, acceptsValue: true),
         "client.setting.terminal.selection.play_animation_on_copy":
-            toggle(WorkspacePreference.terminalAnimateCopy, initial: true),
+            toggle(WorkspacePreference.terminalAnimateCopy, initial: true, acceptsValue: true),
+        "client.setting.terminal.selection.foreground":
+            cycle(WorkspacePreference.terminalSelectionForeground, TerminalSelectionColor.allCases.map(\.rawValue),
+                  values: TerminalSelectionColor.actionValues),
+        "client.setting.terminal.selection.background":
+            cycle(WorkspacePreference.terminalSelectionBackground, TerminalSelectionColor.allCases.map(\.rawValue),
+                  values: TerminalSelectionColor.actionValues),
+        "client.setting.terminal.selection.corners": toggle(WorkspacePreference.terminalRoundSelection, initial: true, acceptsValue: true),
+        "client.setting.terminal.links.custom_schemes":
+            cycle(TerminalPermission.openLinksKey, TerminalPermission.allCases.map(\.rawValue),
+                  values: ["ask": TerminalPermission.ask.rawValue, "always": TerminalPermission.allow.rawValue,
+                           "never": TerminalPermission.deny.rawValue]),
+        "client.setting.terminal.path_browser.recent_paths":
+            toggle(WorkspacePreference.recentTerminalPaths, initial: true, acceptsValue: true),
+        "client.setting.terminal.colors.bold_bright": Self(assign: { value, defaults in
+            guard let mode = TerminalBoldBrightMode(rawValue: value) else { return false }
+            defaults.set(mode.rawValue, forKey: TerminalBoldBrightMode.preferenceKey)
+            return true
+        }) { defaults in
+            let key = TerminalBoldBrightMode.preferenceKey
+            let current = TerminalBoldBrightMode(value: defaults.string(forKey: key) ?? "",
+                                                 legacyEnabled: defaults.bool(forKey: TerminalBoldBrightMode.legacyPreferenceKey))
+            let choices = TerminalBoldBrightMode.allCases
+            if let index = choices.firstIndex(of: current) {
+                defaults.set(choices[(index + 1) % choices.count].rawValue, forKey: key)
+            }
+        },
         "client.setting.terminal.cursor.force": toggle(TerminalCursorShape.forcePreferenceKey, initial: false),
         "client.setting.terminal.titles.prefer_generated":
             toggle(WorkspacePreference.prefersGeneratedTitles, initial: true, acceptsValue: true),

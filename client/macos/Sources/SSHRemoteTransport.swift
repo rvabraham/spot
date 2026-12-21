@@ -111,6 +111,53 @@ enum SSHAgentChoice: String, CaseIterable {
         }
         return path
     }
+
+    func status(_ value: String) async -> SSHAgentStatus {
+        await Task.detached(priority: .utility) {
+            var environment = ProcessInfo.processInfo.environment
+            do {
+                if let path = try socket(value) { environment["SSH_AUTH_SOCK"] = path }
+            } catch {
+                return .unavailable
+            }
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-add")
+            process.arguments = ["-l"]
+            process.environment = environment
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            do { try process.run() }
+            catch { return .unavailable }
+            let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2, execute: timeout)
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            timeout.cancel()
+            return SSHAgentStatus(exitCode: process.terminationStatus, output: data)
+        }.value
+    }
+}
+
+enum SSHAgentStatus: Equatable {
+    case unavailable, keys(Int)
+
+    init(exitCode: Int32, output: Data) {
+        switch exitCode {
+        case 0: self = .keys(output.split(separator: 10).count)
+        case 1: self = .keys(0)
+        default: self = .unavailable
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .unavailable: "Not running"
+        case .keys(0): "No keys"
+        case .keys(1): "1 key"
+        case let .keys(count): "\(count) keys"
+        }
+    }
 }
 
 struct SSHForwardTarget: Equatable {

@@ -986,6 +986,28 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertTrue(Workspace().supports(padding.id))
     }
 
+    func testSSHAgentStatusChecksAnIsolatedAgent() async throws {
+        let missing = "/tmp/spot-agent-\(UUID().uuidString)"
+        let absent = await SSHAgentChoice.custom.status(missing)
+        XCTAssertEqual(absent, .unavailable)
+        XCTAssertEqual(SSHAgentStatus(exitCode: 0, output: Data("one\ntwo\n".utf8)), .keys(2))
+        let agent = Process()
+        agent.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-agent")
+        agent.arguments = ["-D", "-a", missing]
+        agent.standardOutput = FileHandle.nullDevice
+        agent.standardError = FileHandle.nullDevice
+        try agent.run()
+        defer {
+            if agent.isRunning { agent.terminate(); agent.waitUntilExit() }
+            try? FileManager.default.removeItem(atPath: missing)
+        }
+        for _ in 0..<50 where !FileManager.default.fileExists(atPath: missing) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let online = await SSHAgentChoice.custom.status(missing)
+        XCTAssertEqual(online, .keys(0))
+    }
+
     func testSSHAgentSelectionUsesOnlyAbsoluteCustomSockets() throws {
         XCTAssertNil(try SSHAgentChoice.system.socket("/unused/agent.sock"))
         XCTAssertEqual(try SSHAgentChoice.custom.socket("/path with spaces/agent.sock"), "/path with spaces/agent.sock")
@@ -2359,7 +2381,7 @@ final class SpotTests: HelperOwningTestCase {
         defer { server.stop() }
         let probe = try server.connect()
         defer { probe.close() }
-        let path = root.appendingPathComponent("relay").path
+        let path = root.appendingPathComponent("relay socket").path
         var relay: (() -> Void)?
         defer { relay?() }
         @Sendable nonisolated func forward(_ source: NWConnection, to destination: NWConnection) {
@@ -2410,10 +2432,16 @@ final class SpotTests: HelperOwningTestCase {
         }
         relay = try startRelay()
 
-        let host = SSHRemoteHost(id: UUID(), address: URL(fileURLWithPath: path), name: "Retry Test")
         let suite = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
         defer { suite.removePersistentDomain(forName: root.lastPathComponent) }
-        let workspace = Workspace(bundle: bundle, remoteHosts: RemoteHosts(defaults: suite))
+        let hosts = RemoteHosts(defaults: suite)
+        var draft = RemoteHosts.Draft()
+        draft.address = path
+        draft.name = "Retry Test"
+        try hosts.save(draft)
+        let host = try XCTUnwrap(RemoteHosts(defaults: suite).hosts.first)
+        XCTAssertEqual(host.addressText, path)
+        let workspace = Workspace(bundle: bundle, remoteHosts: hosts)
         defer { workspace.shutdown() }
         func waitFor(file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
@@ -3170,7 +3198,7 @@ final class SpotTests: HelperOwningTestCase {
         waitFor { primary.tab?.panes.count == 2 && showsStartup(primary.activePane) }
 
         let quickTerminal = QuickTerminal()
-        UserDefaults.standard.set(folder.path, forKey: folderKey)
+        XCTAssertTrue(primary.perform("client.setting.terminal.new_sessions.default_folder", value: folder.path))
         var quick: Workspace?
         quickTerminal.toggle(primary: primary) { quick = $0 }
         defer {
@@ -3763,6 +3791,8 @@ final class SpotTests: HelperOwningTestCase {
             ("client.setting.terminal.resizing.smooth", WorkspacePreference.smoothTerminalResizing, true),
             ("client.setting.terminal.selection.copy_on_select", WorkspacePreference.terminalCopyOnSelection, false),
             ("client.setting.terminal.selection.play_animation_on_copy", WorkspacePreference.terminalAnimateCopy, true),
+            ("client.setting.terminal.selection.corners", WorkspacePreference.terminalRoundSelection, true),
+            ("client.setting.terminal.path_browser.recent_paths", WorkspacePreference.recentTerminalPaths, true),
             ("client.setting.developer.mode.enabled", "rex.developer-mode-enabled", false)
         ] {
             XCTAssertNil(defaults.object(forKey: key))
@@ -3861,6 +3891,79 @@ final class SpotTests: HelperOwningTestCase {
         XCTAssertFalse(workspace.perform(fontAction, value: "Not an installed Spot test font", preferences: defaults))
         XCTAssertEqual(defaults.string(forKey: WorkspacePreference.terminalFontName), fontName)
         creditPaletteEffects(fontAction)
+    }
+
+    @MainActor
+    func testPaletteSelectionColorsLinksDefaultFolderAndBoldColors() throws {
+        let suite = "SpotTests.TerminalPreferences.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = Workspace()
+        for (action, key, choices, values) in [
+            ("client.setting.terminal.selection.foreground", WorkspacePreference.terminalSelectionForeground,
+             ["Theme", "Cell Foreground", "Cell Background"], ["theme", "cell_foreground", "cell_background"]),
+            ("client.setting.terminal.selection.background", WorkspacePreference.terminalSelectionBackground,
+             ["Theme", "Cell Foreground", "Cell Background"], ["theme", "cell_foreground", "cell_background"]),
+            ("client.setting.terminal.links.custom_schemes", TerminalPermission.openLinksKey,
+             ["Ask", "Allow", "Deny"], ["ask", "always", "never"])
+        ] {
+            for choice in choices.dropFirst() + choices.prefix(1) {
+                XCTAssertTrue(workspace.perform(action, preferences: defaults), action)
+                XCTAssertEqual(defaults.string(forKey: key), choice)
+            }
+            for (value, choice) in zip(values, choices) {
+                XCTAssertTrue(workspace.perform(action, value: value, preferences: defaults), action)
+                XCTAssertEqual(defaults.string(forKey: key), choice)
+            }
+            XCTAssertFalse(workspace.perform(action, value: "unsupported", preferences: defaults), action)
+            XCTAssertEqual(defaults.string(forKey: key), choices.last)
+            creditPaletteEffects(action)
+        }
+        for (action, key) in [
+            ("keyboard.sequence_hints", WorkspacePreference.keySequenceHints),
+            ("scrolling.smooth", WorkspacePreference.smoothTerminalScrolling),
+            ("resizing.smooth", WorkspacePreference.smoothTerminalResizing),
+            ("selection.copy_on_select", WorkspacePreference.terminalCopyOnSelection),
+            ("selection.play_animation_on_copy", WorkspacePreference.terminalAnimateCopy),
+            ("selection.corners", WorkspacePreference.terminalRoundSelection),
+            ("path_browser.recent_paths", WorkspacePreference.recentTerminalPaths)
+        ] {
+            let id = "client.setting.terminal.\(action)"
+            XCTAssertTrue(workspace.perform(id, value: "true", preferences: defaults), id)
+            XCTAssertTrue(defaults.bool(forKey: key))
+            XCTAssertFalse(workspace.perform(id, value: "unsupported", preferences: defaults), id)
+            XCTAssertTrue(defaults.bool(forKey: key))
+            XCTAssertTrue(workspace.perform(id, value: "false", preferences: defaults), id)
+            XCTAssertFalse(defaults.bool(forKey: key))
+        }
+        let folder = "client.setting.terminal.new_sessions.default_folder"
+        XCTAssertFalse(workspace.perform(folder, preferences: defaults))
+        XCTAssertTrue(workspace.perform(folder, value: "/Users/Shared/Project Space", preferences: defaults))
+        XCTAssertFalse(workspace.perform(folder, value: "relative/path", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.defaultTerminalFolder), "/Users/Shared/Project Space")
+        XCTAssertTrue(workspace.perform(folder, value: "", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: WorkspacePreference.defaultTerminalFolder), "")
+        creditPaletteEffects(folder)
+
+        let bold = "client.setting.terminal.colors.bold_bright"
+        let key = TerminalBoldBrightMode.preferenceKey
+        defaults.set(true, forKey: TerminalBoldBrightMode.legacyPreferenceKey)
+        XCTAssertTrue(workspace.perform(bold, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "light_themes")
+        for (value, light, dark) in [
+            ("off", false, false), ("always", true, true),
+            ("light_themes", true, false), ("dark_themes", false, true)
+        ] {
+            XCTAssertTrue(workspace.perform(bold, value: value, preferences: defaults))
+            let mode = try XCTUnwrap(defaults.string(forKey: key).flatMap(TerminalBoldBrightMode.init(rawValue:)))
+            XCTAssertEqual(mode.isEnabled(dark: false), light)
+            XCTAssertEqual(mode.isEnabled(dark: true), dark)
+        }
+        XCTAssertFalse(workspace.perform(bold, value: "unsupported", preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "dark_themes")
+        XCTAssertTrue(workspace.perform(bold, preferences: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "off")
+        creditPaletteEffects(bold)
     }
 
     @MainActor
