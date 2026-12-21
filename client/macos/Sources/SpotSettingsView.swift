@@ -1591,7 +1591,7 @@ struct SpotSettingsView: View {
         case .shortcuts:
             searchField("Filter Shortcuts…", text: $shortcutSearch, outlined: true)
             Text("Shortcuts you set here override the defaults. Search for a key, such as cmd+k, to see what it does.")
-                .font(.system(size: 10)).foregroundStyle(.secondary)
+                .font(.system(size: 10)).foregroundStyle(settingsFootnoteColor)
                 .frame(minHeight: 28, alignment: .topLeading)
                 .padding(.horizontal, 10).padding(.top, -14).padding(.bottom, -2)
             let globalTitles = GlobalShortcutSettings.titles(matching: shortcutSearch)
@@ -2635,7 +2635,7 @@ struct SpotSettingsView: View {
                         tabIconPreview("Code review", selected: false)
                     }
                     .padding(2)
-                    .background(.primary.opacity(0.08), in: Capsule())
+                    .background(color(dark: (34, 38, 44), light: (238, 238, 239)), in: Capsule())
                     Spacer()
                 }
                 .padding(.horizontal, 12)
@@ -2692,8 +2692,11 @@ struct SpotSettingsView: View {
                     }
                     Image("WorkspaceZshGlyph")
                         .resizable()
+                        .frame(width: 14, height: 14)
                         .saturation(tabIconColor == "never" ? 0 : 1)
                         .frame(width: 23, height: 16)
+                        .background(Color(red: 45 / 255, green: 48 / 255, blue: 52 / 255),
+                                    in: RoundedRectangle(cornerRadius: 5))
                         .zIndex(1)
                 }
                 .environment(\.layoutDirection, .rightToLeft)
@@ -2829,9 +2832,9 @@ struct SpotSettingsView: View {
         .frame(height: 51)
     }
 
-    private var settingsFootnoteColor: Color { scheme == .light ? .primary.opacity(0.51) : .secondary }
+    private var settingsFootnoteColor: Color { color(dark: (120, 125, 132), light: (140, 142, 144)) }
 
-    private var settingsSecondaryLabelColor: Color { scheme == .light ? .primary.opacity(0.66) : .secondary }
+    private var settingsSecondaryLabelColor: Color { color(dark: (130, 135, 140), light: (105, 109, 113)) }
 
     private func section<Content: View>(_ title: String, subtitle: String? = nil,
                                         titleWeight: Font.Weight = .semibold, @ViewBuilder content: () -> Content) -> some View {
