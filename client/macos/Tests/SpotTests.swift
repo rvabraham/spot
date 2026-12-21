@@ -264,11 +264,26 @@ final class SpotTests: HelperOwningTestCase {
         let invitation = try XCTUnwrap(URL(string: "spot://pair?a=a%2Bb&t=token&n=Lab%20Mac"))
         XCTAssertEqual(PairingInvitation.link(from: invitation), "rex://pair?a=a%2Bb&t=token&n=Lab%20Mac")
         XCTAssertNil(PairingInvitation.link(from: endpoint))
+        var draft = RemoteHosts.Draft()
+        draft.address = "  rex://pair?a=a%2Bb&t=token&n=Lab%20Mac\n"
+        XCTAssertEqual(draft.pairingInvitation, "rex://pair?a=a%2Bb&t=token&n=Lab%20Mac")
+        XCTAssertTrue(hosts.hosts.isEmpty)
+        draft.address = endpoint.absoluteString
+        XCTAssertNil(draft.pairingInvitation)
+        draft.address = "ssh://user@host"
+        XCTAssertNil(draft.pairingInvitation)
         let first = try hosts.savePaired(endpoint, name: "Lab")
         let again = try hosts.savePaired(endpoint, name: "Lab Mac")
         XCTAssertTrue(again.isPaired)
         XCTAssertEqual(again.id, first.id)
         XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, [again])
+        draft.name = "  Office  "
+        draft.icon = .macBook
+        let joined = try hosts.savePaired(endpoint, label: "Peer Label", for: draft)
+        XCTAssertEqual(joined.id, first.id)
+        XCTAssertEqual(joined.name, "Office")
+        XCTAssertEqual(joined.displayIcon, draft.icon)
+        XCTAssertEqual(RemoteHosts(defaults: defaults).hosts, [joined])
     }
 
     func testRevealedToolbarControlSizes() {

@@ -682,6 +682,14 @@ final class Workspace: ObservableObject {
         })
     }
 
+    func pairingJoinContext() -> PairingJoinContext? {
+        worker.sync { [runtime] in
+            runtime.server.map {
+                PairingJoinContext(helper: PairingInvitation.helper(in: runtime.bundle), state: $0.pairingState)
+            }
+        }
+    }
+
     func connectHost(_ host: SSHRemoteHost, password: String? = nil) {
         connectHost(host, password: password, background: false)
     }

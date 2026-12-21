@@ -52,14 +52,24 @@ enum PairingInvitation {
         parts.scheme = "rex"
         return parts.string
     }
+
+    static func link(from address: String) -> String? {
+        URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { link(from: $0) }
+    }
 }
 
-struct PairingJoinSheet: View {
+struct PairingJoinContext {
+    let helper: URL
+    let state: URL
+}
+
+struct PairingJoinView: View {
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Spot", category: "DevicePairing")
     let helper: URL
     let state: URL
-    let connect: (URL, String) -> Void
-    @State var invitation: String
+    let connect: (URL, String) throws -> Void
+    let invitation: String
+    let goBack: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var process: Process?
     @State private var approval: String?
@@ -73,28 +83,22 @@ struct PairingJoinSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Pair with a Server").font(.headline)
+            Text("Add Remote Host").font(.headline)
             if let approval {
                 Text(approval).font(.title.monospacedDigit())
                 Text("Check that the server shows the same code, then confirm there.")
-            } else if process != nil {
+            } else if error == nil {
                 ProgressView("Contacting the server…")
-            } else {
-                Text("Paste the pairing link from the other device.")
-                SecureField("Pairing Link", text: $invitation)
             }
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                if process == nil {
-                    Button("Pair") { join() }.keyboardShortcut(.defaultAction).disabled(invitation.isEmpty)
-                }
+                Button(error == nil ? "Cancel" : "Back", action: goBack).keyboardShortcut(.cancelAction)
             }
         }
         .padding(20)
         .frame(width: 460)
-        .onAppear { Self.logger.notice("Pairing join sheet appeared; has invitation: \(!invitation.isEmpty)") }
+        .onAppear(perform: join)
         .onDisappear {
             if let process, process.isRunning { process.terminate() }
             process = nil
@@ -102,14 +106,7 @@ struct PairingJoinSheet: View {
     }
 
     private func join() {
-        Self.logger.notice("Pair action invoked")
-        guard let url = URL(string: invitation.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let link = PairingInvitation.link(from: url) else {
-            Self.logger.error("Pair action rejected an invalid invitation")
-            error = "Enter a valid pairing link from the other device."
-            return
-        }
-        error = nil
+        Self.logger.notice("Add Remote Host accepted a pairing invitation")
         let child = Process()
         let input = Pipe()
         let output = Pipe()
@@ -123,7 +120,7 @@ struct PairingJoinSheet: View {
             try child.run()
             Self.logger.notice("Pair-join started with PID \(child.processIdentifier)")
             process = child
-            try input.fileHandleForWriting.write(contentsOf: Data(link.utf8))
+            try input.fileHandleForWriting.write(contentsOf: Data(invitation.utf8))
             try input.fileHandleForWriting.close()
         } catch {
             let failure = error as NSError
@@ -159,8 +156,12 @@ struct PairingJoinSheet: View {
                 process = nil
                 approval = nil
                 if let result, let address = result.endpoint {
-                    connect(address, result.label)
-                    dismiss()
+                    do {
+                        try connect(address, result.label)
+                        dismiss()
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
                 } else {
                     error = "Could not pair with the server. Ask for a new link and try again."
                 }
