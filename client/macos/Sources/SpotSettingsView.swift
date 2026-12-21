@@ -1314,7 +1314,7 @@ struct SpotSettingsView: View {
                         .accessibilityLabel("Notification position")
                         .padding(.bottom, 8)
                     }
-                    .frame(minHeight: 89)
+                    .frame(minHeight: 82)
                 }
             }
             section("Program Activity", subtitle: "How status from processes and agents is handled") {
@@ -1328,12 +1328,23 @@ struct SpotSettingsView: View {
                     toggleRow("Play sounds", value: $notificationSound)
                     rule
                     row("Sound volume") {
-                        Slider(value: $notificationVolume, in: 0...1)
-                            .accessibilityLabel("Sound volume").frame(width: 156)
-                            .disabled(!notificationSound)
+                        HStack(spacing: 6) {
+                            Button { notificationVolume = max(0, notificationVolume - 0.1) } label: {
+                                Image(systemName: "speaker.fill").frame(width: 9)
+                            }
+                            .accessibilityLabel("Volume Lower")
+                            Slider(value: $notificationVolume, in: 0...1)
+                                .accessibilityLabel("Sound volume")
+                                .help("Sets how loud the blocked, error, and done sounds play.")
+                                .frame(width: 158)
+                            Button { notificationVolume = min(1, notificationVolume + 0.1) } label: {
+                                Image(systemName: "speaker.wave.2.fill").frame(width: 18)
+                            }
+                            .accessibilityLabel("Volume Higher")
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!notificationSound)
                     }
-                    rule
-                    toggleRow("Include idle processes in activity", value: $showsIdle)
                     ForEach(ActivityNotificationEvent.allCases, id: \.self) { event in
                         rule
                         row(event.rawValue.capitalized) {
@@ -1342,6 +1353,8 @@ struct SpotSettingsView: View {
                             }
                         }
                     }
+                    rule
+                    toggleRow("Include idle processes in activity", value: $showsIdle)
                 }
             }
             section("System Notifications") {
