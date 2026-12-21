@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -167,7 +166,7 @@ func (t *Tunnel) startChild(ctx context.Context, spec Spec, addr *net.UnixAddr, 
 	defer writer.Close()
 	cmd.Stderr = writer
 	cmd.WaitDelay = time.Second
-	cmd.Cancel = func() error { return signalProcess(cmd.Process, syscall.SIGKILL) }
+	cmd.Cancel = func() error { return killProcess(cmd.Process) }
 	if err := startProcess(cmd); err != nil {
 		_ = reader.Close()
 		return nil, err
