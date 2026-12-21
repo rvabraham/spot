@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Inventory the Rex Linux help trees and compare isolated CLI workflows."""
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from collections import deque
+from pathlib import Path
+
+
+def env_for(root):
+    return {**os.environ, **dict.fromkeys(("HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"), str(root)),
+            "TERM": "xterm", "NO_COLOR": "1", "LC_ALL": "C.UTF-8"}
+
+
+def parse_help(help_text):
+    commands, flags = {}, set()
+    section = ""
+    for line in help_text.splitlines():
+        if line and not line[0].isspace() and line.endswith(":"):
+            section = line[:-1]
+        if section in {"Options", "Global options", "Flags", "Global Flags"}:
+            match = re.match(r"^  +((?:-[\w], )?--[\w-]+|-[\w])\b", line)
+            if match:
+                flags.update(match[1].split(", "))
+        elif section in {"Commands", "Available Commands", "Common commands", "Layout",
+                         "Resources", "Automation", "Server", "Other", "Additional Commands", "Additional commands"}:
+            match = re.match(r"^  ([\w-]+(?:, [\w-]+)*)(?: {2,}|$)", line)
+            if match:
+                name, *aliases = match[1].split(", ")
+                commands.setdefault(name, set()).update(aliases)
+    return commands, flags
+
+
+def crawl(executable, env):
+    queue, tree, spellings = deque([()]), {}, {}
+    while queue:
+        path = queue.popleft()
+        proc = subprocess.run([executable, *path, "--help"], env=env, capture_output=True, text=True, timeout=10)
+        if proc.returncode:
+            raise RuntimeError(f"{executable} {' '.join(path)} --help: {proc.stderr}")
+        commands, flags = parse_help(proc.stdout)
+        tree[path] = sorted(flags)
+        for name, aliases in sorted(commands.items()):
+            child = (*path, name)
+            queue.append(child)
+            for spelling in {name, *aliases}:
+                spellings[(*path, spelling)] = child
+    return tree, spellings
+
+
+def compare_help(rex, spot):
+    rex_tree, rex_commands = rex
+    spot_tree, spot_commands = spot
+    def resolve(path):
+        result = ()
+        for name in path:
+            result = spot_commands.get((*result, name))
+            if result is None:
+                return None
+        return result
+
+    return {
+        "commands": {" ".join(path): resolve(path) is not None for path in sorted(rex_commands)},
+        "flags": {f"{' '.join(path) or '<root>'} {flag}": flag in spot_tree.get(resolve(path), ())
+                  for path, flags in rex_tree.items() for flag in flags},
+    }
+
+
+@contextlib.contextmanager
+def foreground(binary, root, flags):
+    root.mkdir(mode=0o700)
+    env = env_for(root)
+    socket = root / "s"
+    endpoint = f"unix://{socket}"
+    with (root / "server.log").open("wb") as log:
+        server = subprocess.Popen([binary, "server", "run", "--listen", endpoint, "--restore=false", *flags],
+                                  env=env, stdout=log, stderr=log)
+        try:
+            for _ in range(500):
+                if socket.is_socket():
+                    break
+                if server.poll() is not None:
+                    raise RuntimeError(f"server exited: {root / 'server.log'}")
+                time.sleep(.02)
+            else:
+                raise RuntimeError(f"server socket not ready: {root / 'server.log'}")
+            for product in ("rex", "spot"):
+                runtime = root / product
+                runtime.mkdir(mode=0o700, exist_ok=True)
+                (runtime / "server.sock").symlink_to(socket)
+            yield env, endpoint
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+
+
+def workflows(client, server, root, flags=()):
+    rows = {}
+    with foreground(server, root, flags) as (env, endpoint):
+        def probe(name, args, check=lambda result: True, code=0):
+            try:
+                proc = subprocess.run([client, "-S", endpoint, "--autostart=false", *args],
+                                      env=env, capture_output=True, text=True, timeout=4)
+                try:
+                    ok = (code is None and proc.returncode != 0 or proc.returncode == code) and bool(check(proc))
+                except (KeyError, TypeError, IndexError, ValueError):
+                    ok = False
+                rows[name] = dict(ok=ok, code=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
+                return proc
+            except subprocess.TimeoutExpired:
+                rows[name] = dict(ok=False, timeout=True)
+                return None
+
+        def has(text):
+            return lambda p: text in p.stdout
+
+        def member(key, expected):
+            return lambda p: json.loads(p.stdout)[key] == expected
+
+        def created_id(p, key):
+            try:
+                return json.loads(p.stdout)[key] if p and p.returncode == 0 else f"missing-{key}"
+            except (KeyError, ValueError):
+                return f"missing-{key}"
+
+        probe("server-status-text", ("server", "status"), has("pid:"))
+        probe("server-status-empty", ("server", "status", "--json"), member("session_count", 0))
+        probe("api-call-status", ("api", "call", "server.status"), member("session_count", 0))
+        probe("api-describe-status", ("api", "describe", "server.status"), has("server.status"))
+        probe("api-list-quiet", ("api", "list", "-q"), has("server.status\n"))
+        probe("api-ls-alias", ("api", "ls", "-q"), has("server.status\n"))
+        probe("api-list-json", ("api", "list", "--json"),
+              lambda p: any(m["invoke"]["method"] == "server.status" for m in json.loads(p.stdout)["methods"]))
+        probe("api-call-unknown", ("api", "call", "parity.unknown"), lambda p: "parity.unknown" in p.stderr, code=None)
+        probe("whoami-json", ("whoami", "--json"), lambda p: isinstance(json.loads(p.stdout), dict))
+        probe("version-json", ("version", "--json"), member("platform", "linux_" + os.uname().machine.replace("x86_64", "amd64").replace("aarch64", "arm64")))
+        probe("client-list-json", ("client", "ls", "--json"), lambda p: bool(json.loads(p.stdout)))
+        probe("actions-json", ("actions", "--json"), lambda p: bool(json.loads(p.stdout)))
+        probe("hosts-list-empty", ("hosts", "list", "--json"), member("hosts", []))
+        probe("config-check", ("config", "check", "--json"), lambda p: isinstance(json.loads(p.stdout), dict))
+        probe("config-reload", ("config", "reload", "--json"), lambda p: isinstance(json.loads(p.stdout), dict))
+        for shell in ("bash", "zsh", "fish", "powershell", "nu"):
+            probe(f"completion-{shell}", ("completion", shell), lambda p: len(p.stdout) > 100)
+
+        new = probe("new-shell-env-window", ("new", "main", "--window", "home", "--json", "--shell=none",
+                    "--env", "PARITY_MARK=fixture", "--cwd", str(root), "--", "sh", "-c",
+                    'printf "ready:%s:%s\\n" "$PARITY_MARK" "${PWD##*/}"; cat'),
+                    lambda p: json.loads(p.stdout)["session_id"].startswith("session:"))
+        session = created_id(new, "session_id")
+        try:
+            initial, = json.loads(new.stdout)["initial_windows"]
+            window, block = initial["window_id"], initial["block_ids"][0]
+        except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+            window, block = "missing-window", "missing-block"
+        s = ("-s", session)
+        b = (*s, "-b", block)
+        probe("ls-json", ("ls", "--json"), has(session))
+        probe("list-alias", ("list",), has("main"))
+        probe("ls-quiet-full", ("ls", "-q", "--short=false"), has(session))
+        probe("session-list-alias", ("session", "list"), has("main"))
+        probe("session-inspect", ("session", "inspect", session), has("main"))
+        probe("session-rename", ("session", "rename", session, "renamed"))
+        probe("session-list-renamed", ("session", "ls"), has("renamed"))
+        probe("window-list", ("window", "ls", *s, "--json"), has(window))
+        probe("window-inspect", ("window", "inspect", *s, window), has(window))
+        probe("window-rename", ("window", "rename", *s, window, "original"))
+        probe("window-list-renamed", ("window", "list", *s), has("original"))
+        probe("block-list", ("block", "list", *s, "--json"), has(block))
+        probe("block-inspect", ("block", "inspect", *s, block), has(block))
+        probe("block-rename", ("block", "rename", *s, block, "original"))
+        probe("block-types", ("block", "types", "--json"), has("com.superlogical.terminal"))
+        probe("capture-env-cwd", ("capture", *b, "--trim"), has(f"ready:fixture:{root.name}"))
+        probe("send-text", ("send", *b, "linux-parity"))
+        probe("send-key-enter", ("send-key", *b, "enter"))
+        probe("capture-input", ("block", "capture", *b, "--trim"), has("linux-parity"))
+        probe("block-call-size", ("block", "call", *b, "size"), has("columns"))
+        probe("api-call-with-args", ("api", "call", "target.resolve", '{"queries":["renamed"],"kinds":["session"]}'),
+              lambda p: json.loads(p.stdout)["results"][0]["target"]["session_id"] == session)
+        probe("fwd-list-alias", ("fwd", "list", *s, "--json"), member("forwards", []))
+        probe("wait-live-timeout", ("wait", *s, block, "--for", "80ms"), lambda p: "timed out" in p.stderr, code=1)
+
+        second = probe("split-ratio-label", ("split", *b, "--split=below", "--ratio", "30", "--json",
+                                           "--label", "second", "--", "sleep", "60"), member("anchor_id", block))
+        try:
+            other, = json.loads(second.stdout)["block_ids"]
+        except (AttributeError, KeyError, TypeError, ValueError):
+            other = "missing-other"
+        probe("focus-block", ("focus", *s, other))
+        probe("block-focus-alias", ("block", "focus", *s, block))
+        probe("zoom-on", ("zoom", *b, "--on"))
+        probe("zoom-off", ("block", "zoom", *b, "--off"))
+        probe("swap-blocks", ("swap", *s, block, other))
+        probe("move-block", ("move", *s, other, "right", block, "--ratio", "35"))
+        probe("block-close", ("block", "close", *s, other))
+        proc = probe("window-new-no-focus", ("window", "new", *s, "extra", "--focus=false", "--json",
+                                             "--", "sleep", "60"), lambda p: json.loads(p.stdout)["window_id"].startswith("window:"))
+        other_window = created_id(proc, "window_id")
+        probe("window-focus", ("window", "focus", *s, other_window))
+        probe("window-close", ("window", "close", *s, other_window))
+
+        def child_result(expected):
+            return lambda p: len(json.loads(p.stdout)["block_ids"]) == 1 and p.stderr == expected
+        for subcommand, source, code, stderr in (("run", "exit 0", 0, ""),
+                                                  ("run", "exit 2", 2, "Error: exit status 2\n"),
+                                                  ("split", "sleep .1; exit 29", 29, "Error: exit status 29\n"),
+                                                  ("run", "kill -TERM $$", 1, "Error: signal: terminated\n")):
+            probe(f"{subcommand}-wait-{code}", (subcommand, *s, "--wait", "--json", "--shell=none", "--", "sh", "-c", source),
+                  child_result(stderr), code=code)
+        probe("run-wait-create-error", ("run", *s, "--wait", "--shell=none", "--", "/nonexistent/parity-command"),
+              lambda p: not p.stdout and "parity-command" in p.stderr, code=1)
+        probe("run-wait-bad-args", ("run", *s, "--wait"), lambda p: not p.stdout, code=None)
+        probe("kill-session", ("session", "kill", session))
+        probe("list-after-kill", ("ls", "--json"), lambda p: "renamed" not in p.stdout)
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for binary in ("spot", "stable", "preview"):
+        parser.add_argument(binary, type=lambda name: Path(name).resolve())
+    parser.add_argument("--trace-dir", type=Path, required=True)
+    args = parser.parse_args()
+    root = Path(tempfile.mkdtemp(prefix="cli-", dir=args.trace_dir.resolve()))
+    print(f"Evidence: {root}", flush=True)
+    spot_help = crawl(args.spot, env_for(root))
+    results, matched = {}, True
+    for label, rex, flags in (("Stable", args.stable, ()), ("Preview", args.preview, ("--api-revision=57",))):
+        rex_help = crawl(rex, env_for(root))
+        help_rows = compare_help(rex_help, spot_help)
+        behavior = {"rex": workflows(rex, rex, root / f"{label[0]}r"),
+                    "interop": workflows(rex, args.spot, root / f"{label[0]}i", flags),
+                    "spot": workflows(args.spot, args.spot, root / f"{label[0]}s", flags)}
+        baseline = {row for row, result in behavior["rex"].items() if result["ok"]}
+        counts = [f"help {kind} {sum(rows.values())}/{len(rows)}" for kind, rows in help_rows.items()]
+        for name in ("interop", "spot"):
+            failed = sorted(row for row in baseline if not behavior[name][row]["ok"])
+            counts.append(f"{name} workflows {len(baseline) - len(failed)}/{len(baseline)}")
+            if failed:
+                print(f"{label} {name} workflow differences: {', '.join(failed)}", flush=True)
+            matched &= not failed
+        unqualified = sorted(behavior["rex"].keys() - baseline)
+        if unqualified:
+            print(f"{label} baseline probes not qualified: {', '.join(unqualified)}", flush=True)
+        print(f"{label}: {'; '.join(counts)}", flush=True)
+        matched &= all(all(rows.values()) for rows in help_rows.values())
+        results[label] = dict(help=help_rows, behavior=behavior)
+    (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    return 0 if matched else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

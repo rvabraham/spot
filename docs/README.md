@@ -64,8 +64,15 @@ against private real Rex and Spot servers. They do not require the sibling
 
 ```sh
 python3.12 -B tools/parity/run-linux-smoke.py bin/spot "$STABLE" "$PREVIEW" --trace-dir "$TRACE"
+python3.12 -B tools/parity/run-linux-cli.py bin/spot "$STABLE" "$PREVIEW" --trace-dir "$TRACE"
 python3.12 -B tools/parity/bench-linux.py "$STABLE" "$STABLE" "$PREVIEW" bin/spot --trace-dir "$TRACE"
 ```
+
+The smoke checks launch Spot with `--api-revision=57` for the Preview comparison;
+the default is revision 31. The CLI run inventories the commands, aliases and
+flag spellings advertised by each Rex help tree, then compares workflow outcomes
+with both Rex and Spot as the client. A present help entry is not evidence that
+the underlying behavior is implemented.
 
 The benchmark uses the same Stable Rex CLI for every backend. It records setup
 time for 51 real panes, server-only PSS delta per idle pane, CLI-to-terminal

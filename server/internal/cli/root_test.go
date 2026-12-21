@@ -881,6 +881,39 @@ func TestWaitTargetNotFound(t *testing.T) {
 	}
 }
 
+func TestWaitTimeoutOverUnix(t *testing.T) {
+	dir, err := os.MkdirTemp("", "spot-wait-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "server.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	store, h, err := control.NewSessionControl(func(*http.Request) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	server := &http.Server{Handler: h}
+	defer server.Close()
+	go server.Serve(listener)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := control.CallUnix(ctx, socket, "session.create", json.RawMessage(`{"label":"work"}`)); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	app := App{IO: IO{Stdout: &out, Stderr: &diagnostics}}
+	err = app.Run(ctx, "spot", []string{"-S", "unix://" + socket, "wait", "work", "--for", "80ms"})
+	if ExitStatus(err) != 1 || out.Len() != 0 || diagnostics.String() != "Error: wait timed out after 80ms: context deadline exceeded\n" {
+		t.Fatalf("wait: %q %q %v", out.String(), diagnostics.String(), err)
+	}
+}
+
 func TestRunAndSplitWait(t *testing.T) {
 	store, h, err := control.NewSessionControl(func(*http.Request) bool { return true }, control.TerminalCreator())
 	if err != nil {
@@ -1053,6 +1086,17 @@ func TestForwardListAndCloseOverFixture(t *testing.T) {
 	}
 	if out, warnings, err := run("ls", "--short=false"); err != nil || !strings.Contains(out, "127.0.0.1:8080") || !strings.Contains(out, "away") || !strings.Contains(warnings, "1 forward has no client") {
 		t.Fatalf("list: %s, %s, %v", out, warnings, err)
+	}
+	var aliasOut bytes.Buffer
+	alias := NewRoot()
+	alias.SetOut(&aliasOut)
+	alias.SetErr(io.Discard)
+	alias.SetArgs([]string{"-S", srv.URL, "fwd", "list", "--json"})
+	var result struct {
+		Forwards []forwardListRow `json:"forwards"`
+	}
+	if err := alias.Execute(); err != nil || json.Unmarshal(aliasOut.Bytes(), &result) != nil || len(result.Forwards) != 2 {
+		t.Fatalf("fwd list: %q, %v", aliasOut.String(), err)
 	}
 	if _, _, err := run("close", "orphan", "shell"); ExitStatus(err) != 3 || len(closed) != 0 {
 		t.Fatalf("invalid selection: %v, %d closed", err, len(closed))
