@@ -3,6 +3,21 @@
 From `server/`: `go test ./...` or `go build ./cmd/spot`. On Linux, run `make` from the repository root to build `bin/spot` with terminal snapshots (requires cgo and compatible libghostty-vt).
 The [parity harnesses](../tools/parity/) use [vendored input data](../tools/parity/vendor/) and private sockets.
 
+Build with `make GOFLAGS=-buildvcs=false` for wire replay, then run the
+vendored Linux suites with Python 3.12. Set `STABLE` and `PREVIEW` to copies
+of the corresponding Rex executables under `$HOME/rex-trace`.
+
+```sh
+python3.12 -B tools/parity/run-clean-shell-queue.py bin/spot "$STABLE" "$PREVIEW" "$TRACE/shell.tsv"
+for channel in Stable Preview; do
+  python3.12 -B tools/parity/run-clean-wire-interop.py bin/spot "$STABLE" "$TRACE/shell.tsv" \
+    "$TRACE/$channel-wire.tsv" "$TRACE/$channel-wire.json" --preview "$PREVIEW" --channel "$channel"
+done
+```
+
+Check the printed counters; the replay scripts can exit successfully even when
+a comparison fails.
+
 ## Linux verification
 
 On Linux with a running systemd user manager, `spot server install` enables
