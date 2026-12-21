@@ -56,6 +56,10 @@ let element = AXUIElementCreateApplication(app.processIdentifier)
 switch args[0] {
 case "bounds":
     guard app.isActive else { fail("Activate the app before capture") }
+    let size = args.dropFirst(2).compactMap(Int.init)
+    guard args.count == 2 || (args.count == 4 && size.count == 2 && size.allSatisfy({ $0 > 0 })) else {
+        fail("Expected WIDTH HEIGHT")
+    }
     let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
     for window in windows where window[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier {
         guard window[kCGWindowLayer as String] as? Int == 0,
@@ -63,7 +67,8 @@ case "bounds":
               let id = window[kCGWindowNumber as String] as? UInt32,
               let dictionary = window[kCGWindowBounds as String] as? [String: Any],
               let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary),
-              bounds.width > 200, bounds.height > 100 else { continue }
+              bounds.width > 200, bounds.height > 100,
+              size.isEmpty || (Int(bounds.width) == size[0] && Int(bounds.height) == size[1]) else { continue }
         try printJSON(WindowSnapshot(id: id, x: Int(bounds.minX), y: Int(bounds.minY),
                                      width: Int(bounds.width), height: Int(bounds.height)))
         exit(0)
