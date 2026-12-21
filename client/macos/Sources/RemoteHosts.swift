@@ -205,16 +205,16 @@ struct RemoteHostEditor: View {
                         TextField("Host URL", text: $draft.address,
                                   prompt: Text("ssh://you@studio.local").foregroundStyle(.tertiary))
                             .textFieldStyle(.plain)
-                            .modifier(HostTextFieldBezel(focused: urlFocused))
                             .accessibilityLabel("Host URL")
                             .focused($urlFocused)
+                            .modifier(HostTextFieldBezel(focused: urlFocused))
                     }
                     Divider()
                     field("Name") {
                         TextField("Host name", text: $draft.name, prompt: Text("Host Name"))
                             .textFieldStyle(.plain)
-                            .modifier(HostTextFieldBezel(focused: false))
                             .accessibilityLabel("Host name")
+                            .modifier(HostTextFieldBezel(focused: false))
                     }
                     Divider()
                     field("Icon", trailing: 0) {

@@ -174,11 +174,12 @@ private struct NotificationDisclosureStyle: DisclosureGroupStyle {
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            .padding(.vertical, 6)
 
             if configuration.isExpanded {
                 configuration.content
@@ -1558,7 +1559,7 @@ struct SpotSettingsView: View {
             }
             section("Animation") {
                 card {
-                    row("Animation Style") {
+                    row("Animation style", minHeight: 44) {
                         SettingsSegmentedPicker(title: "Animation style",
                                                 options: [("Snappy", .snappy, 62, nil),
                                                           ("Natural", .natural, 61, nil), ("Off", .off, 36, nil)],
@@ -1582,7 +1583,9 @@ struct SpotSettingsView: View {
                 card {
                     row("Shortcut") { quickTerminalShortcutEditor }
                     rule
-                    toggleRow("Close when focus is lost", value: $quickHideOnBlur)
+                    toggleRow("Close when focus is lost", value: $quickHideOnBlur,
+                              subtitle: "Hide the quick terminal when you click another window. When off, it stays on top.",
+                              minHeight: 47)
                     rule
                     settingsLink("Customize Quick Terminal", to: .customizeQuickTerminal)
                 }
@@ -1601,7 +1604,7 @@ struct SpotSettingsView: View {
                 }
             section("Import Theme") {
                 card {
-                    row("Import a JSON terminal theme") {
+                    row("Import a terminal theme from a JSON file.", minHeight: 45) {
                         Button("Import") { importingTheme = true }.buttonBorderShape(.capsule)
                     }
                     if let themeImportError {
@@ -1660,7 +1663,7 @@ struct SpotSettingsView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 10)
                     terminalSample
                         .padding(.horizontal, -4)
                         .padding(.bottom, 6)
@@ -1690,7 +1693,8 @@ struct SpotSettingsView: View {
                         .labelsHidden().pickerStyle(.segmented).controlSize(.large).frame(width: 209)
                     }
                     rule
-                    toggleRow("Force style", value: $forceCursorShape)
+                    toggleRow("Force style", value: $forceCursorShape,
+                              subtitle: "Ignore program requests to change cursor shape.")
                     rule
                     row("Cursor shader") {
                         Picker("Cursor shader", selection: Binding(
@@ -1894,12 +1898,17 @@ struct SpotSettingsView: View {
                         }
                         .disclosureGroupStyle(NotificationDisclosureStyle())
                     }
-                    rule
+                }
+                card {
                     toggleRow("Include idle processes in activity", value: $showsIdle)
                 }
             }
             section("System Notifications") {
-                card { toggleRow("Terminal notifications", value: $terminalAlerts) }
+                card {
+                    toggleRow("Terminal notifications", value: $terminalAlerts,
+                              subtitle: "Allow terminal programs to send system notifications.",
+                              minHeight: 45, prominentSubtitle: true)
+                }
             }
         case .developer:
             section("Developer") {
@@ -2504,7 +2513,7 @@ struct SpotSettingsView: View {
     }
 
     private func typographyControl<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             settingsControlHeading(title)
                 .accessibilityAddTraits(.isHeader)
             content()
