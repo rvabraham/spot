@@ -1,0 +1,25 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 77;
+  objects = {
+    100000000000000000000001 = {isa = PBXProject; buildConfigurationList = 100000000000000000000010; compatibilityVersion = "Xcode 16.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 100000000000000000000002; preferredProjectObjectVersion = 77; productRefGroup = 100000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (100000000000000000000004); };
+    100000000000000000000002 = {isa = PBXGroup; children = (100000000000000000000005, 100000000000000000000003); sourceTree = "<group>"; };
+    100000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000006); name = Products; sourceTree = "<group>"; };
+    100000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = 100000000000000000000011; buildPhases = (100000000000000000000007, 100000000000000000000008, 100000000000000000000009); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (100000000000000000000005); name = Spot; productName = Spot; productReference = 100000000000000000000006; productType = "com.apple.product-type.application"; };
+    100000000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = Sources; sourceTree = "<group>"; };
+    100000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spot.app; sourceTree = BUILT_PRODUCTS_DIR; };
+    100000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+    100000000000000000000008 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+    100000000000000000000009 = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); name = "Bundle Spot and Ghostty"; runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "\"$SRCROOT/bundle-runtime.sh\"\n"; };
+    100000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000012, 100000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    100000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000014, 100000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    100000000000000000000012 = {isa = XCBuildConfiguration; buildSettings = {}; name = Debug; };
+    100000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = {}; name = Release; };
+    100000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; baseConfigurationReference = 100000000000000000000016; name = Debug; };
+    100000000000000000000015 = {isa = XCBuildConfiguration; buildSettings = {}; baseConfigurationReference = 100000000000000000000016; name = Release; };
+    100000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Spot.xcconfig; sourceTree = "<group>"; };
+  };
+  rootObject = 100000000000000000000001;
+}
