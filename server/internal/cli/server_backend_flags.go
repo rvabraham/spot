@@ -63,16 +63,17 @@ func (b serverBackendFlags) validate(cmd *cobra.Command, detached bool) error {
 }
 
 func (b serverBackendFlags) checkAvailable(cmd *cobra.Command) error {
-	if b.tailscale {
-		if b.keyFile != "" {
-			if _, err := readTailscaleAuthKey(cmd.InOrStdin(), b.keyFile); err != nil {
-				return err
-			}
-		}
-		return errors.New("embedded Tailscale is unavailable in this Spot build")
-	}
 	if b.pluginReload || len(b.blockDirs) > 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning: executable block plugins are unavailable in this Spot build")
 	}
 	return nil
+}
+
+func (b serverBackendFlags) configureListeners(l *serverListeners) {
+	l.tailscale = b.tailscale
+	l.tailscaleKey = b.keyFile
+	l.tailnet.Hostname = b.hostname
+	l.tailnet.AllowTailnetMembers = b.allowMembers
+	l.tailnet.ControlURL = b.controlURL
+	l.tailnet.AdvertiseTags = b.tags
 }

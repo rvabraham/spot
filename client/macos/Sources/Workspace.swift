@@ -378,6 +378,7 @@ final class Workspace: ObservableObject {
     let remoteHosts: RemoteHosts
     var openSettings: ((SettingsDestination) -> Void)?
     var openOnboarding: (() -> Void)?
+    var openPairing: (() -> Void)?
     var openNewWindow: (() -> Void)?
     var toggleQuickTerminal: (() -> Void)?
     var appUpdates: AppUpdates?
@@ -962,6 +963,13 @@ final class Workspace: ObservableObject {
         worker.async { [weak self, runtime] in
             let status = runtime.readLocalServerStatus()
             DispatchQueue.main.async { self?.localServerStatus = status }
+        }
+    }
+
+    func requestPairing(_ command: DevicePairingCommand, completion: @escaping (Result<DevicePairingReply, Error>) -> Void) {
+        worker.async { [runtime] in
+            let result = Result { try runtime.requestPairing(command) }
+            DispatchQueue.main.async { completion(result) }
         }
     }
 
@@ -1788,6 +1796,13 @@ final class Workspace: ObservableObject {
                   let pid = result["pid"] as? Int, let revision = result["api_revision"] as? Int else { return nil }
             return LocalServerStatus(pid: pid, apiRevision: revision, version: result["rex_version"] as? String,
                                      startedAt: result["started_at"] as? String)
+        }
+
+        func requestPairing(_ command: DevicePairingCommand) throws -> DevicePairingReply {
+            guard let localControl else { throw SpotError.message("Start Spot Server to pair a device.") }
+            let reply = try localControl.request(command.method, command.payload, timeout: command.opensInvitation ? 30 : 8)
+            let data = try JSONSerialization.data(withJSONObject: reply)
+            return try JSONDecoder().decode(DevicePairingReply.self, from: data)
         }
 
         func newSession(retrySelected: Bool = false, label: String? = nil,

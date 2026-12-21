@@ -96,6 +96,7 @@ func (t *endpoint) serverStart(cmd *cobra.Command, opts serverStartOptions) erro
 	if err := opts.backends.validate(cmd, true); err != nil {
 		return err
 	}
+	opts.backends.configureListeners(&opts.listeners)
 	if opts.elevated {
 		if runtime.GOOS != "windows" {
 			return errors.New("--elevated is for Windows only. A Spot server here always runs with the rights of the user who starts it")

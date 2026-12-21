@@ -69,7 +69,7 @@ final class ControlConnection {
         }
     }
 
-    func request(_ method: String, _ payload: Object = [:]) throws -> Object {
+    func request(_ method: String, _ payload: Object = [:], timeout: TimeInterval = 8) throws -> Object {
         let id = UUID().uuidString
         let bytes = try JSONSerialization.data(withJSONObject: ["type": "request", "id": id,
                                                                  "method": method, "payload": payload])
@@ -87,7 +87,7 @@ final class ControlConnection {
             lock.unlock()
         }
         try socket.send(opcode: 1, bytes)
-        guard reply.ready.wait(timeout: .now() + 8) == .success, let result = reply.result else {
+        guard reply.ready.wait(timeout: .now() + timeout) == .success, let result = reply.result else {
             throw SpotError.message("\(method) timed out")
         }
         return try result.get()

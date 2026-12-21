@@ -629,6 +629,10 @@ struct SpotSettingsView: View {
     var setClientLabel: ((String, @escaping (Result<Void, Error>) -> Void) -> Void)? = nil
     var copyVersionInfo: (() -> Void)? = nil
     var appUpdates: AppUpdates? = nil
+    var showPairing: Binding<Bool> = .constant(false)
+    var requestPairing: DevicePairingRequest = { _, complete in
+        complete(.failure(SpotError.message("Spot Server is unavailable.")))
+    }
     @State private var appUpdateAutomationVisible = false
     @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginItemMessage: String?
@@ -847,8 +851,11 @@ struct SpotSettingsView: View {
             TailscaleSetupSheet(cli: tailscaleCLI, status: tailscaleStatus, busy: tailscaleBusy,
                                error: tailscaleError, refresh: refreshTailscale, signIn: signInToTailscale)
         }
+        .sheet(isPresented: showPairing) {
+            DevicePairingSheet(request: requestPairing)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if destination == .server { refreshTailscale() }
+            if destination == .server || showPairing.wrappedValue { refreshTailscale() }
         }
         .task(id: destination) {
             if destination == .server { refreshTailscale() }
@@ -1145,15 +1152,15 @@ struct SpotSettingsView: View {
                                 .font(.system(size: 11)).foregroundStyle(settingsSecondaryLabelColor)
                         }
                         Spacer()
-                        Button(action: openTailscaleSetup) {
-                            Label("Set Up…", systemImage: "qrcode")
+                        Button { showPairing.wrappedValue = true } label: {
+                            Label(tailscaleStatus?.isRunning == true ? "Pair…" : "Set Up…", systemImage: "qrcode")
                                 .foregroundStyle(serverActionForeground)
                                 .padding(.horizontal, -2)
                         }
                             .buttonStyle(.borderedProminent)
                             .buttonBorderShape(.capsule)
                             .tint(serverActionTint)
-                            .accessibilityLabel("Set up Tailscale to pair a device")
+                            .accessibilityLabel("Pair Device")
                     }
                     .frame(maxWidth: .infinity, minHeight: 45, alignment: .leading)
                 }

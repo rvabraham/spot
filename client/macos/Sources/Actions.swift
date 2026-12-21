@@ -231,6 +231,8 @@ extension Workspace {
             return openSettings != nil
         case "client.onboarding":
             return openOnboarding != nil
+        case "client.pair_device":
+            return openPairing != nil
         case "client.window.new":
             return openNewWindow != nil && currentSession != nil
         case "client.quick_terminal.toggle":
@@ -378,6 +380,7 @@ extension Workspace {
         case "client.host.add": remoteHostEditor = RemoteHosts.Draft()
         case "client.settings": openSettings?(.general)
         case "client.onboarding": openOnboarding?()
+        case "client.pair_device": openPairing?()
         case "client.theme.change": openSettings?(.themes)
         case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
         case "client.window.new": openNewWindow?()

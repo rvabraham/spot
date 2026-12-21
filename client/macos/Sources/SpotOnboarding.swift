@@ -17,6 +17,7 @@ struct SpotOnboarding: View {
 
     @Binding var appearance: SpotAppearance
     let showSettings: (SettingsDestination) -> Void
+    var openPairing: (() -> Void)? = nil
     let finish: () -> Void
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
@@ -132,6 +133,10 @@ struct SpotOnboarding: View {
                     .frame(height: 208)
                     .accessibilityHidden(true)
                 Button("Set Up Now…") { showSettings(.remoteHosts) }.buttonBorderShape(.capsule)
+                if let openPairing {
+                    Button("Pair…", action: openPairing).buttonBorderShape(.capsule)
+                        .accessibilityLabel("Pair with This Mac")
+                }
             }
             .frame(width: 400).padding(.vertical, 16)
             .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 13))

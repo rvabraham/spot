@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	wire "github.com/rvabraham/spot/server/internal/netapi/control"
 	control "github.com/rvabraham/spot/server/internal/server/http"
@@ -32,6 +31,7 @@ type statusReport struct {
 	PID          int              `json:"pid"`
 	Instance     string           `json:"instance_id"`
 	Host         string           `json:"host_id"`
+	LegacyHost   string           `json:"legacy_host_id"`
 	Started      string           `json:"started_at"`
 	Version      string           `json:"rex_version"`
 	Revision     int              `json:"api_revision"`
@@ -41,9 +41,11 @@ type statusReport struct {
 	Listeners    []serverListener `json:"listeners"`
 	LogPath      string           `json:"log_path"`
 	You          principalReport  `json:"you"`
-	Tailscale    struct {
-		State string `json:"state"`
-	} `json:"tailscale"`
+	Tailscale    *tailscaleStatus `json:"tailscale"`
+}
+
+func (s statusReport) matchesHost(id string) bool {
+	return id == s.Host || id != "" && id == s.LegacyHost
 }
 
 func (t *endpoint) newServerStatusCommand() *cobra.Command {
@@ -239,20 +241,11 @@ func renderServerStatus(out io.Writer, endpoint string, status statusReport) err
 			return err
 		}
 	}
-	started := status.Started
-	if runtime.GOOS == "darwin" {
-		if at, err := time.Parse(time.RFC3339Nano, started); err == nil {
-			started = at.UTC().Format(time.RFC3339)
-		}
+	_, err := fmt.Fprintf(out, "started: %s\nversion: %s\napi: revision %d (supports %d to %d)\nexit-empty: %t\nsessions: %d\n", status.Started, status.Version, status.Revision, status.MinRevision, status.Revision, status.ExitEmpty, status.SessionCount)
+	if err != nil || status.Tailscale == nil || status.Tailscale.State == "disabled" && status.Tailscale.Error == "" {
+		return err
 	}
-	_, err := fmt.Fprintf(out, "started: %s\nversion: %s\napi: revision %d (supports %d to %d)\nexit-empty: %t\nsessions: %d\n", started, status.Version, status.Revision, status.MinRevision, status.Revision, status.ExitEmpty, status.SessionCount)
-	if err == nil && runtime.GOOS == "darwin" && status.Tailscale.State != "" {
-		_, err = fmt.Fprintln(out, "tailscale:", status.Tailscale.State)
-	}
-	if err == nil && status.LogPath != "" {
-		_, err = fmt.Fprintln(out, "log:", status.LogPath)
-	}
-	return err
+	return writeTailscaleStatus(out, *status.Tailscale)
 }
 
 func formatServerListener(listener serverListener) string {

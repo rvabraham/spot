@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"github.com/skip2/go-qrcode"
 	"github.com/spf13/cobra"
@@ -14,7 +15,8 @@ import (
 func (t *endpoint) newServerTailscalePairCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{Use: "pair", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		raw, err := t.readServerStatus(cmd)
+		target := t.pairEndpoint()
+		raw, err := target.readServerStatus(cmd)
 		if err != nil {
 			return err
 		}
@@ -24,28 +26,28 @@ func (t *endpoint) newServerTailscalePairCommand() *cobra.Command {
 		if err := json.Unmarshal(raw, &report); err != nil {
 			return err
 		}
-		address, err := pairingURL(report.Tailscale)
+		address, err := pairingURL(report.Tailscale, t.networkInvocation())
 		if err != nil {
 			return err
 		}
 		if asJSON {
 			return writePairingJSON(cmd.OutOrStdout(), address)
 		}
-		return writePairing(cmd.OutOrStdout(), address)
+		return writePairing(cmd.OutOrStdout(), address, colorEnabled(t.color, t.env, cmd.OutOrStdout()))
 	}}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output the address as JSON")
 	return cmd
 }
 
 // ? Shared-server diagnostics are not available in the fixture.
-func pairingURL(status tailscaleStatus) (string, error) {
+func pairingURL(status tailscaleStatus, invocation string) (string, error) {
 	switch status.State {
 	case "":
 		return "", errors.New("this server does not support Tailscale")
 	case "disabled":
-		return "", errors.New("tailscale is off (turn it on with 'spot server tailscale on')")
+		return "", fmt.Errorf("tailscale is off (turn it on with '%s server tailscale on')", invocation)
 	case "needs_login":
-		return "", errors.New("tailscale needs you to sign in (run 'spot server tailscale login')")
+		return "", fmt.Errorf("tailscale needs you to sign in (run '%s server tailscale login')", invocation)
 	case "needs_machine_approval":
 		return "", errors.New("tailscale is waiting for this device to be approved in the admin console")
 	}
@@ -60,13 +62,26 @@ func pairingURL(status tailscaleStatus) (string, error) {
 }
 
 func writePairingJSON(out io.Writer, address string) error {
-	return json.NewEncoder(out).Encode(struct {
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(struct {
 		URL string `json:"url"`
 	}{address})
 }
 
-func writePairing(out io.Writer, address string) error {
-	qr, err := renderQRCode(address)
+func (t *endpoint) networkInvocation() string {
+	if t.server == "" {
+		return "spot"
+	}
+	server := t.server
+	if strings.ContainsAny(server, " \t\n'") {
+		server = shellQuote(server)
+	}
+	return "spot -S " + server
+}
+
+func writePairing(out io.Writer, address string, colored bool) error {
+	qr, err := renderQRCode(address, colored)
 	if err != nil {
 		return err
 	}
@@ -74,11 +89,26 @@ func writePairing(out io.Writer, address string) error {
 	return err
 }
 
-// ? Plain output omits the native terminal color mode.
-func renderQRCode(address string) (string, error) {
+func renderQRCode(address string, colored bool) (string, error) {
 	code, err := qrcode.New(address, qrcode.Medium)
 	if err != nil {
 		return "", err
 	}
-	return code.ToSmallString(true), nil
+	plain := code.ToSmallString(true)
+	if !colored {
+		return plain, nil
+	}
+	var out strings.Builder
+	rows := strings.Split(strings.TrimSuffix(plain, "\n"), "\n")
+	for i, row := range rows {
+		if i == len(rows)-1 {
+			out.WriteString("\x1b[38;5;231m")
+			out.WriteString(strings.Repeat("▀", len(code.Bitmap())))
+		} else {
+			out.WriteString("\x1b[38;5;231m█\x1b[38;5;16;48;5;231m")
+			out.WriteString(row[1:])
+		}
+		out.WriteString("\x1b[0m\n")
+	}
+	return out.String(), nil
 }

@@ -75,7 +75,7 @@ func (s *SessionControl) bootstrap(ctx context.Context, args bootstrapArgs) (any
 		Selected    *bootstrapAttachment  `json:"selected_session"`
 		Attached    []bootstrapAttachment `json:"attached_sessions,omitempty"`
 		DataTickets []bootstrapDataTicket `json:"data_tickets,omitempty"`
-	}{ClientID: scope.id, Status: s.fixtureStatus(), All: all}
+	}{ClientID: scope.id, Status: s.fixtureStatus(ctx), All: all}
 	s.mu.RLock()
 	sessions := slices.Clone(s.sessions)
 	s.mu.RUnlock()

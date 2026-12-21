@@ -50,7 +50,7 @@ func (t *endpoint) runWait(ctx context.Context, query string, scope scopeOptions
 		return nil, 0, err
 	}
 	open, cancel := context.WithTimeout(ctx, t.timeout)
-	client, err := t.connect(open)
+	client, err := t.openControl(open)
 	cancel()
 	if err != nil {
 		return nil, 0, err

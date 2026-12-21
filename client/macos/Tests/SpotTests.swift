@@ -203,6 +203,33 @@ final class SpotTests: HelperOwningTestCase {
     }
 
     @MainActor
+    func testPairingUsesLocalServerAndRoutesPaletteAction() throws {
+        let root = URL(fileURLWithPath: "/tmp/spot-pair-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(bundle: try appBundle(), serverRoot: root)
+        defer { workspace.shutdown() }
+        var opened = false
+        workspace.openPairing = { opened = true }
+        XCTAssertTrue(workspace.perform("client.pair_device"))
+        XCTAssertTrue(opened)
+        workspace.start()
+        let status = expectation(description: "Local pairing status")
+        workspace.requestPairing(.status) { result in
+            XCTAssertEqual(try? result.get().pairing?.state, "off")
+            XCTAssertEqual(try? result.get().tailscale?.state, "disabled")
+            status.fulfill()
+        }
+        let closed = expectation(description: "Local pairing invitation closed")
+        workspace.requestPairing(.close) { result in
+            XCTAssertEqual(try? result.get().pairing?.state, "off")
+            closed.fulfill()
+        }
+        wait(for: [status, closed], timeout: 10)
+        XCTAssertEqual(DevicePairingCommand.confirm("peer").payload, ["device_id": "peer"])
+        XCTAssertNotNil(DevicePairingSheet.makeQR("rex://pair?a=test"))
+    }
+
+    @MainActor
     func testLiveTerminalSchedulesMetalFramesOnAttachAndResize() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 160),

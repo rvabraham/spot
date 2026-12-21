@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,43 @@ import (
 	"github.com/rvabraham/spot/server/internal/netapi/control"
 	"github.com/rvabraham/spot/server/internal/server"
 )
+
+func TestControlRevokesRemovedOrigin(t *testing.T) {
+	var revoked atomic.Bool
+	h := Control{
+		Authorize:      func(*http.Request) bool { return true },
+		OriginPatterns: []string{"https://app.example.test"},
+		FilterOrigins: func(patterns []string) []string {
+			if revoked.Load() {
+				return nil
+			}
+			return patterns
+		},
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, srv.URL+"/api/control", &websocket.DialOptions{
+		Subprotocols: []string{ControlProtocol},
+		HTTPHeader:   http.Header{"Origin": []string{"https://app.example.test"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	revision := Revision
+	if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: &revision}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readControl(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	revoked.Store(true)
+	if _, err := readControl(ctx, conn); err == nil || ctx.Err() != nil {
+		t.Fatalf("expected the server to close the connection before the deadline, got %v", err)
+	}
+}
 
 func TestControlStatus(t *testing.T) {
 	h := Control{Authorize: func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer test" },
