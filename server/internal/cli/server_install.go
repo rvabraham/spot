@@ -5,10 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
 
-	"github.com/spf13/cobra"
 	"github.com/rvabraham/spot/server/internal/install"
+	"github.com/spf13/cobra"
 )
 
 type serverInstallOptions struct {
@@ -26,8 +25,8 @@ func serverInstallFlags(cmd *cobra.Command, opts *serverInstallOptions) {
 func (t *endpoint) newServerInstallCommand() *cobra.Command {
 	var opts serverInstallOptions
 	cmd := &cobra.Command{Use: "install [ssh://[USER@]HOST[:PORT]] [-- SERVER-FLAG...]", Args: serverInstallArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		operands, _, _ := splitInstallArgs(cmd, args)
-		return t.serverInstall(cmd, operands, opts)
+		operands, serverArgs, _ := splitInstallArgs(cmd, args)
+		return t.serverInstall(cmd, operands, serverArgs, opts)
 	}}
 	serverInstallFlags(cmd, &opts)
 	cmd.Flags().BoolVar(&opts.pkg, "package", false, "install the package for the machine")
@@ -45,12 +44,12 @@ func (t *endpoint) newServerUninstallCommand() *cobra.Command {
 	return cmd
 }
 
-func (t *endpoint) serverInstall(cmd *cobra.Command, operands []string, opts serverInstallOptions) error {
+func (t *endpoint) serverInstall(cmd *cobra.Command, operands, serverArgs []string, opts serverInstallOptions) error {
 	if len(operands) == 0 {
 		if err := remoteOnlyFlag(cmd, "label", "channel", "package"); err != nil {
 			return err
 		}
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		return localServerInstall(cmd, serverArgs, opts)
 	}
 	if opts.user || cmd.Flags().Changed("label") {
 		// ? The remote installer does not expose service-lifetime or host-registration controls.
@@ -75,7 +74,7 @@ func remoteOnlyFlag(cmd *cobra.Command, flags ...string) error {
 
 func (t *endpoint) serverUninstall(cmd *cobra.Command, operands []string, opts serverInstallOptions) error {
 	if len(operands) == 0 {
-		return &install.UnsupportedError{OS: runtime.GOOS}
+		return localServerUninstall(cmd, opts)
 	}
 	return t.serverUninstallSSH(cmd, operands[0], opts)
 }
