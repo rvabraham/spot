@@ -35,7 +35,6 @@ struct NativeTerminalView: NSViewRepresentable {
     @AppStorage(WorkspacePreference.inactiveContent) private var inactiveContent = 0.7
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
-    @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
     @AppStorage(WorkspacePreference.darkTheme) private var darkTheme = "merino-dark"
@@ -83,7 +82,6 @@ struct NativeTerminalView: NSViewRepresentable {
         view.lineHeight = lineHeight
         view.optionKey = optionKey
         view.padding = CGSize(width: paddingX, height: paddingY)
-        view.fillPaddingWithProgramColor = paddingColor == "extend-always"
         view.cometEnabled = cursorShadersEnabled && cursorShader == "comet"
         view.focusFollowsMouse = focusFollowsMouse && !workspace.palette && !workspace.sessionPicker
         view.input = { [weak workspace] in workspace?.terminal("write", pane: pane.id, args: ["data": $0]) }
@@ -151,7 +149,6 @@ final class PlatformRenderView: NSView {
         }
     }
     var padding = CGSize(width: 8, height: 8)
-    var fillPaddingWithProgramColor = false
     var cometEnabled = false
     var focusFollowsMouse = false
     private var focusTracking: NSTrackingArea?
@@ -319,15 +316,15 @@ final class PlatformRenderView: NSView {
                 }
                 surface?.themePalette = imported?.palette ?? []
             }
-            bg = renderBackground(theme: bg)
+            let programBackground = surface?.programBackground
+            bg = programBackground ?? Self.tintedBackground(bg, tint: darkGlassTint)
             colors.textOpacity = textOpacity
             let animating = try renderer.present(surface: surface, drawable: drawable,
                                                 cellSize: CGSize(width: cell.width * scale, height: cell.height * scale),
                                                 fontSize: fontSize * scale,
                                                 origin: CGPoint(x: padding.width * scale, y: padding.height * scale),
                                                 foreground: fg, background: bg,
-                                                transparentBackground: showsBackdrop &&
-                                                    !(fillPaddingWithProgramColor && surface?.programBackground != nil),
+                                                transparentBackground: showsBackdrop && programBackground == nil,
                                                 focused: wantsFocus && window.isKeyWindow, blinkVisible: cursorBlinkVisible,
                                                 cometEnabled: cometEnabled, fontOptions: fontOptions, colorOptions: colors,
                                                 observeDrawable: observeDrawable)
@@ -343,11 +340,6 @@ final class PlatformRenderView: NSView {
             TerminalRenderDiagnostics.log("update failed: \(error)")
             setAccessibilityValue(error.localizedDescription)
         }
-    }
-
-    func renderBackground(theme: NSColor) -> NSColor {
-        if fillPaddingWithProgramColor, let fill = surface?.programBackground { return fill }
-        return Self.tintedBackground(theme, tint: darkGlassTint)
     }
 
     static func glassTint(scheme: ColorScheme, style: SettingsInterfaceStyle, focused: Bool) -> CGFloat {
