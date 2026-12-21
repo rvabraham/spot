@@ -1,0 +1,190 @@
+{
+  ">": {
+    "headers": [
+      "GET /api/control HTTP/1.1",
+      "Host: rex",
+      "User-Agent: Go-http-client/1.1",
+      "Connection: Upgrade",
+      "Sec-Websocket-Extensions: permessage-deflate; client_no_context_takeover; server_no_context_takeover",
+      "Sec-Websocket-Protocol: rex.control.v1",
+      "Sec-Websocket-Version: 13",
+      "Upgrade: websocket",
+      "Accept-Encoding: gzip"
+    ],
+    "frames": [
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": true,
+        "compressed": false,
+        "length": 34,
+        "json": {
+          "type": "hello",
+          "api_revision": 31
+        }
+      },
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": true,
+        "compressed": false,
+        "length": 60,
+        "json": {
+          "type": "request",
+          "id": "control-1",
+          "method": "server.status"
+        }
+      },
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": true,
+        "compressed": false,
+        "length": 61,
+        "json": {
+          "type": "request",
+          "id": "control-2",
+          "method": "server.version"
+        }
+      },
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": true,
+        "compressed": false,
+        "length": 60,
+        "json": {
+          "type": "request",
+          "id": "control-3",
+          "method": "server.whoami"
+        }
+      }
+    ]
+  },
+  "<": {
+    "headers": [
+      "HTTP/1.1 101 Switching Protocols",
+      "Connection: Upgrade",
+      "Sec-Websocket-Extensions: permessage-deflate; client_no_context_takeover; server_no_context_takeover",
+      "Sec-Websocket-Protocol: rex.control.v1",
+      "Upgrade: websocket",
+      "Date: Sat, 12 Dec 2026 20:29:31 GMT"
+    ],
+    "frames": [
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": false,
+        "compressed": false,
+        "length": 233,
+        "json": {
+          "type": "welcome",
+          "protocol": "rex.control.v1",
+          "limits": {
+            "max_message_bytes": 1048576
+          },
+          "client": {
+            "id": "client:01a26bf2-4e43-7c67-a031-801373f8e099",
+            "reconnect_token": "<redacted>"
+          },
+          "api_revision": 31,
+          "api_server_revision": 31
+        }
+      },
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": false,
+        "compressed": true,
+        "length": 467,
+        "json": {
+          "type": "response",
+          "id": "control-1",
+          "seq": 0,
+          "payload": {
+            "pid": 6110,
+            "instance_id": "fb148125-6c71-4acf-a645-1b673397b40b",
+            "host_id": "f5d8ef92-e1f8-49dd-8da6-b5033c61f5ea",
+            "started_at": "2026-12-12T20:29:31.509674Z",
+            "exit_empty": false,
+            "session_count": 0,
+            "tailscale": {
+              "state": "disabled",
+              "allow_tailnet_members": false
+            },
+            "pairing": {
+              "state": "off"
+            },
+            "api_revision": 31,
+            "config": {
+              "generation": 1,
+              "hash": "880af80e2c0741f554f66099b36caeb3f3fa10b712d583b0d3ebcd526fa399fd"
+            },
+            "listeners": [
+              {
+                "endpoint": "unix:///Users/devin/repos/rex-map/spec/run-lawsdknp/s",
+                "addresses": [
+                  "/Users/devin/repos/rex-map/spec/run-lawsdknp/s"
+                ],
+                "transport": "unix",
+                "admission": "peer_credentials",
+                "primary": true
+              },
+              {
+                "endpoint": "http://127.0.0.1:53491",
+                "addresses": [
+                  "127.0.0.1:53491"
+                ],
+                "transport": "tcp",
+                "admission": "anonymous"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": false,
+        "compressed": false,
+        "length": 222,
+        "json": {
+          "type": "response",
+          "id": "control-2",
+          "seq": 0,
+          "payload": {
+            "rex_version": "1.0.1",
+            "platform": "darwin_arm64",
+            "commit": "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0",
+            "built_at": "2026-12-03T16:21:45Z",
+            "dirty": false,
+            "api_revision": 31
+          }
+        }
+      },
+      {
+        "opcode": 1,
+        "final": true,
+        "masked": false,
+        "compressed": false,
+        "length": 171,
+        "json": {
+          "type": "response",
+          "id": "control-3",
+          "seq": 0,
+          "payload": {
+            "principal": {
+              "kind": "peer",
+              "transport": "unix",
+              "display": "uid 501",
+              "uid": 501,
+              "gid": 20,
+              "pid": 6117
+            },
+            "account": "devin"
+          }
+        }
+      }
+    ]
+  }
+}

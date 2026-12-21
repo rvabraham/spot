@@ -1,0 +1,122 @@
+{
+  "file_transport_frames": [
+    {
+      "direction": "client",
+      "opcode": 2,
+      "length": 17,
+      "prefix": "01",
+      "redacted": true
+    },
+    {
+      "direction": "client",
+      "opcode": 2,
+      "length": 179,
+      "prefix": "ec",
+      "redacted": false
+    },
+    {
+      "direction": "client",
+      "opcode": 2,
+      "length": 0,
+      "prefix": "",
+      "redacted": false
+    },
+    {
+      "direction": "client",
+      "opcode": 8,
+      "length": 2,
+      "prefix": "03",
+      "redacted": false
+    },
+    {
+      "direction": "server",
+      "opcode": 2,
+      "length": 32,
+      "prefix": "81",
+      "redacted": true
+    },
+    {
+      "direction": "server",
+      "opcode": 2,
+      "length": 0,
+      "prefix": "",
+      "redacted": false
+    },
+    {
+      "direction": "server",
+      "opcode": 8,
+      "length": 2,
+      "prefix": "03",
+      "redacted": false
+    }
+  ],
+  "terminal_ticket_length": 16,
+  "terminal_handshake": {
+    "hello_bytes": 17,
+    "welcome_bytes": 32,
+    "resume_grace_ms": 60000
+  },
+  "initial_output": {
+    "magic": "GHOSTSNP",
+    "frame_bytes": [
+      1275
+    ],
+    "control": {
+      "type": "resize",
+      "cols": 80,
+      "rows": 24,
+      "cell_width_px": 8,
+      "cell_height_px": 16,
+      "owner": null
+    }
+  },
+  "input_and_output": {
+    "binary_client_payload_hex": "5245585f49474e4f5245445f444154410d",
+    "control_write": "REX_SPEC_SCROLL\r",
+    "server_hex": "5245585f535045435f5343524f4c4c0d0a5245585f535045435f5343524f4c4c0d0a",
+    "server_frame_bytes": [
+      34
+    ]
+  },
+  "resize": {
+    "server_control": {
+      "type": "resize",
+      "cols": 52,
+      "rows": 14,
+      "cell_width_px": 8,
+      "cell_height_px": 16,
+      "owner": null
+    },
+    "server_frame_bytes": [
+      118
+    ],
+    "reported_grid": {
+      "columns": 52,
+      "rows": 14,
+      "cell_width_px": 8,
+      "cell_height_px": 16,
+      "owner": null,
+      "desired": [
+        {
+          "client_id": "client:01a26bf9-c24c-715f-b6aa-7e44a2d02b98",
+          "columns": 52,
+          "rows": 14,
+          "updated_at": "2026-12-12T12:37:40.045645-08:00"
+        }
+      ]
+    }
+  },
+  "scrollback_control": {
+    "format": {
+      "content": "REX_SPEC_SCROLL\nREX_SPEC_SCROLL",
+      "id": 1,
+      "total": 1471
+    },
+    "blob_read": {
+      "id": 1,
+      "data": "REX_SPEC_SCROLL\nREX_SPEC_SCROLL\nhistory-000\nhistory-001\nhistory-002\nhistory-003\nhistory-004\nhistory-005\nhistory-006\nhistory-007\nhistory-008\nhistory-009\nhistory-010\nhistory-011\nhistory-012\nhistory-013\nhistory-014\nhistory-015\nhistory-016\nhistory-017\nhistory-018\nhistory-019\nhistory-020\nhistory-021\nhistory-022\nhistory-023\nhistory-024\nhistory-025\nhistory-026\nhistory-027\nhistory-028\nhistory-029\nhistory-030\nhistory-031\nhistory-032\nhistory-033\nhistory-034\nhistory-035\nhistory-036\nhistory-037\nhistory-038\nhistory-039\nhistory-040\nhistory-041\nhistory-042\nhistory-043\nhistory-044\nhistory-045\nhistory-046\nhistory-047\nhistory-048\nhistory-049\nhistory-050\nhistory-051\nhistory-052\nhistory-053\nhistory-054\nhistory-055\nhistory-056\nhistory-057\nhistory-058\nhistory-059\nhistory-000\nhistory-001\nhistory-002\nhistory-003\nhistory-004\nhistory-005\nhistory-006\nhistory-007\nhistory-008\nhistory-009\nhistory-010\nhistory-011\nhistory-012\nhistory-013\nhistory-014\nhistory-015\nhistory-016\nhistory-017\nhistory-018\nhistory-019\nhistory-020\nhistory-021\nhistory-022\nhistory-023\nhistory-024\nhistory-025\nhistory-026\nhistory-027\nhistory-028\nhistory-029\nhistory-030\nhistory-031\nhistory-032\nhistory-033\nhistory-034\nhistory-035\nhistory-036\nhistory-037\nhistory-038\nhistory-039\nhistory-040\nhistory-041\nhistory-042\nhistory-043\nhistory-044\nhistory-045\nhistory-046\nhistory-047\nhistory-048\nhistory-049\nhistory-050\nhistory-051\nhistory-052\nhistory-053\nhistory-054\nhistory-055\nhistory-056\nhistory-057\nhistory-058\nhistory-059",
+      "total": 1471,
+      "eof": true
+    }
+  }
+}

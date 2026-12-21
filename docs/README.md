@@ -26,8 +26,9 @@ dynamic loader, and pass `-tags ghostty`. For a replay build, add
 `-buildvcs=false`: the Wire version check compares the reported dirty bit
 against a release build.
 
-From the repo root, with Python 3.12, run the replays below. Set `SPOT_REX_MAP`
-if the reconstruction spec is not in the default sibling `rex-map` directory.
+From the repo root, with Python 3.12, run the replays below. The queue,
+wire expectations, and helper code are in `tools/parity/vendor/`; the
+replays do not need a sibling `rex-map` checkout.
 `TRACE` is a persistent evidence directory, such as `$HOME/rex-trace`.
 `STABLE` and `PREVIEW` must be copied Rex executables under `$HOME/rex-trace`.
 `REAL_BASELINE` holds matching `Stable-real.json` and `Preview-real.json`; omit
