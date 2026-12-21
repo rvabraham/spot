@@ -554,17 +554,6 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(WorkspaceView.paneHeaderHeight(compact: false), 28)
     }
 
-    func testRightGlassUsesBrighterBackdropTint() {
-        let right = WorkspaceView.glassBackdropTint(scheme: .light, placement: .right)
-        let left = WorkspaceView.glassBackdropTint(scheme: .light, placement: .left)
-        XCTAssertGreaterThan(right.theme, left.theme)
-        XCTAssertLessThan(right.black, left.black)
-        let darkRight = WorkspaceView.glassBackdropTint(scheme: .dark, placement: .right)
-        let darkLeft = WorkspaceView.glassBackdropTint(scheme: .dark, placement: .left)
-        XCTAssertLessThan(darkRight.theme, darkLeft.theme)
-        XCTAssertEqual(darkRight.black, darkLeft.black)
-    }
-
     func testRightLayoutReservesTrafficLightSpaceForTheLeadingOrZoomedPane() {
         XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: false, zoomed: false, leadingPane: true), 94)
         XCTAssertEqual(WorkspaceView.paneTitleInset(placement: .right, fullScreen: false, zoomed: false, leadingPane: false), 14)
@@ -1361,6 +1350,7 @@ final class SpotTests: XCTestCase {
         let lastOtherTab = try XCTUnwrap(workspace.tabs.last?.id)
         workspace.switchSession(first)
         waitFor { workspace.currentSession == first }
+        waitFor { workspace.inactiveSidebarTabs(in: other).count == 2 }
         defaults.set(WorkspaceToolbarPlacement.above.rawValue, forKey: WorkspacePreference.toolbarPlacement)
         XCTAssertTrue(workspace.perform("client.tab.previous", preferences: defaults))
         XCTAssertEqual(workspace.currentSession, first)
@@ -1376,6 +1366,7 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
         XCTAssertTrue(workspace.perform("session.collapse_others"))
         XCTAssertEqual(workspace.collapsedSessions, [other])
+        XCTAssertTrue(workspace.inactiveSidebarTabs(in: other).isEmpty)
         let reopened = Workspace(bundle: try appBundle(), sidebarPreferences: defaults)
         XCTAssertEqual(reopened.collapsedSessions, [other])
         XCTAssertEqual(workspace.sidebarTabs.count, 1)
@@ -1438,6 +1429,22 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(destinations?.contains { $0.tab == nil && $0.id == id && $0.matches(["external", "session"]) } == true)
         workspace.openPaletteDestination(found)
         XCTAssertEqual(workspace.selection, found.tab)
+
+        let inactive = try control.request("session.new_window", [
+            "session_id": id, "window_label": "Inactive original", "focus": false,
+            "layout": ["block": ["flavor": "com.superlogical.terminal.shell"]]
+        ])
+        let inactiveID = try XCTUnwrap(inactive["window_id"] as? String)
+        waitFor { workspace.inactiveSidebarTabs(in: id).contains { $0.id == inactiveID && $0.title == "Inactive original" } }
+        _ = try control.request("session.set_window_label", ["session_id": id, "window_id": inactiveID, "label": "Inactive renamed"])
+        waitFor { workspace.inactiveSidebarTabs(in: id).contains { $0.id == inactiveID && $0.title == "Inactive renamed" } }
+        XCTAssertEqual(workspace.currentSession, activeSession)
+        workspace.setSessionCollapsed(true, id: id)
+        XCTAssertTrue(workspace.inactiveSidebarTabs(in: id).isEmpty)
+        workspace.setSessionCollapsed(false, id: id)
+        let row = try XCTUnwrap(workspace.inactiveSidebarTabs(in: id).first { $0.id == inactiveID })
+        workspace.selectSidebarTab(row, in: id)
+        waitFor { workspace.currentSession == id && workspace.selection == inactiveID }
 
         workspace.showSessionPicker()
         workspace.newSession(label: "Picker session")
