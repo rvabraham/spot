@@ -28,6 +28,34 @@ func TestShellCommandAndPaste(t *testing.T) {
 	}
 }
 
+func TestForegroundProcessSamples(t *testing.T) {
+	var sampler ProcessSampler
+	var loads int
+	now := time.Now()
+	clock := func() time.Time { return now }
+	load := func(context.Context) (map[int]ProcessEntry, error) {
+		loads++
+		return map[int]ProcessEntry{loads: {}}, nil
+	}
+	check := func(want int) {
+		t.Helper()
+		table, err := sampler.sampleWith(context.Background(), clock, load)
+		if _, ok := table[want]; err != nil || !ok || loads != want {
+			t.Fatalf("sample %d: table=%v loads=%d err=%v", want, table, loads, err)
+		}
+	}
+	check(1)
+	now = now.Add(foregroundSampleTTL - time.Nanosecond)
+	check(1)
+	now = now.Add(time.Nanosecond)
+	check(2)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := sampler.sampleWith(ctx, clock, load); err != context.Canceled || loads != 2 {
+		t.Fatalf("canceled sample: loads=%d err=%v", loads, err)
+	}
+}
+
 func TestEncodeInputBatch(t *testing.T) {
 	text, paste, key := "prefix:", "a\nb\x1b", "enter"
 	parts := []InputPart{{Text: &text}, {Paste: &paste}, {Key: &key}}

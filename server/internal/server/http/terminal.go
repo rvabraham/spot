@@ -55,6 +55,7 @@ type terminalBlock struct {
 	clipboardStop         chan struct{}
 	ports                 terminal.PortWatch
 	foreground            terminal.ForegroundTracker
+	foregroundSamples     *terminal.ProcessSampler
 	foregroundTimer       *terminal.ForegroundTimer
 	stopForegroundWatch   context.CancelFunc
 	watchedForeground     int
@@ -259,6 +260,7 @@ func startTerminal(ctx context.Context, sess *session.Session, record session.Bl
 		emulator: emu, cellWidth: width, cellHeight: height, cwd: cmd.Dir, home: home,
 		resumePolicy: creator.ProgramResumePolicy, resumeJob: resumeJob}
 	b.started = time.Now()
+	b.foregroundSamples = &creator.ForegroundSamples
 	b.reader = terminal.NewPTYReader(file)
 	file = b.reader.File()
 	b.pty = file
@@ -730,13 +732,17 @@ func (b *terminalBlock) writeBatch(args json.RawMessage) (any, error) {
 }
 
 func (b *terminalBlock) process(ctx context.Context) terminal.ProcessResponse {
+	return b.describeProcess(ctx, terminal.DescribeProcess)
+}
+
+func (b *terminalBlock) describeProcess(ctx context.Context, describe func(context.Context, int, int, string, *terminal.Exit) terminal.ProcessResponse) terminal.ProcessResponse {
 	b.mu.Lock()
 	exit := b.exit
 	b.mu.Unlock()
 	if exit != nil || b.cmd == nil {
-		return terminal.DescribeProcess(ctx, 0, 0, b.home, exit)
+		return describe(ctx, 0, 0, b.home, exit)
 	}
-	return terminal.DescribeProcess(ctx, b.cmd.Process.Pid, terminal.ForegroundGroup(b.pty), b.home, exit)
+	return describe(ctx, b.cmd.Process.Pid, terminal.ForegroundGroup(b.pty), b.home, exit)
 }
 
 func (b *terminalBlock) updateForeground(info *terminal.ProcessInfo, ancestors []terminal.ProcessInfo) bool {
@@ -748,7 +754,11 @@ func (b *terminalBlock) scheduleForeground() {
 }
 
 func (b *terminalBlock) checkForeground(ctx context.Context) {
-	process := b.process(ctx)
+	describe := terminal.DescribeProcess
+	if b.foregroundSamples != nil {
+		describe = b.foregroundSamples.Describe
+	}
+	process := b.describeProcess(ctx, describe)
 	var policy *trust.Policy
 	if b.resumePolicy != nil {
 		policy = b.resumePolicy()
