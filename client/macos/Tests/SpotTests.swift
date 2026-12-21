@@ -64,6 +64,17 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(window.isMovableByWindowBackground)
     }
 
+    func testWorkspaceMotionRespectsReduceMotion() {
+        for style in WorkspaceAnimationStyle.allCases {
+            XCTAssertEqual(style.effective(reduceMotion: false), style)
+            XCTAssertEqual(style.effective(reduceMotion: true), .off)
+            XCTAssertNil(style.effective(reduceMotion: true).sidebarAnimation)
+        }
+        XCTAssertNotNil(WorkspaceAnimationStyle.snappy.sidebarAnimation)
+        XCTAssertNotNil(WorkspaceAnimationStyle.natural.sidebarAnimation)
+        XCTAssertNil(WorkspaceAnimationStyle.off.sidebarAnimation)
+    }
+
     @MainActor
     func testSettingsWindowTitleFollowsDestination() {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 740, height: 520),
