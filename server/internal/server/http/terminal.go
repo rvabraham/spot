@@ -97,8 +97,15 @@ func (w *terminalWraps) appendOutput(output, chunk []byte) []byte {
 		w.soft = keep
 	}
 	output = append(output, chunk...)
-	for w.scanned < len(output) && utf8.FullRune(output[w.scanned:]) {
-		r, size := utf8.DecodeRune(output[w.scanned:])
+	for w.scanned < len(output) {
+		r, size := rune(output[w.scanned]), 1
+		if r >= utf8.RuneSelf {
+			pending := output[w.scanned:]
+			if !utf8.FullRune(pending) {
+				break
+			}
+			r, size = utf8.DecodeRune(pending)
+		}
 		switch r {
 		case '\r', '\n':
 			w.column = 0
@@ -107,7 +114,13 @@ func (w *terminalWraps) appendOutput(output, chunk []byte) []byte {
 		case '\t':
 			w.column = min(w.columns, (w.column/8+1)*8)
 		default:
-			if width := runewidth.RuneWidth(r); width > 0 {
+			width := 0
+			if r >= utf8.RuneSelf {
+				width = runewidth.RuneWidth(r)
+			} else if r >= ' ' && r < 0x7f {
+				width = 1
+			}
+			if width > 0 {
 				if w.column != 0 && w.column+width > w.columns {
 					w.soft = append(w.soft, w.scanned)
 					w.column = 0
