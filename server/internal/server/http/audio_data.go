@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/rvabraham/spot/server/internal/session"
 	"github.com/rvabraham/spot/server/sdk/apitypes"
 )
@@ -24,7 +25,8 @@ func OpenAudio(ctx, streamCtx context.Context, endpoint, protocol, ticket string
 }
 
 func OpenUnixAudio(ctx, streamCtx context.Context, socket, protocol, ticket string) (*BytesClient, error) {
-	return openAudio(ctx, streamCtx, "ws://localhost/api/data", protocol, ticket, nil, unixHTTPClient(socket))
+	return openAudio(ctx, streamCtx, "ws://localhost/api/data", protocol, ticket, nil,
+		localHTTPClient(localendpoint.Endpoint{Network: "unix", Address: socket}))
 }
 
 func openAudio(ctx, streamCtx context.Context, endpoint, protocol, ticket string, headers http.Header, httpClient *http.Client) (*BytesClient, error) {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/rvabraham/spot/server/internal/buildversion"
 )
 
 type RuntimeInfo struct {
@@ -36,6 +38,7 @@ type ServerStatusOutput struct {
 	StartedAt      time.Time              `json:"started_at"`
 	ExitEmpty      bool                   `json:"exit_empty"`
 	SessionCount   int                    `json:"session_count"`
+	RexVersion     string                 `json:"rex_version"`
 	APIRevision    uint32                 `json:"api_revision,omitempty"`
 	APIMinRevision uint32                 `json:"api_min_revision,omitempty"`
 	Config         ConfigStatus           `json:"config"`
@@ -95,7 +98,7 @@ func (s *Server) serverStatusWithSessionCount(_ context.Context, count int) Serv
 		PID: info.PID, InstanceID: info.InstanceID, HostID: info.HostID,
 		StartedAt: info.StartedAt, ExitEmpty: info.ExitEmpty, SessionCount: count,
 		APIRevision: s.revision, APIMinRevision: s.minRevision, Listeners: info.Listeners,
-		Config: s.configStatus(),
+		Config: s.configStatus(), RexVersion: buildversion.Or("fixture"),
 	}
 	if controller := s.pairingController(); controller != nil {
 		status := controller.PairingStatus()

@@ -127,14 +127,6 @@ func AppendImage(dst []byte, tx kittyapc.Transmission, opts Options) ([]byte, er
 
 type file struct{ *os.File }
 
-func openFile(path string) (file, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return file{}, err
-	}
-	return file{os.NewFile(uintptr(fd), path)}, nil
-}
-
 func (f file) close() error                                 { return f.Close() }
 func (f file) stat() (os.FileInfo, error)                   { return f.Stat() }
 func (f file) readAt(dst []byte, offset int64) (int, error) { return f.ReadAt(dst, offset) }
@@ -157,7 +149,7 @@ func inTempDir(path, dir string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func sharedMemoryRange(c kittyapc.Control, total, max int64) (int64, int64, error) {

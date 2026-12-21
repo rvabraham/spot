@@ -1,11 +1,9 @@
 package install
 
 import (
-	"bytes"
 	"context"
-	"errors"
+	_ "embed"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,228 +11,117 @@ import (
 	"strings"
 )
 
-const managedUnit = "# spot server install wrote this file\n"
+//go:embed personal.service
+var personalService string
 
-var userUnits = []string{"spot.service", "spot.socket"}
+//go:embed personal.socket
+var personalSocket string
 
-func unitContents(executable string) []string {
-	executable = strings.ReplaceAll(executable, "%", "%%")
-	return []string{
-		managedUnit + `[Unit]
-Description=Spot Personal Server
-
-[Service]
-Type=notify
-NotifyAccess=main
-Environment=GODEBUG=
-ExecStart=:` + strconv.Quote(executable) + ` server run --log-format text
-Restart=on-failure
-RestartSec=5s
-KillMode=mixed
-OOMPolicy=continue
-OOMScoreAdjust=0
-Delegate=yes
-DelegateSubgroup=server
-Environment=SPOT_CGROUP_DELEGATED=1
-
-[Install]
-WantedBy=default.target
-`,
-		managedUnit + `[Unit]
-Description=Spot Personal Server Socket
-
-[Socket]
-ListenStream=%t/spot/server.sock
-SocketMode=0600
-DirectoryMode=0700
-RemoveOnStop=yes
-
-[Install]
-WantedBy=sockets.target
-`,
-	}
-}
-
-type userUnitsManager struct {
-	dir string
-	log io.Writer
-	run func(context.Context, string, ...string) ([]byte, error)
-}
-
-func newUserUnitsManager(log io.Writer) (userUnitsManager, error) {
-	dir, err := os.UserConfigDir()
-	return userUnitsManager{
-		dir: filepath.Join(dir, "systemd", "user"),
-		log: log,
-		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
-		},
-	}, err
-}
-
-func (m userUnitsManager) userctl(ctx context.Context, args ...string) ([]byte, error) {
-	return m.run(ctx, "systemctl", append([]string{"--user"}, args...)...)
-}
-
-func (m userUnitsManager) change(ctx context.Context, args ...string) error {
-	fmt.Fprintln(m.log, "+ systemctl --user", strings.Join(args, " "))
-	out, err := m.userctl(ctx, args...)
+func userSystemctl(ctx context.Context, args ...string) error {
+	cmd := exec.CommandContext(ctx, "systemctl", append([]string{"--user"}, args...)...)
+	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("systemctl --user %s: %w: %s", strings.Join(args, " "), err, bytes.TrimSpace(out))
+		return fmt.Errorf("systemctl --user %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
 
-func (m userUnitsManager) checkManager(ctx context.Context, action string) error {
-	out, err := m.userctl(ctx, "show-environment")
+func personalUnitDir() (string, error) {
+	config, err := os.UserConfigDir()
 	if err != nil {
-		detail := strings.TrimSpace(string(out))
-		if detail == "" {
-			detail = err.Error()
-		}
-		return fmt.Errorf("spot server %s needs systemd's user manager for your account, but it could not be reached (%s)", action, detail)
+		return "", err
 	}
-	return nil
-}
-
-func (m userUnitsManager) ownedUnits() (map[string][]byte, error) {
-	result := make(map[string][]byte)
-	for _, name := range userUnits {
-		path := filepath.Join(m.dir, name)
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if info.Mode().IsRegular() {
-			content, err := os.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			if bytes.HasPrefix(content, []byte(managedUnit)) {
-				result[name] = content
-				continue
-			}
-		}
-		return nil, fmt.Errorf("%s was not written by spot server install; nothing was changed", path)
+	if !filepath.IsAbs(config) {
+		return "", fmt.Errorf("systemd user configuration path is not absolute: %q", config)
 	}
-	return result, nil
+	return filepath.Join(config, "systemd", "user"), nil
 }
 
-func (m userUnitsManager) linger(ctx context.Context) bool {
-	out, err := m.run(ctx, "loginctl", "show-user", strconv.Itoa(os.Getuid()), "--property=Linger", "--value")
-	return err == nil && strings.TrimSpace(string(out)) == "yes"
-}
-
-func InstallSystemdUser(ctx context.Context, noLinger bool, log io.Writer) (Result, error) {
-	m, err := newUserUnitsManager(log)
-	if err != nil {
-		return Result{}, err
+func InstallSystemdUser(ctx context.Context, sessionOnly bool) (Result, error) {
+	result := Result{Manager: "systemd"}
+	if err := userSystemctl(ctx, "show-environment"); err != nil {
+		return result, fmt.Errorf("cannot reach systemd's user manager for your account: %w", err)
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return Result{}, err
-	}
-	return m.install(ctx, executable, noLinger)
-}
-
-func (m userUnitsManager) install(ctx context.Context, executable string, noLinger bool) (Result, error) {
-	result := Result{Units: "written", UnitDir: m.dir, Executable: executable}
-	if err := m.checkManager(ctx, "install"); err != nil {
 		return result, err
 	}
-	owned, err := m.ownedUnits()
+	dir, err := personalUnitDir()
 	if err != nil {
 		return result, err
 	}
-	if err := os.MkdirAll(m.dir, 0755); err != nil {
+	result.UnitDir, result.Executable = dir, executable
+	result.Units = "written"
+	if executable == "/usr/bin/spot" {
+		_, packaged := os.Stat("/usr/lib/systemd/user/spot.socket")
+		_, localService := os.Lstat(filepath.Join(dir, "spot.service"))
+		_, localSocket := os.Lstat(filepath.Join(dir, "spot.socket"))
+		if packaged == nil && os.IsNotExist(localService) && os.IsNotExist(localSocket) {
+			result.UnitDir, result.Units = "/usr/lib/systemd/user", "package"
+		}
+	}
+	if result.Units == "written" {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return result, err
+		}
+		arg := strconv.Quote(strings.NewReplacer("%", "%%", "$", "$$").Replace(executable))
+		for _, file := range []struct{ name, contents string }{
+			{"spot.service", strings.ReplaceAll(personalService, "@SPOT_EXECUTABLE@", arg)},
+			{"spot.socket", personalSocket},
+		} {
+			path := filepath.Join(dir, file.name)
+			if current, err := os.ReadFile(path); err == nil && string(current) == file.contents {
+				continue
+			}
+			if err := os.WriteFile(path, []byte(file.contents), 0644); err != nil {
+				return result, err
+			}
+			result.Written = append(result.Written, path)
+		}
+	}
+	if err := userSystemctl(ctx, "daemon-reload"); err != nil {
 		return result, err
 	}
-	contents := unitContents(executable)
-	for i, name := range userUnits {
-		if string(owned[name]) == contents[i] {
-			continue
-		}
-		path := filepath.Join(m.dir, name)
-		fmt.Fprintln(m.log, "+ write", path)
-		if err := os.WriteFile(path, []byte(contents[i]), 0644); err != nil {
-			return result, err
-		}
-		result.Written = append(result.Written, path)
-	}
-	if len(result.Written) != 0 {
-		if err := m.change(ctx, "daemon-reload"); err != nil {
-			return result, err
-		}
-	}
-	if err := m.change(ctx, "enable", "--now", "spot.socket"); err != nil {
+	if err := userSystemctl(ctx, "enable", "--now", "spot.socket"); err != nil {
 		return result, err
 	}
 	result.Socket = "started"
-	if m.linger(ctx) {
-		result.Linger = "already_on"
-	} else if noLinger {
+	if sessionOnly {
 		result.Linger = "skipped"
+		return result, nil
+	}
+	uid := strconv.Itoa(os.Getuid())
+	linger, _ := exec.CommandContext(ctx, "loginctl", "show-user", uid, "-p", "Linger", "--value").Output()
+	if strings.TrimSpace(string(linger)) == "yes" {
+		result.Linger = "already_on"
 	} else {
-		fmt.Fprintln(m.log, "+ loginctl enable-linger")
-		out, err := m.run(ctx, "loginctl", "enable-linger")
-		if err == nil {
-			result.Linger = "enabled"
+		cmd := exec.CommandContext(ctx, "loginctl", "enable-linger", uid)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			result.Linger, result.LingerReason = "failed", strings.TrimSpace(string(output))
 		} else {
-			result.Linger = "failed"
-			result.LingerReason = strings.TrimSpace(string(out))
-			if result.LingerReason == "" {
-				result.LingerReason = err.Error()
-			}
+			result.Linger = "on"
 		}
 	}
 	return result, nil
 }
 
-func UninstallSystemdUser(ctx context.Context, log io.Writer) (RemoveResult, error) {
-	m, err := newUserUnitsManager(log)
+func RemoveSystemdUser(ctx context.Context) (RemoveResult, error) {
+	result := RemoveResult{Manager: "systemd"}
+	dir, err := personalUnitDir()
 	if err != nil {
-		return RemoveResult{}, err
+		return result, err
 	}
-	return m.uninstall(ctx)
-}
-
-func (m userUnitsManager) uninstall(ctx context.Context) (RemoveResult, error) {
-	if err := m.checkManager(ctx, "uninstall"); err != nil {
-		return RemoveResult{}, err
+	if err := userSystemctl(ctx, "disable", "--now", "spot.socket", "spot.service"); err != nil {
+		return result, err
 	}
-	owned, err := m.ownedUnits()
-	if err != nil {
-		return RemoveResult{}, err
-	}
-	result := RemoveResult{LingerOn: m.linger(ctx)}
-	if len(owned) == 0 {
-		return result, nil
-	}
-	var loaded []string
+	result.Disabled = true
 	for _, name := range []string{"spot.socket", "spot.service"} {
-		if _, err := m.userctl(ctx, "cat", name); err == nil {
-			loaded = append(loaded, name)
-		}
-	}
-	if len(loaded) != 0 {
-		if err := m.change(ctx, append([]string{"disable", "--now"}, loaded...)...); err != nil {
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err == nil {
+			result.Removed = append(result.Removed, path)
+		} else if !os.IsNotExist(err) {
 			return result, err
 		}
-		result.Disabled = true
 	}
-	for _, name := range userUnits {
-		if _, ok := owned[name]; !ok {
-			continue
-		}
-		path := filepath.Join(m.dir, name)
-		fmt.Fprintln(m.log, "+ rm", path)
-		if err := os.Remove(path); err != nil {
-			return result, err
-		}
-		result.Removed = append(result.Removed, path)
-	}
-	return result, m.change(ctx, "daemon-reload")
+	return result, userSystemctl(ctx, "daemon-reload")
 }

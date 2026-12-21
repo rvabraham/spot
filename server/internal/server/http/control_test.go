@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/rvabraham/spot/server/internal/netapi/control"
 	"github.com/rvabraham/spot/server/internal/server"
 )
 
@@ -29,6 +31,36 @@ func TestControlStatus(t *testing.T) {
 	data, err := Call(ctx, url, "server.status", http.Header{"Authorization": []string{"Bearer test"}})
 	if err != nil || string(data) != `{"ready":true}` {
 		t.Fatalf("%s %v", data, err)
+	}
+}
+
+func TestControlHandshakeRefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ControlProtocol}})
+		if err == nil {
+			_ = conn.Close(websocket.StatusPolicyViolation, "uid 0 is not in the account policy")
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := OpenControl(ctx, srv.URL, nil)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation ||
+		err.Error() != "Error: server refused the connection: uid 0 is not in the account policy" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestControlHTTPRefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":"birch is not in the account policy","code":"account_not_listed"}`)
+	}))
+	defer srv.Close()
+	_, err := OpenControl(context.Background(), srv.URL, nil)
+	if err == nil || err.Error() != "Error: server refused the connection: birch is not in the account policy" {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
@@ -157,6 +189,41 @@ func TestControlNegotiatesRevisionAndReturnsStructuredErrors(t *testing.T) {
 	if wire, ok := err.(*controlError); !ok || wire.Code != "method_not_found" || wire.Status != http.StatusNotFound ||
 		wire.Message != `netapi: no handler for method "missing.method"` {
 		t.Fatalf("unexpected error: %#v", err)
+	}
+}
+
+func TestControlNegotiatesRevisionZero(t *testing.T) {
+	srv := httptest.NewServer(Control{Authorize: func(*http.Request) bool { return true }})
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	zero := 0
+	for _, max := range []*int{nil, &zero} {
+		conn, _, err := websocket.Dial(ctx, srv.URL+"/api/control", &websocket.DialOptions{
+			Subprotocols: []string{ControlProtocol},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.CloseNow()
+		if err := wsjson.Write(ctx, conn, ControlMessage{Type: "hello", APIRevision: max}); err != nil {
+			t.Fatal(err)
+		}
+		welcome, err := readControl(ctx, conn)
+		if err != nil || welcome.Type != "welcome" || welcome.APIRevision != nil ||
+			welcome.ServerRevision == nil || *welcome.ServerRevision != Revision {
+			t.Fatalf("unexpected welcome: %+v, %v", welcome, err)
+		}
+		conn.CloseNow()
+	}
+}
+
+func TestControlRefusesNonoverlappingRevision(t *testing.T) {
+	ctx := context.Background()
+	_, _, err := (Control{}).initializeControl(ctx, nil, []byte(`{"type":"hello","api_revision":32,"api_min_revision":32}`))
+	var refused *control.RefusedError
+	if !errors.As(err, &refused) || refused.WebSocketCloseStatus() != websocket.StatusPolicyViolation {
+		t.Fatalf("unexpected refusal: %v", err)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	control "github.com/rvabraham/spot/server/internal/server/http"
 	"github.com/rvabraham/spot/server/internal/server/persist"
 	"github.com/spf13/cobra"
@@ -37,12 +38,22 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	if endpoint == "" {
 		endpoint = os.Getenv("SPOT_SERVER")
 	}
-	socket, ok := strings.CutPrefix(endpoint, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	local, err := resolveLocalEndpoint(endpoint)
+	if err != nil {
 		return errors.New("server stop requires an explicit local unix:// socket")
 	}
 	if discard {
-		var err error
+		if local.Network == "npipe" {
+			stateDir, err = windowsServerState(local, stateDir)
+			if err != nil {
+				return withExitStatus(1, err)
+			}
+		} else if runtime.GOOS == "darwin" {
+			stateDir, _, err = macOSServerPaths(local, stateDir)
+			if err != nil {
+				return err
+			}
+		}
 		stateDir, err = t.serverStateDir(stateDir)
 		if err != nil {
 			return withExitStatus(1, err)
@@ -50,12 +61,11 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), t.timeout)
 	defer cancel()
-	managed := systemdOwnsSocket(ctx, socket)
+	managed := systemdOwnsSocket(ctx, local.Address)
 	payload := json.RawMessage(`{}`)
 	if ifIdle {
 		payload = json.RawMessage(`{"if_idle":true}`)
 	}
-	var err error
 	stopped := true
 	if managed {
 		pid, err := systemdMainPID(ctx)
@@ -65,15 +75,23 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 		stopped = pid != 0
 	}
 	if stopped {
-		_, err = control.CallUnix(ctx, socket, "server.stop", payload)
+		_, err = control.CallLocalAttached(ctx, local, "", "server.stop", payload)
 		stopped = err == nil
 	}
 	if discard && (err == nil || missingServerSocket(err)) {
-		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, socket, stateDir, stopped, managed))
+		return withExitStatus(1, t.discardWhileStopped(ctx, cmd, local, stateDir, stopped, managed))
 	}
 	if err == nil {
+		if runtime.GOOS == "darwin" {
+			if err := waitMacOSServerStopped(ctx, local); err != nil {
+				cmd.PrintErrln("Error:", err)
+				return withExitStatus(1, err)
+			}
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "Spot server stopped.")
+			return err
+		}
 		if stopped {
-			if err := waitServerStopped(ctx, socket, managed); err != nil {
+			if err := waitServerStopped(ctx, local, managed); err != nil {
 				return withExitStatus(1, err)
 			}
 		}
@@ -87,11 +105,21 @@ func (t *endpoint) serverStop(cmd *cobra.Command, ifIdle, discard bool, stateDir
 		}
 		return nil
 	}
+	if runtime.GOOS == "darwin" && macOSServerNotRunning(err) {
+		err = fmt.Errorf("spot server is not running\n%w", err)
+	}
 	if err := serverStopError(err); err != nil {
 		cmd.PrintErrln("Error:", err)
 		return err
 	}
 	return nil
+}
+
+func waitMacOSServerStopped(ctx context.Context, endpoint localendpoint.Endpoint) error {
+	if err := waitServerStopped(ctx, endpoint, false); err != nil {
+		return err
+	}
+	return removeStoppedLaunchdServer(ctx, endpoint.String())
 }
 
 func systemdOwnsSocket(ctx context.Context, socket string) bool {
@@ -113,7 +141,7 @@ func systemdMainPID(ctx context.Context) (int, error) {
 	return pid, nil
 }
 
-func waitServerStopped(ctx context.Context, socket string, managed bool) error {
+func waitServerStopped(ctx context.Context, endpoint localendpoint.Endpoint, managed bool) error {
 	for {
 		if managed {
 			pid, err := systemdMainPID(ctx)
@@ -123,8 +151,20 @@ func waitServerStopped(ctx context.Context, socket string, managed bool) error {
 			if pid == 0 {
 				return nil
 			}
+		} else if endpoint.Network == "npipe" {
+			probe, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+			conn, err := endpoint.Dial(probe)
+			cancel()
+			if missingServerSocket(err) {
+				return nil
+			}
+			if err == nil {
+				_ = conn.Close()
+			} else if !errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
 		} else {
-			if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Lstat(endpoint.Address); errors.Is(err, os.ErrNotExist) {
 				return nil
 			} else if err != nil {
 				return err
@@ -141,6 +181,11 @@ func waitServerStopped(ctx context.Context, socket string, managed bool) error {
 func missingServerSocket(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && op.Op == "dial" && (errors.Is(op, os.ErrNotExist) || errors.Is(op, syscall.ECONNREFUSED))
+}
+
+func macOSServerNotRunning(err error) bool {
+	var op *net.OpError
+	return missingServerSocket(err) || errors.As(err, &op) && op.Op == "dial" && op.Net == "unix" && errors.Is(op, syscall.ENOTSOCK)
 }
 
 func (t *endpoint) serverStateDir(dir string) (string, error) {
@@ -160,11 +205,17 @@ func (t *endpoint) serverStateDir(dir string) (string, error) {
 	return dir, nil
 }
 
-func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, socket, stateDir string, stopped, managed bool) error {
+func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, endpoint localendpoint.Endpoint, stateDir string, stopped, managed bool) error {
 	// ? The fixture uses the persistence lock and removes its JSON record,
 	// not the native snapshot directory guarded by the launcher.
 	if stopped {
-		if err := waitServerStopped(ctx, socket, managed); err != nil {
+		wait := func(ctx context.Context, endpoint localendpoint.Endpoint) error {
+			return waitServerStopped(ctx, endpoint, managed)
+		}
+		if runtime.GOOS == "darwin" {
+			wait = waitMacOSServerStopped
+		}
+		if err := wait(ctx, endpoint); err != nil {
 			return err
 		}
 	}
@@ -186,7 +237,7 @@ func (t *endpoint) discardWhileStopped(ctx context.Context, cmd *cobra.Command, 
 	}
 	defer state.Close()
 	if !managed {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		conn, err := endpoint.Dial(ctx)
 		if err == nil {
 			_ = conn.Close()
 			return errors.New("a server started before the saved sessions could be deleted, so nothing was deleted. Run spot server stop --discard again")

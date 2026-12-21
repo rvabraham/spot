@@ -1,0 +1,24 @@
+#!/bin/sh
+# PROVIDE: spot
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name=spot
+rcvar=spot_enable
+load_rc_config "$name"
+: "${spot_enable:=NO}"
+
+pidfile=/var/run/spot.pid
+command=/usr/sbin/daemon
+command_args="-f -R 5 -P $pidfile -S -T spot -u spot /usr/local/bin/spot server run --listen unix:///var/run/spot/server.sock --socket-mode 0660 --restore --state-dir /var/db/spot --log-format text"
+start_precmd=spot_prestart
+
+spot_prestart()
+{
+    install -d -o spot -g spot -m 0750 /var/run/spot &&
+        install -d -o spot -g spot -m 0700 /var/db/spot
+}
+
+run_rc_command "$1"

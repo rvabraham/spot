@@ -1,0 +1,16 @@
+[Unit]
+Description=Spot Login Server Socket
+Conflicts=spot.service spot.socket
+Before=spot.service
+
+[Socket]
+ListenStream=/run/spot/login-server.sock
+SocketMode=0600
+RuntimeDirectory=spot
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStartPre=/bin/true
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

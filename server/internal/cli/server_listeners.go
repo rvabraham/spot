@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/spf13/cobra"
 )
 
@@ -36,19 +36,11 @@ func (l serverListeners) appendArgs(args []string) []string {
 }
 
 func listenExtra(endpoint string, mode os.FileMode) (net.Listener, error) {
-	if socket, ok := strings.CutPrefix(endpoint, "unix://"); ok && filepath.IsAbs(socket) {
-		if err := requirePrivateDirectory(filepath.Dir(socket)); err != nil {
+	if local, err := localendpoint.Parse(endpoint); err == nil && local.Network == "unix" {
+		if err := requirePrivateDirectory(filepath.Dir(local.Address)); err != nil {
 			return nil, err
 		}
-		ln, err := net.Listen("unix", socket)
-		if err != nil {
-			return nil, err
-		}
-		if err := os.Chmod(socket, mode); err != nil {
-			_ = ln.Close()
-			return nil, err
-		}
-		return ln, nil
+		return local.Listen(mode)
 	}
 	u, err := url.Parse(endpoint)
 	if err == nil && u.Scheme == "http" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" {

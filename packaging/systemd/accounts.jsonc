@@ -1,0 +1,8 @@
+// Grant a root Unix caller access to an existing account by adding
+// "alice": { "principals": ["peer:0"] } under accounts and
+// "peer:0": "alice" under defaults. Reload spot-login-server after editing.
+{
+  "version": 1,
+  "accounts": {},
+  "defaults": {}
+}

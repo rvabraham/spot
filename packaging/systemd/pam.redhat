@@ -1,0 +1,8 @@
+auth      required  pam_deny.so
+password  required  pam_deny.so
+account   required  pam_nologin.so
+account   include   password-auth
+session   optional  pam_loginuid.so
+session   required  pam_env.so
+session   include   password-auth
+session   include   postlogin

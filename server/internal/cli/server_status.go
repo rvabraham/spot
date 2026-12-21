@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -33,6 +34,11 @@ type statusReport struct {
 	ExitEmpty    bool             `json:"exit_empty"`
 	SessionCount int              `json:"session_count"`
 	Listeners    []serverListener `json:"listeners"`
+	LogPath      string           `json:"log_path"`
+	You          principalReport  `json:"you"`
+	Tailscale    struct {
+		State string `json:"state"`
+	} `json:"tailscale"`
 }
 
 func (t *endpoint) newServerStatusCommand() *cobra.Command {
@@ -68,9 +74,14 @@ func (t *endpoint) serverStatus(cmd *cobra.Command, asJSON bool) error {
 		}
 		opts := defaultServerStartOptions()
 		opts.stateDir = state
+		local, err := resolveLocalEndpoint(resolved.server)
+		if err != nil {
+			return err
+		}
+		opts.logPath = endpointLogPath(state, local)
 		ctx, cancel := context.WithTimeout(cmd.Context(), resolved.timeout)
 		defer cancel()
-		raw, err = startServerAndReadStatus(ctx, strings.TrimPrefix(resolved.server, "unix://"), opts)
+		raw, err = startServerAndReadStatus(ctx, local, opts)
 	}
 	if err != nil {
 		return err
@@ -87,7 +98,10 @@ func (t *endpoint) serverStatus(cmd *cobra.Command, asJSON bool) error {
 
 func (t *endpoint) readServerStatus(cmd *cobra.Command) (json.RawMessage, error) {
 	raw, err := t.callAPIMethod(cmd, "", "server.status", nil)
-	if err != nil && missingServerSocket(err) {
+	if runtime.GOOS == "darwin" && macOSServerNotRunning(err) {
+		return nil, fmt.Errorf("Error: spot server is not running\nconnecting to Spot server %s: %w", t.server, err)
+	}
+	if missingServerSocket(err) {
 		return nil, t.statusUserUnitError(err)
 	}
 	return relayedJSON(raw, err)
@@ -110,12 +124,26 @@ func (t *endpoint) statusUserUnitError(err error) error {
 	return err
 }
 
-// ? The fixture passes through the status body without native principal and log annotations.
 func renderServerStatusJSON(out io.Writer, raw json.RawMessage) error {
+	if runtime.GOOS == "darwin" {
+		var status map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return err
+		}
+		delete(status, "config")
+		delete(status, "pairing")
+		delete(status, "terminal_snapshots")
+		return json.NewEncoder(out).Encode(status)
+	}
 	return renderAPIJSON(out, raw, false)
 }
 
 func renderServerStatus(out io.Writer, endpoint string, status statusReport) error {
+	if status.You.Display != "" {
+		if _, err := fmt.Fprintf(out, "you: %s over %s\n", status.You.Display, status.You.Transport); err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintf(out, "endpoint: %s\n", endpoint); err != nil {
 		return err
 	}
@@ -132,7 +160,19 @@ func renderServerStatus(out io.Writer, endpoint string, status statusReport) err
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(out, "started: %s\nversion: %s\napi: revision %d (supports %d to %d)\nexit-empty: %t\nsessions: %d\n", status.Started, status.Version, status.Revision, status.MinRevision, status.Revision, status.ExitEmpty, status.SessionCount)
+	started := status.Started
+	if runtime.GOOS == "darwin" {
+		if at, err := time.Parse(time.RFC3339Nano, started); err == nil {
+			started = at.UTC().Format(time.RFC3339)
+		}
+	}
+	_, err := fmt.Fprintf(out, "started: %s\nversion: %s\napi: revision %d (supports %d to %d)\nexit-empty: %t\nsessions: %d\n", started, status.Version, status.Revision, status.MinRevision, status.Revision, status.ExitEmpty, status.SessionCount)
+	if err == nil && runtime.GOOS == "darwin" && status.Tailscale.State != "" {
+		_, err = fmt.Fprintln(out, "tailscale:", status.Tailscale.State)
+	}
+	if err == nil && status.LogPath != "" {
+		_, err = fmt.Fprintln(out, "log:", status.LogPath)
+	}
 	return err
 }
 

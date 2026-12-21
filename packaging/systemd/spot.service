@@ -1,0 +1,23 @@
+[Unit]
+Description=Spot Server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=spot
+Group=spot
+ExecStart=/usr/bin/spot server run --listen unix:///run/spot/server.sock --socket-mode 0660 --restore --state-dir /var/lib/spot --log-format text
+RuntimeDirectory=spot
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=spot
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+Delegate=yes
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

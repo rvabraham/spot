@@ -35,7 +35,7 @@ func TestRemoteResultDecoding(t *testing.T) {
 	if _, err := (RemoteRemoveResult{Uninstall: json.RawMessage("{")}).Result(); err == nil {
 		t.Fatal("malformed removal accepted")
 	}
-	if msg := (&UnsupportedError{OS: "darwin"}).Error(); msg != "server installation is not supported on macOS" {
+	if msg := (&UnsupportedError{OS: "darwin"}).Error(); msg != `Error: Run "spot server start" for a server that runs until the machine restarts. spot server install, which starts one at boot, is not supported on macOS yet` {
 		t.Fatal(msg)
 	}
 }
@@ -159,13 +159,23 @@ esac
 }
 
 func TestSpotPackageSource(t *testing.T) {
+	t.Setenv("SPOT_PAGES_BASE_URL", "")
+	t.Setenv("SPOT_RELEASE_BASE_URL", "")
 	t.Setenv("SPOT_PACKAGE_HOST", "")
-	if _, err := FetchScript(context.Background(), nil, ""); err == nil || !strings.Contains(err.Error(), "SPOT_PACKAGE_HOST") {
-		t.Fatalf("fetch without a package host: %v", err)
+	if got := DefaultScriptURL(); got != "https://rvabraham.github.io/spot/install.sh" {
+		t.Fatalf("unexpected default package URL: %s", got)
 	}
 	t.Setenv("SPOT_PACKAGE_HOST", "packages.example.org")
 	if got := DefaultScriptURL(); got != "https://packages.example.org/spot/install.sh" {
 		t.Fatalf("unexpected package URL: %s", got)
+	}
+	t.Setenv("SPOT_RELEASE_BASE_URL", "http://mirror.test/releases/download/")
+	if got := DefaultScriptURL(); got != "http://mirror.test/releases/download/channel-stable/install.sh" {
+		t.Fatalf("unexpected mirror URL: %s", got)
+	}
+	t.Setenv("SPOT_PAGES_BASE_URL", "http://mirror.test/spot/")
+	if got := DefaultScriptURL(); got != "http://mirror.test/spot/install.sh" {
+		t.Fatalf("unexpected Pages mirror URL: %s", got)
 	}
 }
 
@@ -194,7 +204,10 @@ func TestSSHRunnerStatusAndRemoteFailure(t *testing.T) {
 	script := `#!/bin/sh
 for arg; do cmd=$arg; done
 case "$cmd" in
-  "'/bin/spot' 'server' 'status' '--json' '--autostart=false'") printf '{"host_id":"fixture"}';;
+  "'sh' '-c' "*"'spot-verify' '/bin/spot'")
+    case "$cmd" in *'server status --autostart=false --json'*) printf '{"host_id":"fixture"}';; *) exit 22;; esac;;
+  "'sh' '-c' "*"'spot-verify' '/bin/other-spot'")
+    case "$cmd" in *'/spot/server.sock'*'server status --autostart=false --json'*) printf 'unexpected command\n' >&2; exit 23;; *) exit 22;; esac;;
   *) printf 'unexpected command\n' >&2; exit 23;;
 esac
 `
@@ -206,7 +219,7 @@ esac
 	if err != nil || s.HostID != "fixture" {
 		t.Fatalf("%+v %v", s, err)
 	}
-	_, err = r.CheckServer(context.Background(), "fixture", "/bin/spot", true)
+	_, err = r.CheckServer(context.Background(), "fixture", "/bin/other-spot", true)
 	var remote *sshtunnel.RemoteError
 	if !errors.As(err, &remote) || remote.ExitCode != 23 || len(remote.Stderr) != 1 || remote.Stderr[0] != "unexpected command" {
 		t.Fatal(err)
@@ -242,13 +255,14 @@ func TestSSHRunnerStagesPackageInstaller(t *testing.T) {
 for arg; do cmd=$arg; done
 case "$cmd" in
   "'sh' '-c' "*mktemp*) cat >"$INSTALL_FIXTURE_DIR/staged" && printf '/tmp/staged fixture\n';;
-  "'/usr/bin/sudo' '-n' '--' 'sh' '/tmp/staged fixture' '--channel' 'preview'")
+  "'/usr/bin/sudo' '-n' '--' 'sh' '/tmp/staged fixture' '--package' '--channel' 'preview'")
     test "$(cat "$INSTALL_FIXTURE_DIR/staged")" = script || exit 22
     if [ "$INSTALL_FIXTURE_FAIL" = yes ]; then
       printf 'Error: installation failed\n' >&2
       exit 23
     fi;;
   "'sh' '-c' "*uname*) printf 'os=Linux\nuid=1000\nspot=/opt/spot\n';;
+  "'/opt/spot' 'server' 'install' '--json'") printf '{"socket":"listening"}';;
   "'rm' '-f' '--' '/tmp/staged fixture'") rm "$INSTALL_FIXTURE_DIR/staged";;
   *) exit 24;;
 esac
@@ -257,7 +271,7 @@ esac
 				t.Fatal(err)
 			}
 			r := SSHRunner{SSHPath: file}
-			exe, _, err := r.Install(context.Background(), "fixture", HostInfo{UID: 1000, Sudo: "/usr/bin/sudo"}, Package, "preview", []byte("script"), nil)
+			exe, report, err := r.Install(context.Background(), "fixture", HostInfo{UID: 1000, Sudo: "/usr/bin/sudo"}, Package, "preview", []byte("script"), nil)
 			if fail {
 				var remote *sshtunnel.RemoteError
 				if !errors.As(err, &remote) || remote.ExitCode != 23 || !strings.Contains(err.Error(), "installation failed") {
@@ -266,8 +280,8 @@ esac
 				if !strings.Contains(err.Error(), "the Spot installer failed on fixture with exit status 23") {
 					t.Fatal(err)
 				}
-			} else if err != nil || exe != "/opt/spot" {
-				t.Fatal(exe, err)
+			} else if err != nil || exe != "/opt/spot" || string(report) != `{"socket":"listening"}` {
+				t.Fatal(exe, string(report), err)
 			}
 			if _, err := os.Stat(filepath.Join(dir, "staged")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("staging file not removed: %v", err)

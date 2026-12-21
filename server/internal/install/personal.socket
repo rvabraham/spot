@@ -1,0 +1,11 @@
+[Unit]
+Description=Spot Personal Server Socket
+
+[Socket]
+ListenStream=%t/spot/server.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

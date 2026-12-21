@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?if $(Channel) = preview ?>
+    <?define UpgradeCode = "{1DD590AE-A605-4985-B883-D1B6AA2F4CCE}" ?>
+    <?define ProductName = "Spot Server Preview" ?>
+  <?elseif $(Channel) = snapshot ?>
+    <?define UpgradeCode = "{368AD364-7F32-431B-9AB2-CD4D97014FE8}" ?>
+    <?define ProductName = "Spot Server Snapshot" ?>
+  <?else?>
+    <?define UpgradeCode = "{52B07454-88F9-4E79-9339-DF4F571745A8}" ?>
+    <?define ProductName = "Spot Server" ?>
+  <?endif?>
+  <Package Name="$(ProductName)" Manufacturer="Spot" Version="$(Version)"
+           UpgradeCode="$(UpgradeCode)" Scope="perMachine">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of [ProductName] is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="$(ProductName)">
+        <Component Id="SpotCLI" Guid="*">
+          <File Id="SpotExecutable" Name="spot.exe" Source="$(Binary)" KeyPath="yes" />
+          <Environment Id="SpotPath" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
+        </Component>
+        <Component Id="SpotOpenCLI" Guid="*">
+          <File Id="SpotOpenExecutable" Name="spot-open.exe" Source="$(Binary)" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main">
+      <ComponentRef Id="SpotCLI" />
+      <ComponentRef Id="SpotOpenCLI" />
+    </Feature>
+  </Package>
+</Wix>

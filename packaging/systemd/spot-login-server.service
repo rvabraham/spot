@@ -1,0 +1,23 @@
+[Unit]
+Description=Spot Login Server
+Wants=network-online.target
+After=network-online.target systemd-user-sessions.service spot.service
+Conflicts=spot.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+Environment=SPOT_RUNTIME_DIR=/run/spot
+Environment=GODEBUG=
+ExecStart=/usr/bin/spot login-server --listen unix:///run/spot/login-server.sock --accounts /etc/spot/accounts.jsonc --runtime-root /run/spot --log-format text --pam-service spot-login-server
+ExecReload=/bin/sh -c "kill -HUP ${MAINPID}"
+RuntimeDirectory=spot
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+KillMode=process
+OOMPolicy=continue
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
