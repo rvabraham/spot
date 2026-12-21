@@ -32,7 +32,11 @@ dmg = stage / "Spot.dmg"
 brew_cask(stage, "stable", "1.0.0", 1, dmg.as_uri(), digest(dmg))
 PY
 
-cask="$stage/Casks/spot-app.rb"
+cask=spot-ci/fixtures/spot-app
+brew tap-new --no-git spot-ci/fixtures
+tap="$(brew --repository spot-ci/fixtures)"
+mkdir -p "$tap/Casks"
+cp "$stage/Casks/spot-app.rb" "$tap/Casks/"
 bin="$(brew --prefix)/bin/spot"
 source="$stage/Applications/Spot.app/$helper"
 brew install --cask --appdir="$stage/Applications" "$cask"
@@ -59,6 +63,7 @@ brew uninstall --cask --zap --appdir="$stage/Applications" "$cask"
 test ! -L "$bin"
 test ! -e "$stage/Applications/Spot.app"
 test ! -e "$zap"
+brew untap spot-ci/fixtures
 echo "Cask installed and linked the helper and completions without a service; uninstall and zap cleaned up"
 
 curl --fail --silent --show-error --location --retry 3 \
