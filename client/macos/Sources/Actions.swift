@@ -281,7 +281,7 @@ extension Workspace {
             return true
         }
         if let preference = PalettePreference.actions[action] {
-            preference.apply(preferences)
+            guard preference.apply(preferences, value: value) else { return false }
             palette = false
             return true
         }
@@ -346,8 +346,13 @@ extension Workspace {
             guard let id = activePane?.id else { return false }
             return copyActionText(id, to: pasteboard)
         case "pane.paste":
-            guard let id = activePane?.id, let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
-            terminal("write", pane: id, args: ["data": text])
+            guard let pane = activePane, let session = currentSession,
+                  PlatformRenderView.paste(from: pasteboard, acceptsLocalFiles: currentRemoteHost == nil,
+                                           bracketed: pane.surface?.bracketsPaste == true, in: window,
+                                           input: { [weak self] text in
+                guard self?.currentSession == session else { return }
+                self?.terminal("write", pane: pane.id, args: ["data": text])
+            }) else { return false }
         case "com.superlogical.terminal.clear":
             guard let id = activePane?.id else { return false }
             terminal("clear", pane: id, args: [:])
@@ -666,10 +671,28 @@ struct PaletteInput {
 }
 
 private struct PalettePreference {
-    let apply: (UserDefaults) -> Void
+    private let assign: ((String, UserDefaults) -> Bool)?
+    private let update: (UserDefaults) -> Void
 
-    private static func toggle(_ key: String, initial: Bool) -> Self {
-        Self { defaults in defaults.set(!((defaults.object(forKey: key) as? Bool) ?? initial), forKey: key) }
+    private init(assign: ((String, UserDefaults) -> Bool)? = nil, update: @escaping (UserDefaults) -> Void) {
+        self.assign = assign
+        self.update = update
+    }
+
+    func apply(_ defaults: UserDefaults, value: String?) -> Bool {
+        if let value, let assign { return assign(value, defaults) }
+        update(defaults)
+        return true
+    }
+
+    private static func toggle(_ key: String, initial: Bool, acceptsValue: Bool = false) -> Self {
+        Self(assign: acceptsValue ? { value, defaults in
+            guard let enabled = Bool(value) else { return false }
+            defaults.set(enabled, forKey: key)
+            return true
+        } : nil) { defaults in
+            defaults.set(!((defaults.object(forKey: key) as? Bool) ?? initial), forKey: key)
+        }
     }
 
     private static func cycle(_ key: String, _ choices: [String]) -> Self {
@@ -681,6 +704,21 @@ private struct PalettePreference {
     }
 
     static let actions: [String: Self] = [
+        "client.setting.notifications.overview.position": Self(assign: { value, defaults in
+            guard let position = NoticePosition.allCases.first(where: {
+                $0.rawValue.lowercased().replacingOccurrences(of: " ", with: "_") == value
+            }) else { return false }
+            defaults.set(position.rawValue, forKey: NotificationPreference.position)
+            return true
+        }) { defaults in
+            let positions = NoticePosition.allCases
+            let current = defaults.string(forKey: NotificationPreference.position)
+                .flatMap(NoticePosition.init(rawValue:)) ?? .topRight
+            let index = positions.firstIndex(of: current) ?? 0
+            defaults.set(positions[(index + 1) % positions.count].rawValue, forKey: NotificationPreference.position)
+        },
+        "client.setting.notifications.macos.terminal_notifications":
+            toggle(NotificationPreference.terminalAlerts, initial: true, acceptsValue: true),
         "client.setting.notifications.activity.system_notifications": toggle(NotificationPreference.activityAlerts, initial: true),
         "client.setting.notifications.activity.dock_badge": toggle(NotificationPreference.badge, initial: true),
         "client.setting.notifications.activity.sounds": toggle(NotificationPreference.sound, initial: true),
