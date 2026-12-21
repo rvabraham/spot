@@ -294,7 +294,7 @@ def macos_helper_catalog_inputs(args):
         shutil.copytree(apps[0], app)
         for name in (HELPER_EXECUTABLE, HELPER_LIBRARY):
             run("lipo", "-create", *(src / name for src in apps), "-output", app / name)
-            run("lipo", "-verify_arch", "arm64", "x86_64", app / name)
+            run("lipo", app / name, "-verify_arch", "arm64", "x86_64")
         sign_helper(app)
         run(app / HELPER_EXECUTABLE, "version")
         archive = output / HELPER_ARCHIVE.format("universal")
