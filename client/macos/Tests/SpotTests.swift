@@ -107,6 +107,37 @@ final class SpotTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testSessionPickerReopensSplitSession() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.currentSession != nil }
+        let first = try XCTUnwrap(workspace.currentSession)
+        workspace.split(.down)
+        waitFor { workspace.tab?.tree.panes.count == 2 }
+        let panes = workspace.tab?.tree.panes.map(\.id)
+        XCTAssertTrue(workspace.perform("session.new"))
+        waitFor { workspace.currentSession != first && workspace.sessions.count == 2 }
+        XCTAssertEqual(workspace.tab?.tree.panes.count, 1)
+        XCTAssertTrue(workspace.perform("session.switch"))
+        XCTAssertTrue(workspace.sessionPicker)
+        workspace.switchSession(first)
+        waitFor { workspace.currentSession == first }
+        XCTAssertEqual(workspace.tab?.tree.panes.map(\.id), panes)
+        XCTAssertFalse(workspace.sessionPicker)
+        let renderer = ImageRenderer(content: SessionPickerView(sessions: workspace.sessions, selection: first,
+                                                               select: { _ in }, create: {}))
+        XCTAssertNotNil(renderer.cgImage)
+    }
+
     func testPrivateServerRunsShellAndRendersOffscreen() throws {
         let endpoint = "SPOT_SERVER"
         let previous = getenv(endpoint).map { String(cString: $0) }

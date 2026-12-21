@@ -103,6 +103,13 @@ struct WorkspaceTab: Identifiable {
     var focus: String
 }
 
+struct WorkspaceSession: Identifiable {
+    let id: String
+    let label: String
+
+    var title: String { label.isEmpty ? "Untitled Session" : label }
+}
+
 final class Workspace: ObservableObject {
     @Published private(set) var tabs: [WorkspaceTab] = []
     @Published private(set) var selection: String?
@@ -111,16 +118,20 @@ final class Workspace: ObservableObject {
     @Published var palette = false
     @Published var fontSize: CGFloat = 12
     @Published var zoom = false
+    @Published private(set) var sessions: [WorkspaceSession] = []
+    @Published private(set) var currentSession: String?
+    @Published var sessionPicker = false
     var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
     private var modifying = false
     private let worker = DispatchQueue(label: "spot.control", qos: .userInitiated)
-    private let runtime = Runtime()
+    private let runtime: Runtime
 
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
     var activePane: TerminalPane? { tab.flatMap { tab in tab.tree.panes.first { $0.id == tab.focus } } }
 
-    init() {
+    init(bundle: Bundle = .main) {
+        runtime = Runtime(bundle: bundle)
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in
             guard let self else { return }
@@ -132,19 +143,51 @@ final class Workspace: ObservableObject {
         guard !starting else { return }
         starting = true
         update(taking: { runtime in
-            let server = try LocalSpotServer()
-            let control = try server.connect()
-            runtime.server = server
-            runtime.control = control
-            let created = try control.request("session.create", ["initial_windows": [["layout": Self.shell]]])
-            guard let session = created["session_id"] as? String,
-                  let first = (created["initial_windows"] as? [[String: Any]])?.first else {
-                throw SpotError.message("Spot did not create a terminal window")
+            try runtime.newSession()
+        }, finish: { [weak self] opened in self?.show(opened) })
+    }
+
+    func newSession() {
+        guard currentSession != nil, !modifying else { return }
+        modifying = true
+        update(taking: { try $0.newSession() }, finish: { [weak self] in self?.show($0) })
+    }
+
+    func refreshSessions() {
+        worker.async { [weak self, runtime] in
+            do {
+                let sessions = try runtime.listSessions()
+                DispatchQueue.main.async { self?.sessions = sessions }
+            } catch {
+                DispatchQueue.main.async { self?.failure = error.localizedDescription }
             }
-            runtime.session = session
-            _ = try control.request("session.attach", ["session_id": session])
-            return try runtime.openWindow(first)
-        }, finish: { [weak self] opened in self?.add(opened) })
+        }
+    }
+
+    func showSessionPicker() {
+        sessionPicker = true
+        refreshSessions()
+    }
+
+    func switchSession(_ id: String) {
+        guard !modifying else { return }
+        guard id != currentSession else { sessionPicker = false; return }
+        modifying = true
+        update(taking: { try $0.attach(id) }, finish: { [weak self] in self?.show($0) })
+    }
+
+    func cycleSession(_ delta: Int) {
+        guard sessions.count > 1, let index = sessions.firstIndex(where: { $0.id == currentSession }) else { return }
+        switchSession(sessions[(index + delta + sessions.count) % sessions.count].id)
+    }
+
+    private func show(_ opened: Runtime.OpenedSession) {
+        tabs = opened.tabs
+        selection = opened.active ?? tabs.first?.id
+        zoom = false
+        currentSession = opened.id
+        sessionPicker = false
+        refreshSessions()
     }
 
     func newTab() {
@@ -161,7 +204,7 @@ final class Workspace: ObservableObject {
         let anchor = tab.focus
         update(taking: { runtime in
             let result = try runtime.request("session.new_split", [
-                "window_id": tab.id, "anchor_id": anchor,
+                "anchor_id": anchor,
                 "direction": direction.horizontal ? "horizontal" : "vertical",
                 "side": direction.before ? "before" : "after", "focus": true, "layout": Self.shell
             ])
@@ -282,9 +325,73 @@ final class Workspace: ObservableObject {
     private final class Runtime {
         typealias OpenedPane = (id: String, stream: TerminalStream)
         typealias OpenedWindow = (id: String, pane: OpenedPane)
+        typealias OpenedSession = (id: String, tabs: [WorkspaceTab], active: String?)
+        let bundle: Bundle
         var server: LocalSpotServer?
         var control: ControlConnection?
         var session = ""
+
+        init(bundle: Bundle) { self.bundle = bundle }
+
+        func newSession() throws -> OpenedSession {
+            if control == nil {
+                let server = try LocalSpotServer(bundle: bundle)
+                control = try server.connect()
+                self.server = server
+            }
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            let result = try control.request("session.create", ["initial_windows": [["layout": Workspace.shell]]])
+            guard let id = result["session_id"] as? String else { throw SpotError.message("Missing session ID") }
+            return try attach(id)
+        }
+
+        func listSessions() throws -> [WorkspaceSession] {
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            let result = try control.request("session.list")
+            return (result["sessions"] as? [[String: Any]] ?? []).compactMap { item in
+                guard let id = item["session_id"] as? String else { return nil }
+                return WorkspaceSession(id: id, label: item["label"] as? String ?? "")
+            }
+        }
+
+        func attach(_ id: String) throws -> OpenedSession {
+            guard let control else { throw SpotError.message("Spot is not connected") }
+            let result = try control.request("session.attach", ["session_id": id])
+            do {
+                guard let view = result["view"] as? [String: Any] else { throw SpotError.message("Missing session view") }
+                let windows = view["windows"] as? [[String: Any]] ?? []
+                let tabs = try windows.map { window -> WorkspaceTab in
+                    guard let windowID = window["window_id"] as? String,
+                          let layers = window["layers"] as? [[String: Any]],
+                          let layout = layers.first(where: { $0["kind"] as? String == "tiled" })?["layout"] as? [String: Any]
+                    else { throw SpotError.message("Missing tiled window layout") }
+                    let tree = try openTree(layout, control: control, session: id)
+                    let focused = window["focused_block_id"] as? String
+                    return WorkspaceTab(id: windowID, tree: tree,
+                                        focus: tree.panes.first(where: { $0.id == focused })?.id ?? tree.panes[0].id)
+                }
+                let active = view["active_window_id"] as? String
+                if !session.isEmpty && session != id { _ = try control.request("session.detach", ["session_id": session]) }
+                session = id
+                return (id, tabs, active)
+            } catch {
+                if session != id { _ = try? control.request("session.detach", ["session_id": id]) }
+                throw error
+            }
+        }
+
+        private func openTree(_ node: [String: Any], control: ControlConnection, session: String) throws -> PaneTree {
+            if let block = node["block_id"] as? String {
+                return .terminal(TerminalPane(block, stream: try TerminalStream(control: control, session: session, block: block)))
+            }
+            if let split = node["split"] as? [String: Any],
+               let first = split["before"] as? [String: Any], let second = split["after"] as? [String: Any] {
+                return try .split(split["direction"] as? String == "horizontal",
+                                  openTree(first, control: control, session: session),
+                                  openTree(second, control: control, session: session))
+            }
+            throw SpotError.message("Invalid terminal layout")
+        }
 
         func request(_ method: String, _ args: [String: Any]) throws -> [String: Any] {
             guard let control else { throw SpotError.message("Spot is not connected") }

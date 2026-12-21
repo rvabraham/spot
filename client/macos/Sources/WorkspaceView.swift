@@ -23,6 +23,10 @@ struct WorkspaceView: View {
         .overlay(alignment: .top) {
             if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 64) }
         }
+        .popover(isPresented: $workspace.sessionPicker) {
+            SessionPickerView(sessions: workspace.sessions, selection: workspace.currentSession,
+                              select: workspace.switchSession, create: workspace.newSession)
+        }
         .onAppear {
             workspace.start()
             if keyboardMonitor == nil {
@@ -46,6 +50,7 @@ struct WorkspaceView: View {
         HStack(spacing: 9) {
             Color.clear.frame(width: 69)
             chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
+            chromeButton("rectangle.stack", label: "Change Session") { workspace.showSessionPicker() }
             if !workspace.sidebar {
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
@@ -166,6 +171,41 @@ struct WorkspaceView: View {
         .foregroundStyle(.secondary)
         .accessibilityLabel(label)
         .help(label)
+    }
+}
+
+struct SessionPickerView: View {
+    let sessions: [WorkspaceSession]
+    let selection: String?
+    let select: (String) -> Void
+    let create: () -> Void
+    @State private var search = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Find a session", text: $search)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(sessions.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }) { session in
+                        Button { select(session.id) } label: {
+                            HStack {
+                                Label(session.title, systemImage: "rectangle.on.rectangle")
+                                Spacer()
+                                if selection == session.id { Image(systemName: "checkmark") }
+                            }
+                            .padding(5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selection == session.id ? .isSelected : [])
+                    }
+                }
+            }
+            Divider()
+            Button("New Session", systemImage: "plus", action: create)
+        }
+        .padding(12)
+        .frame(width: 320, height: 250)
     }
 }
 

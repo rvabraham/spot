@@ -52,6 +52,10 @@ enum ActionCatalog {
 extension Workspace {
     func supports(_ action: String, chord: String? = nil) -> Bool {
         switch action {
+        case "session.switch", "session.select", "session.new", "session.refresh":
+            return currentSession != nil
+        case "session.next", "session.previous":
+            return sessions.count > 1
         case "client.settings", "client.setting.interface.appearance.scheme", "client.setting.terminal.typography.size":
             return openSettings != nil
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle",
@@ -76,6 +80,11 @@ extension Workspace {
     func perform(_ action: String, chord: String? = nil) -> Bool {
         guard supports(action, chord: chord) else { return false }
         switch action {
+        case "session.switch", "session.select": showSessionPicker()
+        case "session.new": newSession()
+        case "session.refresh": refreshSessions()
+        case "session.next": cycleSession(1)
+        case "session.previous": cycleSession(-1)
         case "client.palette.toggle": palette.toggle(); return true
         case "client.settings": openSettings?(.general)
         case "client.setting.interface.appearance.scheme": openSettings?(.appearance)
