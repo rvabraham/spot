@@ -2461,6 +2461,7 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.tab?.title, "Build tab")
         XCTAssertEqual(workspace.activePane?.title, "Build pane")
         waitFor { window.title == "Build tab - Build session" }
+        waitFor { window.accessibilityTitle() == "Build tab - Build session" }
         waitFor { windowsMenu.items.contains { $0.title == "Build tab - Build session" } }
         let tab = try XCTUnwrap(workspace.tab)
         workspace.beginTabRename(tab, inline: true)
@@ -2468,6 +2469,7 @@ final class SpotTests: XCTestCase {
         workspace.submitRename(restoringDefault: true)
         waitFor { workspace.tab?.title == "zsh ~" }
         waitFor { window.title == "zsh ~ - Build session" }
+        waitFor { window.accessibilityTitle() == "zsh ~ - Build session" }
         waitFor { windowsMenu.items.contains { $0.title == "zsh ~ - Build session" } }
         creditPaletteEffects("session.rename", "client.tab.rename", "pane.rename")
     }

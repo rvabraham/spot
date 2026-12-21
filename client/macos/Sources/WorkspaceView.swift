@@ -55,6 +55,7 @@ struct WorkspaceView: View {
             if effectiveToolbarBehavior != "onHover" && effectiveToolbarBehavior != "hidden" && !toolbarPlacement.precedesContent { toolbar }
         }
         .frame(minWidth: isQuickTerminal ? 180 : 640, minHeight: isQuickTerminal ? 100 : 420)
+        .navigationTitle(workspace.windowTitle)
         .background {
             ZStack {
                 WorkspaceChrome(style: effectiveInterfaceStyle, workspace: workspace, windowTitle: workspace.windowTitle)
@@ -1332,8 +1333,9 @@ final class WorkspaceChromeView: NSVisualEffectView {
     }
 
     private func updateWindowTitle() {
-        guard let window, let windowTitle, window.title != windowTitle else { return }
-        window.title = windowTitle
+        guard let window, let windowTitle else { return }
+        if window.title != windowTitle { window.title = windowTitle }
+        if window.accessibilityTitle() != windowTitle { window.setAccessibilityTitle(windowTitle) }
         NSApp.changeWindowsItem(window, title: windowTitle, filename: false)
     }
 
