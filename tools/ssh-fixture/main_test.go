@@ -36,7 +36,7 @@ func TestFixture(t *testing.T) {
 		stopped <- serve(ctx, home, options{
 			User: "fixture", Password: "fixture-only", AuthorizedKey: string(ssh.MarshalAuthorizedKey(key.PublicKey())),
 			TCPPort: uint16(tcp.Addr().(*net.TCPAddr).Port), UnixTarget: unix.Addr().String(),
-		}, func(ep endpoint) error { ready <- ep; return nil })
+		}, io.Discard, func(ep endpoint) error { ready <- ep; return nil })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -137,6 +137,7 @@ func TestKeyboardInteractive(t *testing.T) {
 			ready := make(chan endpoint, 1)
 			stopped := make(chan error, 1)
 			home := t.TempDir()
+			diagnostics := make(chan string, 3)
 			challenge := &keyboardInteractive{
 				Name: "Fixture sign-in", Instruction: "First instruction.\nSecond instruction.", Outcome: tc.outcome,
 				Prompts: []authPrompt{
@@ -146,7 +147,7 @@ func TestKeyboardInteractive(t *testing.T) {
 			}
 			go func() {
 				stopped <- serve(ctx, home, options{User: "fixture", KeyboardInteractive: challenge},
-					func(ep endpoint) error { ready <- ep; return nil })
+					authLog(diagnostics), func(ep endpoint) error { ready <- ep; return nil })
 			}()
 			defer func() {
 				cancel()
@@ -176,6 +177,7 @@ func TestKeyboardInteractive(t *testing.T) {
 			})
 			client, err := ssh.Dial("tcp", ep.Address, &ssh.ClientConfig{
 				User: "fixture", Auth: []ssh.AuthMethod{auth}, HostKeyCallback: ssh.FixedHostKey(key), Timeout: 5 * time.Second,
+				ClientVersion: "SSH-2.0-SpotFixtureTest",
 			})
 			if client != nil {
 				defer client.Close()
@@ -190,8 +192,34 @@ func TestKeyboardInteractive(t *testing.T) {
 			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("got %v, want %q", err, tc.wantError)
 			}
+			outcome := "accepted=false"
+			if tc.wantError == "" {
+				outcome = "accepted=true"
+			}
+			for _, want := range []string{
+				`client_version="SSH-2.0-SpotFixtureTest"`,
+				`auth_method="none" accepted=false`,
+				`auth_method="keyboard-interactive" ` + outcome,
+			} {
+				select {
+				case line := <-diagnostics:
+					_, fields, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+					if fields != want {
+						t.Errorf("diagnostic %q, want %q", fields, want)
+					}
+				case <-time.After(time.Second):
+					t.Fatalf("missing %q", want)
+				}
+			}
 		})
 	}
+}
+
+type authLog chan string
+
+func (l authLog) Write(p []byte) (int, error) {
+	l <- string(p)
+	return len(p), nil
 }
 
 func echoListener(t *testing.T, network string, addr string) net.Listener {

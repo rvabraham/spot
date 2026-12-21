@@ -202,6 +202,8 @@ final class Workspace: ObservableObject {
     @Published var rename: WorkspaceRename?
     @Published var remoteHostEditor: RemoteHosts.Draft?
     @Published var remoteSignIn: RemoteSignIn?
+    @Published private(set) var sshChallenge: SSHChallenge?
+    @Published private(set) var sshChallengeNotice = false
     @Published private(set) var currentRemoteHost: UUID?
     @Published private(set) var connectingHost: UUID?
     @Published private(set) var reconnectingHost: SSHRemoteHost?
@@ -226,6 +228,7 @@ final class Workspace: ObservableObject {
     private var remoteConnection: UUID?
     private var remoteRetry: UUID?
     private var retryRemoteNow: (() -> Void)?
+    private var sshReply: ((String?) -> Void)?
 
     var tab: WorkspaceTab? { tabs.first { $0.id == selection } }
     var activePane: TerminalPane? { tab.flatMap { tab in tab.visiblePanes.first { $0.id == tab.focus } } }
@@ -291,6 +294,7 @@ final class Workspace: ObservableObject {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: nil) { [weak self] _ in
             guard let self else { return }
+            self.sshReply?(nil)
             self.worker.sync { self.runtime.close() }
         }
     }
@@ -367,6 +371,10 @@ final class Workspace: ObservableObject {
     }
 
     func connectHost(_ host: SSHRemoteHost, password: String? = nil) {
+        connectHost(host, password: password, background: false)
+    }
+
+    private func connectHost(_ host: SSHRemoteHost, password: String?, background: Bool) {
         guard let currentSession, !modifying else { return }
         let resuming = reconnectingHost?.id == host.id
         guard currentRemoteHost != host.id || resuming else { return }
@@ -379,7 +387,18 @@ final class Workspace: ObservableObject {
         worker.async { [weak self, runtime, sshKnownHosts] in
             let result = Result {
                 let endpoint = try SSHEndpoint(host.address)
-                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password)
+                let transport = try SSHRemoteTransport(endpoint: endpoint, knownHosts: sshKnownHosts, password: password) { [weak self] challenge, reply in
+                    DispatchQueue.main.async {
+                        guard let self else { reply(nil); return }
+                        self.sshChallenge = challenge
+                        self.sshReply = reply
+                        if background && !self.palette {
+                            self.sshChallengeNotice = true
+                        } else {
+                            self.palette = true
+                        }
+                    }
+                }
                 return try runtime.openRemote(transport, resuming: resuming ? currentSession : nil,
                                               onDisconnect: { [weak self] in
                     DispatchQueue.main.async {
@@ -396,6 +415,7 @@ final class Workspace: ObservableObject {
             }
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.clearSSHChallenge()
                 self.modifying = false
                 self.connectingHost = nil
                 switch result {
@@ -409,6 +429,9 @@ final class Workspace: ObservableObject {
                     self.show(opened)
                 case .failure(SSHRemoteError.passwordRequired): self.remoteSignIn = .password(host, wrong: false)
                 case .failure(SSHRemoteError.wrongPassword): self.remoteSignIn = .password(host, wrong: true)
+                case .failure(SSHRemoteError.challengeCancelled): break
+                case .failure(SSHRemoteError.challengeRejected):
+                    self.connectHost(host, password: password, background: background)
                 case let .failure(error as SSHRemoteError) where resuming && error.isConnectionFailure:
                     self.reconnectFailures += 1
                     self.reconnectError = error.localizedDescription
@@ -421,10 +444,33 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func answerSSHChallenge(_ value: String?) {
+        sshReply?(value)
+        sshReply = nil
+        if value == nil { clearSSHChallenge() }
+    }
+
+    func showSSHChallenge() {
+        guard sshChallenge != nil else { return }
+        sshChallengeNotice = false
+        palette = true
+    }
+
+    func dismissSSHChallengeNotice() {
+        sshChallengeNotice = false
+    }
+
+    private func clearSSHChallenge() {
+        if sshChallenge != nil { palette = false }
+        sshChallenge = nil
+        sshChallengeNotice = false
+        sshReply = nil
+    }
+
     private func scheduleRemoteRetry(_ host: SSHRemoteHost, password: String?) {
         let attempt = UUID()
         remoteRetry = attempt
-        retryRemoteNow = { [weak self] in self?.connectHost(host, password: password) }
+        retryRemoteNow = { [weak self] in self?.connectHost(host, password: password, background: true) }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.remoteRetryDelay(after: reconnectFailures)) { [weak self] in
             self?.runScheduledRemoteRetry(attempt)
         }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -72,10 +73,10 @@ func run() error {
 	defer os.RemoveAll(home)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	return serve(ctx, home, opts, func(addr endpoint) error { return json.NewEncoder(os.Stdout).Encode(addr) })
+	return serve(ctx, home, opts, os.Stderr, func(addr endpoint) error { return json.NewEncoder(os.Stdout).Encode(addr) })
 }
 
-func serve(ctx context.Context, home string, opts options, ready func(endpoint) error) error {
+func serve(ctx context.Context, home string, opts options, diagnostics io.Writer, ready func(endpoint) error) error {
 	if opts.User == "" || (opts.Password == "" && opts.KeyboardInteractive == nil) ||
 		(opts.UnixTarget != "" && !filepath.IsAbs(opts.UnixTarget)) {
 		return errors.New("fixture requires a user, a disposable password or keyboard-interactive challenge, and an absolute Unix target if set")
@@ -108,7 +109,15 @@ func serve(ctx context.Context, home string, opts options, ready func(endpoint) 
 		return err
 	}
 	denied := errors.New("fixture authentication rejected")
-	config := &ssh.ServerConfig{}
+	logger := log.New(diagnostics, "", 0)
+	config := &ssh.ServerConfig{
+		PreAuthConnCallback: func(meta ssh.ServerPreAuthConn) {
+			logger.Printf("peer=%s client_version=%q", meta.RemoteAddr(), meta.ClientVersion())
+		},
+		AuthLogCallback: func(meta ssh.ConnMetadata, method string, err error) {
+			logger.Printf("peer=%s auth_method=%q accepted=%t", meta.RemoteAddr(), method, err == nil)
+		},
+	}
 	if opts.Password != "" {
 		config.PasswordCallback = func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if meta.User() == opts.User && subtle.ConstantTimeCompare(password, []byte(opts.Password)) == 1 {

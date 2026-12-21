@@ -626,7 +626,7 @@ final class SpotTests: XCTestCase {
                 fixture.waitUntilExit()
             }
         }
-        func startFixture(port: Int = 0) throws -> [String: String] {
+        func startFixture(port: Int = 0, challengeOutcome: String? = nil) throws -> [String: String] {
             let process = Process()
             let input = Pipe(), output = Pipe()
             process.executableURL = URL(fileURLWithPath: fixturePath)
@@ -635,10 +635,23 @@ final class SpotTests: XCTestCase {
             process.standardError = FileHandle.standardError
             try process.run()
             fixture = process
-            try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: [
-                "User": "fixture", "Password": "fixture-only", "UnixTarget": probe.path,
+            var options: [String: Any] = [
+                "User": "fixture", "UnixTarget": probe.path,
                 "HostKeyPath": hostKey.path, "ListenPort": port
-            ]))
+            ]
+            if let challengeOutcome {
+                options["KeyboardInteractive"] = [
+                    "Instruction": "First line\nSecond line",
+                    "Prompts": [
+                        ["Text": "Label:", "Echo": true, "Answer": "fixture-label"],
+                        ["Text": "Code:", "Echo": false, "Answer": "fixture-code"]
+                    ],
+                    "Outcome": challengeOutcome
+                ]
+            } else {
+                options["Password"] = "fixture-only"
+            }
+            try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: options))
             try input.fileHandleForWriting.close()
             var ready = Data()
             while let next = try output.fileHandleForReading.read(upToCount: 1), next != Data([10]) {
@@ -658,12 +671,12 @@ final class SpotTests: XCTestCase {
         let knownHosts = directory.appendingPathComponent("known_hosts")
         try Data().write(to: knownHosts)
         let workspace = Workspace(bundle: bundle, remoteHosts: hosts, sshKnownHosts: knownHosts)
-        func waitFor(_ state: () -> Bool) {
+        func waitFor(file: StaticString = #filePath, line: UInt = #line, _ state: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
             while !state(), Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
-            XCTAssertTrue(state(), workspace.failure ?? "Workspace did not reach the expected state")
+            XCTAssertTrue(state(), workspace.failure ?? "Workspace did not reach the expected state", file: file, line: line)
         }
         workspace.start()
         waitFor { workspace.activePane != nil }
@@ -755,6 +768,69 @@ final class SpotTests: XCTestCase {
         XCTAssertTrue(workspace.perform("client.host.disconnect", value: host.id.uuidString))
         waitFor { workspace.currentSession == localSession && workspace.currentRemoteHost == nil }
         XCTAssertNil(workspace.reconnectingHost)
+        fixture?.terminate()
+        fixture?.waitUntilExit()
+        _ = try startFixture(port: endpoint.port, challengeOutcome: "reject")
+        workspace.connectHost(host)
+        waitFor { workspace.sshChallenge?.prompt == "Label:" && workspace.palette }
+        workspace.answerSSHChallenge("fixture-label")
+        waitFor { workspace.sshChallenge?.prompt == "Code:" }
+        let rejectedChallenge = workspace.sshChallenge?.id
+        workspace.answerSSHChallenge("fixture-code")
+        waitFor { workspace.sshChallenge?.prompt == "Label:" && workspace.sshChallenge?.id != rejectedChallenge }
+        XCTAssertNil(workspace.remoteSignIn)
+        workspace.answerSSHChallenge(nil)
+        waitFor { workspace.connectingHost == nil }
+
+        fixture?.terminate()
+        fixture?.waitUntilExit()
+        _ = try startFixture(port: endpoint.port, challengeOutcome: "disconnect")
+        workspace.connectHost(host)
+        waitFor { workspace.sshChallenge?.prompt == "Label:" }
+        workspace.answerSSHChallenge("fixture-label")
+        waitFor { workspace.sshChallenge?.prompt == "Code:" }
+        workspace.answerSSHChallenge("fixture-code")
+        waitFor {
+            if case .failed(_, "enter a code") = workspace.remoteSignIn { return true }
+            return false
+        }
+        fixture?.terminate()
+        fixture?.waitUntilExit()
+        workspace.connectHost(host)
+        waitFor {
+            if case let .failed(_, message) = workspace.remoteSignIn { return message.contains("Connection refused") }
+            return false
+        }
+        _ = try startFixture(port: endpoint.port, challengeOutcome: "accept")
+        workspace.connectHost(host)
+        waitFor { workspace.sshChallenge?.prompt == "Label:" }
+        workspace.answerSSHChallenge("fixture-label")
+        waitFor { workspace.sshChallenge?.prompt == "Code:" }
+        workspace.answerSSHChallenge("fixture-code")
+        waitFor { workspace.currentRemoteHost == host.id && workspace.sshChallenge == nil && !workspace.palette }
+        let challengeSession = workspace.currentSession
+        let challengePane = workspace.activePane?.id
+        fixture?.terminate()
+        fixture?.waitUntilExit()
+        waitFor { workspace.reconnectingHost?.id == host.id }
+        _ = try startFixture(port: endpoint.port, challengeOutcome: "accept")
+        waitFor { workspace.sshChallengeNotice && !workspace.palette && workspace.sshChallenge?.prompt == "Label:" }
+        let pending = workspace.sshChallenge?.id
+        XCTAssertNotNil(pending)
+        XCTAssertTrue(workspace.perform("client.notice.dismiss"))
+        XCTAssertFalse(workspace.sshChallengeNotice)
+        XCTAssertEqual(workspace.sshChallenge?.id, pending)
+        workspace.showSSHChallenge()
+        XCTAssertTrue(workspace.palette)
+        XCTAssertEqual(workspace.sshChallenge?.id, pending)
+        workspace.answerSSHChallenge("fixture-label")
+        waitFor { workspace.sshChallenge?.prompt == "Code:" }
+        workspace.answerSSHChallenge("fixture-code")
+        waitFor { workspace.reconnectingHost == nil && workspace.sshChallenge == nil && !workspace.palette }
+        XCTAssertEqual(workspace.currentSession, challengeSession)
+        XCTAssertEqual(workspace.activePane?.id, challengePane)
+        workspace.returnToLocalSession()
+        waitFor { workspace.currentRemoteHost == nil }
         XCTAssertTrue(workspace.perform("client.host.remove", value: host.title))
         XCTAssertTrue(hosts.hosts.isEmpty)
         XCTAssertTrue(RemoteHosts(defaults: defaults).hosts.isEmpty)

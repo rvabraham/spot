@@ -59,6 +59,7 @@ extension Workspace {
         if let direction = Self.movePaneDirection(action) { return neighbor(in: direction) != nil }
         switch action {
         case "client.notice.dismiss":
+            if sshChallengeNotice { return true }
             if case .failed = remoteSignIn { return true }
             return false
         case "client.sidebar.activity.toggle", "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority",
@@ -143,7 +144,8 @@ extension Workspace {
         }
         switch action {
         case "client.notice.dismiss":
-            remoteSignIn = nil
+            if sshChallengeNotice { dismissSSHChallengeNotice() }
+            else { remoteSignIn = nil }
         case "client.sidebar.activity.toggle":
             activityPane = nil
             activityVisible.toggle()

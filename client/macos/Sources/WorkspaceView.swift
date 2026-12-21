@@ -62,7 +62,22 @@ struct WorkspaceView: View {
         }
         .overlay(alignment: .top) {
             if workspace.palette { ActionPalette(workspace: workspace).padding(.top, 44) }
-            if let connecting = workspace.connectingHost, workspace.reconnectingHost?.id != connecting,
+            if let challenge = workspace.sshChallenge, !workspace.palette {
+                if workspace.sshChallengeNotice {
+                    HStack {
+                        Text("SSH sign-in needs an answer")
+                        Button("Answer", action: workspace.showSSHChallenge)
+                        Button("Dismiss", action: workspace.dismissSSHChallengeNotice)
+                    }
+                    .padding(10)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.top, 64)
+                } else {
+                    Button("Finish Setup", action: workspace.showSSHChallenge)
+                        .padding(.top, 64)
+                        .accessibilityHint(challenge.prompt)
+                }
+            } else if workspace.sshChallenge == nil, let connecting = workspace.connectingHost, workspace.reconnectingHost?.id != connecting,
                let host = workspace.remoteHosts.hosts.first(where: { $0.id == connecting }) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("\(host.title)   Connecting…").font(.headline)
@@ -696,7 +711,10 @@ private struct ActionPalette: View {
 
     var body: some View {
         Group {
-            if let inputAction, let input = PaletteInput.actions[inputAction.id] {
+            if let challenge = workspace.sshChallenge {
+                SSHChallengeField(host: workspace.remoteHosts.hosts.first { $0.id == workspace.connectingHost },
+                                  challenge: challenge, answer: workspace.answerSSHChallenge).id(challenge.id)
+            } else if let inputAction, let input = PaletteInput.actions[inputAction.id] {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(inputAction.title).font(.headline)
                     Text(input.prompt).font(.caption).foregroundStyle(.secondary)
@@ -813,5 +831,41 @@ private struct ActionPalette: View {
 
     private func submit(_ action: ClientAction) {
         workspace.perform(action.id, value: inputValue)
+    }
+}
+
+private struct SSHChallengeField: View {
+    let host: SSHRemoteHost?
+    let challenge: SSHChallenge
+    let answer: (String?) -> Void
+    @State private var value = ""
+    @State private var submitted = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text([host?.title, challenge.prompt].compactMap { $0 }.joined(separator: "   ")).font(.headline)
+            Group {
+                if challenge.echo { TextField("Answer", text: $value) }
+                else { SecureField("Answer", text: $value) }
+            }
+            .focused($focused)
+            .onSubmit(submit)
+            HStack {
+                Button("Cancel") { answer(nil) }
+                Spacer()
+                Button("Continue", action: submit)
+            }
+        }
+        .disabled(submitted)
+        .padding(12)
+        .onAppear { focused = true }
+    }
+
+    private func submit() {
+        guard !submitted else { return }
+        submitted = true
+        answer(value)
+        value = ""
     }
 }

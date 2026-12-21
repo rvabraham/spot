@@ -11,3 +11,5 @@ For keyboard-interactive only, omit `Password` and send:
 ```
 
 `Outcome` defaults to `accept` (all answers must match). `reject` denies even correct answers; `disconnect` closes the socket after receiving the answers.
+
+Standard error records the client version at the start of authentication and each authentication method and result in order. Match lines by `peer` to distinguish simultaneous connections. No answers, passwords or key material are logged.
