@@ -3,6 +3,7 @@ import SwiftUI
 
 struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
+    var primary: Workspace? = nil
     @State private var keyboardMonitor: Any?
     @State private var hoveringToolbar = false
     @State private var hoveredPane: String?
@@ -33,7 +34,7 @@ struct WorkspaceView: View {
         .frame(minWidth: 640, minHeight: 420)
         .background {
             ZStack {
-                WorkspaceChrome(style: interfaceStyle)
+                WorkspaceChrome(style: interfaceStyle, workspace: workspace)
                 if interfaceStyle == .glass {
                     Color(nsColor: TerminalColors.background).opacity(scheme == .dark ? 0.52 : 0.55)
                 } else if !interfaceStyle.isGlass {
@@ -150,9 +151,10 @@ struct WorkspaceView: View {
             Button("Cancel", role: .cancel) { workspace.rename = nil }
         }
         .onAppear {
-            workspace.start()
+            workspace.start(sharingLocalServerWith: primary)
             if keyboardMonitor == nil {
                 keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    guard let window = workspace.window, event.window === window else { return event }
                     if workspace.sessionPicker, event.keyCode == 53 {
                         workspace.sessionPicker = false
                         return nil
@@ -569,9 +571,12 @@ struct SessionPickerView: View {
 
 private struct WorkspaceChrome: NSViewRepresentable {
     let style: SettingsInterfaceStyle
+    let workspace: Workspace
 
     func makeNSView(context: Context) -> WorkspaceChromeView {
-        WorkspaceChromeView()
+        let view = WorkspaceChromeView()
+        view.workspace = workspace
+        return view
     }
 
     func updateNSView(_ view: WorkspaceChromeView, context: Context) {
@@ -580,12 +585,14 @@ private struct WorkspaceChrome: NSViewRepresentable {
 }
 
 final class WorkspaceChromeView: NSVisualEffectView {
+    weak var workspace: Workspace?
     var style: SettingsInterfaceStyle = .classic {
         didSet { applyStyle() }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        workspace?.window = window
         applyStyle()
     }
 

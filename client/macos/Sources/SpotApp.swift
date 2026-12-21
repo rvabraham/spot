@@ -1,5 +1,16 @@
 import SwiftUI
 
+private struct WorkspaceFocusKey: FocusedValueKey {
+    typealias Value = Workspace
+}
+
+extension FocusedValues {
+    fileprivate var workspace: Workspace? {
+        get { self[WorkspaceFocusKey.self] }
+        set { self[WorkspaceFocusKey.self] = newValue }
+    }
+}
+
 @main
 struct SpotApp: App {
     @StateObject private var workspace = Workspace(serverRoot: FileManager.default.homeDirectoryForCurrentUser
@@ -8,6 +19,9 @@ struct SpotApp: App {
     @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
     @State private var settingsDestination = SettingsDestination.general
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.workspace) private var focusedWorkspace
+
+    private var activeWorkspace: Workspace { focusedWorkspace ?? workspace }
 
     private func showSettings(_ destination: SettingsDestination) {
         settingsDestination = destination
@@ -16,19 +30,13 @@ struct SpotApp: App {
     }
 
     private func menuAction(_ title: String, _ action: String) -> some View {
-        Button(title) { workspace.perform(action) }
-            .disabled(!workspace.supports(action))
+        Button(title) { activeWorkspace.perform(action) }
+            .disabled(!activeWorkspace.supports(action))
     }
 
     var body: some Scene {
         Window("Spot", id: "workspace") {
-            WorkspaceView(workspace: workspace)
-                .preferredColorScheme(appearance.colorScheme)
-                .onAppear {
-                    workspace.fontSize = fontSize
-                    workspace.openSettings = showSettings
-                }
-                .onChange(of: fontSize) { _, size in workspace.fontSize = size }
+            workspaceContent(workspace)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 720)
@@ -50,10 +58,10 @@ struct SpotApp: App {
                     panel.canChooseFiles = false
                     panel.canChooseDirectories = true
                     if panel.runModal() == .OK, let path = panel.url?.path {
-                        workspace.perform("pane.go_to_directory", value: path)
+                        activeWorkspace.perform("pane.go_to_directory", value: path)
                     }
                 }
-                .disabled(!workspace.supports("pane.go_to_directory") || workspace.currentRemoteHost != nil)
+                .disabled(!activeWorkspace.supports("pane.go_to_directory") || activeWorkspace.currentRemoteHost != nil)
                 Divider()
                 menuAction("Close", "client.close")
                 menuAction("Close Tab", "client.tab.close").keyboardShortcut("w", modifiers: [.option, .command])
@@ -102,6 +110,13 @@ struct SpotApp: App {
             }
         }
 
+        WindowGroup("Spot", id: "additional-workspace") {
+            AdditionalWorkspace(primary: workspace, content: workspaceContent)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1040, height: 720)
+        .commandsRemoved()
+
         Window("Settings", id: "settings") {
             SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize,
                              remoteHosts: workspace.remoteHosts, serverStatus: workspace.localServerStatus,
@@ -140,4 +155,30 @@ struct SpotApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
     }
+
+    private func workspaceContent(_ target: Workspace, primary: Workspace? = nil) -> some View {
+        WorkspaceView(workspace: target, primary: primary)
+            .focusedSceneValue(\.workspace, target)
+            .preferredColorScheme(appearance.colorScheme)
+            .onAppear {
+                target.fontSize = fontSize
+                target.openSettings = showSettings
+                target.openNewWindow = { openWindow(id: "additional-workspace") }
+            }
+            .onChange(of: fontSize) { _, size in target.fontSize = size }
+    }
+}
+
+private struct AdditionalWorkspace<Content: View>: View {
+    @StateObject private var workspace: Workspace
+    let primary: Workspace
+    let content: (Workspace, Workspace?) -> Content
+
+    init(primary: Workspace, content: @escaping (Workspace, Workspace?) -> Content) {
+        _workspace = StateObject(wrappedValue: Workspace(remoteHosts: primary.remoteHosts))
+        self.primary = primary
+        self.content = content
+    }
+
+    var body: some View { content(workspace, primary) }
 }

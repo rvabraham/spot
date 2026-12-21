@@ -700,6 +700,36 @@ final class SpotTests: XCTestCase {
         XCTAssertNotNil(workspace.activePane)
     }
 
+    func testNewWindowOpensIndependentSessionOnOriginalServer() throws {
+        let bundle = try appBundle()
+        let primary = Workspace(bundle: bundle)
+        let additional = Workspace(bundle: bundle, remoteHosts: primary.remoteHosts)
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), primary.failure == nil, additional.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(primary.failure)
+            XCTAssertNil(additional.failure)
+            XCTAssertTrue(predicate())
+        }
+        primary.start()
+        waitFor { primary.currentSession != nil }
+        let original = try XCTUnwrap(primary.currentSession)
+        primary.openNewWindow = { additional.start(sharingLocalServerWith: primary) }
+        defer { primary.openNewWindow = nil }
+        XCTAssertTrue(primary.perform("client.window.new"))
+        waitFor { additional.currentSession != nil && additional.sessions.count == 2 }
+        XCTAssertEqual(primary.currentSession, original)
+        XCTAssertNotEqual(additional.currentSession, original)
+        XCTAssertTrue(additional.sessions.contains { $0.id == original })
+        XCTAssertNotNil(additional.activePane)
+        primary.refreshLocalServerStatus()
+        additional.refreshLocalServerStatus()
+        waitFor { primary.localServerStatus != nil && additional.localServerStatus != nil }
+        XCTAssertEqual(primary.localServerStatus?.pid, additional.localServerStatus?.pid)
+    }
+
     func testFloatedPaneRemainsUsableAndReopens() throws {
         let workspace = Workspace(bundle: try appBundle())
         func waitFor(_ predicate: () -> Bool) {
