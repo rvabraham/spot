@@ -150,6 +150,46 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testSettingsAppearanceModesMatchSampledBackgrounds() throws {
+        let suite = "SpotTests.settingsAppearance.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(SettingsInterfaceStyle.classic.rawValue, "")
+        XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: true).rawValue, "blendTheme")
+        XCTAssertEqual(SettingsInterfaceStyle.glassStyle(tinted: false).rawValue, "modern")
+        for appearance in [SpotAppearance.light, .dark] {
+            let scheme = try XCTUnwrap(appearance.colorScheme)
+            for style in [SettingsInterfaceStyle.classic, .glass] {
+                defaults.set(style.rawValue, forKey: WorkspacePreference.interfaceStyle)
+                let mode = "\(appearance.rawValue)-\(style.isGlass ? "glass" : "classic")"
+                for page in SettingsDestination.allCases {
+                    let content = SpotSettingsView(destination: .constant(page), appearance: .constant(appearance),
+                                                   fontSize: .constant(12), remoteHosts: RemoteHosts(defaults: defaults))
+                        .defaultAppStorage(defaults)
+                        .environment(\.colorScheme, scheme)
+                        .frame(width: 740, height: 520)
+                    let frame = CGRect(x: 0, y: 0, width: 740, height: 520)
+                    let hosting = NSHostingView(rootView: content)
+                    hosting.frame = frame
+                    hosting.layoutSubtreeIfNeeded()
+                    let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: frame))
+                    hosting.cacheDisplay(in: frame, to: bitmap)
+                    let backdrop = try XCTUnwrap(bitmap.colorAt(x: 228, y: 55)?.usingColorSpace(.sRGB))
+                    let expected = scheme == .light ? [238, 238, 238] : [9, 13, 19]
+                    for (channel, value) in zip([backdrop.redComponent, backdrop.greenComponent, backdrop.blueComponent], expected) {
+                        XCTAssertEqual(Double(channel) * 255, Double(value), accuracy: 2, "\(mode), \(page.rawValue)")
+                    }
+                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+                    attachment.name = "spot-settings-\(mode)-\(page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testTerminalPaddingChangesGridIndependentlyOnEachAxis() throws {
         let view = PlatformRenderView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
         let initial = try XCTUnwrap(view.gridGeometry)

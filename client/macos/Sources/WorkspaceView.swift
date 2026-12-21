@@ -8,13 +8,13 @@ struct WorkspaceView: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage(WorkspacePreference.showsIdleActivity) private var showsIdle = WorkspacePreference.showsIdleActivityDefault
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
-    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = ""
+    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
 
     private var chrome: Color {
-        if interfaceStyle == "modern" { return Color(nsColor: .windowBackgroundColor) }
-        if interfaceStyle == "blendTheme" { return Color(nsColor: TerminalColors.background) }
+        if interfaceStyle == .untintedGlass { return Color(nsColor: .windowBackgroundColor) }
+        if interfaceStyle == .glass { return Color(nsColor: TerminalColors.background) }
         return scheme == .dark ? Color(red: 0.042, green: 0.052, blue: 0.073) : Color(nsColor: .windowBackgroundColor)
     }
 

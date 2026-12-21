@@ -58,6 +58,17 @@ enum WorkspacePreference {
     static let cursorShadersEnabled = "Workspace.cursorShadersEnabled"
 }
 
+enum SettingsInterfaceStyle: String, CaseIterable {
+    case classic = ""
+    case glass = "blendTheme"
+    case untintedGlass = "modern"
+
+    var isGlass: Bool { self != .classic }
+    var tintsWithTheme: Bool { self != .untintedGlass }
+
+    static func glassStyle(tinted: Bool) -> Self { tinted ? .glass : .untintedGlass }
+}
+
 enum TerminalCursorShape: String, CaseIterable {
     case block, bar, underline
 
@@ -91,19 +102,20 @@ struct SpotSettingsView: View {
     @AppStorage(WorkspacePreference.showsTabActivity) private var showsInTabs = WorkspacePreference.showsTabActivityDefault
     @AppStorage(TerminalCursorShape.preferenceKey) private var cursorShape = TerminalCursorShape.block
     @AppStorage(TerminalCursorShape.forcePreferenceKey) private var forceCursorShape = false
-    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = ""
+    @AppStorage(WorkspacePreference.interfaceStyle) private var interfaceStyle = SettingsInterfaceStyle.classic
     @AppStorage(WorkspacePreference.toolbarBehavior) private var toolbarBehavior = ""
     @AppStorage(WorkspacePreference.terminalPaddingColor) private var paddingColor = ""
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
     @AppStorage(WorkspacePreference.cursorShader) private var cursorShader = ""
     @AppStorage(WorkspacePreference.cursorShadersEnabled) private var cursorShadersEnabled = false
 
-    private var background: Color { color(9, 13, 19, light: .windowBackgroundColor) }
-    private var sidebarColor: Color { color(13, 17, 23, light: .controlBackgroundColor) }
-    private var cardColor: Color { color(16, 20, 26, light: .controlBackgroundColor) }
+    private var background: Color { color(dark: (9, 13, 19), light: (238, 238, 238)) }
+    private var sidebarColor: Color { color(dark: (13, 17, 23), light: (255, 255, 255)) }
+    private var cardColor: Color { color(dark: (16, 20, 26), light: (242, 242, 242)) }
 
-    private func color(_ r: Double, _ g: Double, _ b: Double, light: NSColor) -> Color {
-        scheme == .dark ? Color(.sRGB, red: r / 255, green: g / 255, blue: b / 255) : Color(nsColor: light)
+    private func color(dark: (Double, Double, Double), light: (Double, Double, Double)) -> Color {
+        let (r, g, b) = scheme == .dark ? dark : light
+        return Color(.sRGB, red: r / 255, green: g / 255, blue: b / 255)
     }
 
     var body: some View {
@@ -236,18 +248,32 @@ struct SpotSettingsView: View {
         case .appearance:
             section("Appearance") {
                 card {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Color scheme").font(.subheadline).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
+                    HStack(alignment: .top, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Color scheme").font(.subheadline).foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
+                            }
+                        }
+                        Divider().frame(height: 92)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Interface style").font(.subheadline).foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                appearanceOption("Classic", symbol: "circle.fill", selected: !interfaceStyle.isGlass) {
+                                    interfaceStyle = .classic
+                                }
+                                appearanceOption("Glass", symbol: "circle.lefthalf.filled", selected: interfaceStyle.isGlass) {
+                                    interfaceStyle = .glass
+                                }
+                            }
                         }
                     }
                     .padding(.vertical, 10)
                     rule
                     row("Tint with theme") {
                         Toggle("Tint with theme", isOn: Binding(
-                            get: { interfaceStyle != "modern" },
-                            set: { interfaceStyle = $0 ? "blendTheme" : "modern" }
+                            get: { interfaceStyle.tintsWithTheme },
+                            set: { interfaceStyle = .glassStyle(tinted: $0) }
                         ))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
@@ -350,7 +376,11 @@ struct SpotSettingsView: View {
     private func colorSchemeOption(_ option: SpotAppearance) -> some View {
         let title = option == .system ? "Auto" : option.rawValue.capitalized
         let symbol = option == .system ? "circle.lefthalf.filled" : option == .light ? "sun.max" : "moon.stars"
-        return Button { appearance = option } label: {
+        return appearanceOption(title, symbol: symbol, selected: appearance == option) { appearance = option }
+    }
+
+    private func appearanceOption(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: symbol)
                     .font(.title2.weight(.medium))
@@ -358,14 +388,14 @@ struct SpotSettingsView: View {
                     .frame(width: 76, height: 55)
                     .background(Color.blue.opacity(0.25).gradient, in: RoundedRectangle(cornerRadius: 12))
                     .overlay {
-                        if appearance == option { RoundedRectangle(cornerRadius: 12).strokeBorder(.blue, lineWidth: 2) }
+                        if selected { RoundedRectangle(cornerRadius: 12).strokeBorder(.blue, lineWidth: 2) }
                     }
                 Text(title).font(.caption).foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
-        .accessibilityAddTraits(appearance == option ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var shortcutGroups: [(name: String, rows: [(title: String, chord: String)])] {
