@@ -2122,6 +2122,34 @@ final class SpotTests: XCTestCase {
     }
 
     @MainActor
+    func testBackgroundTerminalBellMarksItsTabUnreadAndRecordsActivity() throws {
+        let workspace = Workspace(bundle: try appBundle())
+        func waitFor(_ predicate: () -> Bool) {
+            let deadline = Date().addingTimeInterval(8)
+            while !predicate(), workspace.failure == nil, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertNil(workspace.failure)
+            XCTAssertTrue(predicate())
+        }
+        workspace.start()
+        waitFor { workspace.activePane != nil }
+        let firstTab = try XCTUnwrap(workspace.selection)
+        workspace.newTab()
+        waitFor { workspace.tabs.count == 2 }
+        let backgroundTab = try XCTUnwrap(workspace.selection)
+        let pane = try XCTUnwrap(workspace.activePane?.id)
+        workspace.select(firstTab)
+        workspace.terminal("write", pane: pane, args: ["data": "printf '\\a'\r"])
+        waitFor { workspace.unreadTabs.contains(backgroundTab) }
+        XCTAssertEqual(workspace.activity.first?.state, "bell")
+        XCTAssertEqual(workspace.activity.first?.block, pane)
+        XCTAssertFalse(workspace.unreadTabs.contains(firstTab))
+        workspace.select(backgroundTab)
+        XCTAssertFalse(workspace.unreadTabs.contains(backgroundTab))
+    }
+
+    @MainActor
     func testWorkspacePresentsPrivateTerminalOutputInWindowDrawable() throws {
         let workspace = Workspace(bundle: try appBundle())
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 430),
