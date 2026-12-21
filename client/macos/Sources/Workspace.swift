@@ -111,6 +111,7 @@ final class Workspace: ObservableObject {
     @Published var palette = false
     @Published var fontSize: CGFloat = 12
     @Published var zoom = false
+    var openSettings: ((SettingsDestination) -> Void)?
     private var starting = false
     private var modifying = false
     private let worker = DispatchQueue(label: "spot.control", qos: .userInitiated)

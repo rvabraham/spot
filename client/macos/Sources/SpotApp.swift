@@ -3,12 +3,39 @@ import SwiftUI
 @main
 struct SpotApp: App {
     @StateObject private var workspace = Workspace()
+    @AppStorage("Workspace.appearance") private var appearance = SpotAppearance.system
+    @AppStorage("Workspace.terminalFontPointSize") private var fontSize = 12.0
+    @State private var settingsDestination = SettingsDestination.general
+    @Environment(\.openWindow) private var openWindow
+
+    private func showSettings(_ destination: SettingsDestination) {
+        settingsDestination = destination
+        openWindow(id: "settings")
+    }
 
     var body: some Scene {
         Window("Spot", id: "workspace") {
             WorkspaceView(workspace: workspace)
+                .preferredColorScheme(appearance.colorScheme)
+                .onAppear {
+                    workspace.fontSize = fontSize
+                    workspace.openSettings = showSettings
+                }
+                .onChange(of: fontSize) { _, size in workspace.fontSize = size }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1040, height: 720)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { showSettings(.general) }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+        }
+
+        Window("Settings", id: "settings") {
+            SpotSettingsView(destination: $settingsDestination, appearance: $appearance, fontSize: $fontSize)
+                .preferredColorScheme(appearance.colorScheme)
+        }
+        .defaultSize(width: 740, height: 570)
     }
 }

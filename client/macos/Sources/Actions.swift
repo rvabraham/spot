@@ -13,13 +13,14 @@ struct DefaultShortcut: Decodable {
 }
 
 enum ActionCatalog {
+    private final class ResourceBundleToken {}
     static let actions = read("actions", as: [ClientAction].self)
     static let shortcuts = read("default-shortcuts", as: [DefaultShortcut].self)
     static let byChord = Dictionary(grouping: shortcuts, by: \.chord)
     static let byAction = Dictionary(grouping: shortcuts, by: \.action)
 
     private static func read<T: Decodable>(_ name: String, as type: T.Type) -> T where T: RangeReplaceableCollection {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "json"),
+        guard let url = Bundle(for: ResourceBundleToken.self).url(forResource: name, withExtension: "json"),
               let data = try? Data(contentsOf: url), let result = try? JSONDecoder().decode(type, from: data) else {
             assertionFailure("Missing action resource: \(name)")
             return T()
@@ -51,6 +52,8 @@ enum ActionCatalog {
 extension Workspace {
     func supports(_ action: String, chord: String? = nil) -> Bool {
         switch action {
+        case "client.settings", "client.setting.interface.appearance.scheme", "client.setting.terminal.typography.size":
+            return openSettings != nil
         case "client.palette.toggle", "client.sidebar.toggle", "client.tab_style.toggle",
              "client.font.increase", "client.font.decrease", "client.font.reset", "client.window.close",
              "client.window.fullscreen.toggle":
@@ -74,6 +77,9 @@ extension Workspace {
         guard supports(action, chord: chord) else { return false }
         switch action {
         case "client.palette.toggle": palette.toggle(); return true
+        case "client.settings": openSettings?(.general)
+        case "client.setting.interface.appearance.scheme": openSettings?(.appearance)
+        case "client.setting.terminal.typography.size": openSettings?(.fontSize)
         case "client.sidebar.toggle", "client.tab_style.toggle": sidebar.toggle()
         case "client.window.close": NSApp.keyWindow?.performClose(nil)
         case "client.window.fullscreen.toggle": NSApp.keyWindow?.toggleFullScreen(nil)

@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import SwiftUI
 import XCTest
 
 final class SpotTests: XCTestCase {
@@ -20,6 +21,37 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(shortcuts.count, 86)
         XCTAssertEqual(Set(shortcuts.map(\.chord)).count, 84)
         XCTAssertTrue(Set(shortcuts.map(\.action)).isSubset(of: Set(actions.map(\.id))))
+    }
+
+    @MainActor
+    func testSettingsActionsNavigateToTheirControls() throws {
+        let workspace = Workspace()
+        var destination = SettingsDestination.general
+        workspace.openSettings = { destination = $0 }
+        for (action, expected) in [
+            ("client.setting.interface.appearance.scheme", SettingsDestination.appearance),
+            ("client.setting.terminal.typography.size", .fontSize),
+            ("client.settings", .general)
+        ] {
+            workspace.palette = true
+            XCTAssertTrue(workspace.perform(action))
+            XCTAssertEqual(destination, expected)
+            XCTAssertFalse(workspace.palette)
+        }
+        for page in SettingsDestination.allCases {
+            let content = SpotSettingsView(destination: .constant(page), appearance: .constant(.dark), fontSize: .constant(14))
+                .environment(\.colorScheme, .dark)
+                .frame(width: 740, height: 570)
+            let renderer = ImageRenderer(content: content)
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertEqual(image.width, 740)
+            XCTAssertEqual(image.height, 570)
+            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+            attachment.name = "spot-settings-\(page.rawValue.lowercased())"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     func testPrivateServerRunsShellAndRendersOffscreen() throws {
