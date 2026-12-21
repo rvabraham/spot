@@ -25,9 +25,13 @@ func (e *RemoteUnsupportedError) Error() string {
 }
 
 type HostInfo struct {
-	OS                                  string
-	UID                                 int
-	User, Sudo, Spot, UserSpot, Systemctl string
+	OS        string `json:"os"`
+	UID       int    `json:"uid"`
+	User      string `json:"user,omitempty"`
+	Sudo      string `json:"sudo,omitempty"`
+	Spot      string `json:"spot,omitempty"`
+	UserSpot  string `json:"user_spot,omitempty"`
+	Systemctl string `json:"systemctl,omitempty"`
 }
 
 type Method string
@@ -52,13 +56,13 @@ type RemoteServer struct {
 }
 
 type RemoteResult struct {
-	Host       string
-	HostInfo   HostInfo
-	Method     Method
-	Executable string
-	Install    json.RawMessage
-	Server     *RemoteServer
-	Warnings   []string
+	Host       string          `json:"host"`
+	HostInfo   HostInfo        `json:"host_info"`
+	Method     Method          `json:"method"`
+	Executable string          `json:"executable"`
+	Install    json.RawMessage `json:"install,omitempty"`
+	Server     *RemoteServer   `json:"server,omitempty"`
+	Warnings   []string        `json:"warnings,omitempty"`
 }
 
 type RemoteRemoveResult struct {
@@ -70,6 +74,9 @@ type RemoteRemoveResult struct {
 
 func (r RemoteResult) Result() (Result, error) {
 	var result Result
+	if len(r.Install) == 0 {
+		return result, nil
+	}
 	err := json.Unmarshal(r.Install, &result)
 	return result, err
 }
