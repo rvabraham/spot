@@ -182,6 +182,12 @@ struct WorkspaceRename {
 
     let target: Target
     var label: String
+    var inline = false
+
+    func editsTab(_ id: String) -> Bool {
+        guard case .tab(let targetID) = target else { return false }
+        return targetID == id
+    }
 }
 
 final class Workspace: ObservableObject {
@@ -795,11 +801,15 @@ final class Workspace: ObservableObject {
         rename = .init(target: .session(session.id), label: session.label)
     }
 
-    func submitRename() {
+    func beginTabRename(_ tab: WorkspaceTab, inline: Bool) {
+        rename = .init(target: .tab(tab.id), label: tab.label, inline: inline)
+    }
+
+    func submitRename(restoringDefault: Bool = false) {
         guard let rename, !modifying else { return }
         modifying = true
         self.rename = nil
-        let label = rename.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = restoringDefault ? "" : rename.label.trimmingCharacters(in: .whitespacesAndNewlines)
         update(taking: { runtime in
             switch rename.target {
             case let .session(id):

@@ -9,6 +9,7 @@ struct WorkspaceView: View {
     @State private var hoveringToolbar = false
     @State private var hoveredPane: String?
     @State private var showReconnectDiagnostics = false
+    @FocusState private var tabRenameFocused: Bool
     @FocusState private var sidebarFilterFocused: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -210,14 +211,17 @@ struct WorkspaceView: View {
             }
         }
         .alert(workspace.rename?.target.title ?? "", isPresented: Binding(
-            get: { workspace.rename != nil },
-            set: { if !$0 { workspace.rename = nil } }
+            get: { workspace.rename?.inline == false },
+            set: { if !$0, workspace.rename?.inline == false { workspace.rename = nil } }
         )) {
             TextField("Name", text: Binding(
                 get: { workspace.rename?.label ?? "" },
                 set: { workspace.rename?.label = $0 }
             ))
             Button("Rename") { workspace.submitRename() }
+            if case .tab = workspace.rename?.target {
+                Button("Restore Default Title") { workspace.submitRename(restoringDefault: true) }
+            }
             Button("Cancel", role: .cancel) { workspace.rename = nil }
         }
         .onAppear {
@@ -278,7 +282,7 @@ struct WorkspaceView: View {
                 ScrollView(toolbarPlacement.vertical ? .vertical : .horizontal) {
                     let tabsLayout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
                     tabsLayout {
-                        ForEach(workspace.tabs) { tab in tabButton(tab, width: 175) }
+                        ForEach(workspace.tabs) { tab in tabButton(tab, width: 175, inline: !toolbarPlacement.vertical) }
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -382,7 +386,32 @@ struct WorkspaceView: View {
         }
     }
 
-    private func tabButton(_ tab: WorkspaceTab, width: CGFloat) -> some View {
+    @ViewBuilder private func tabButton(_ tab: WorkspaceTab, width: CGFloat, inline: Bool = false) -> some View {
+        if inline, let rename = workspace.rename, rename.inline, rename.editsTab(tab.id) {
+            HStack(spacing: 4) {
+                TextField("Tab title", text: Binding(
+                    get: { workspace.rename?.label ?? "" },
+                    set: { workspace.rename?.label = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .focused($tabRenameFocused)
+                .onAppear { tabRenameFocused = true }
+                .onSubmit { workspace.submitRename() }
+                Button("Restore Default Title", systemImage: "arrow.uturn.backward") {
+                    workspace.submitRename(restoringDefault: true)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .help("Restore Default Title")
+            }
+            .frame(width: width, height: 24)
+            .onExitCommand { workspace.rename = nil }
+        } else {
+            tabSelectionButton(tab, width: width, inline: inline)
+        }
+    }
+
+    private func tabSelectionButton(_ tab: WorkspaceTab, width: CGFloat, inline: Bool) -> some View {
         Button { workspace.select(tab.id) } label: {
             HStack(spacing: 7) {
                 Image(systemName: "terminal")
@@ -408,11 +437,15 @@ struct WorkspaceView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            workspace.select(tab.id)
+            workspace.beginTabRename(tab, inline: inline)
+        })
         .accessibilityAddTraits(tab.id == workspace.selection ? .isSelected : [])
         .background(TabHoverCard(title: tab.title))
         .contextMenu {
             Button("Rename Tab…", systemImage: "pencil") {
-                workspace.rename = .init(target: .tab(tab.id), label: tab.label)
+                workspace.beginTabRename(tab, inline: inline)
             }
             Button(workspace.mutedTabs.contains(tab.id) ? "Unmute Tab" : "Mute Tab", systemImage: "speaker.slash") {
                 workspace.toggleTabMute(tab.id)

@@ -2007,6 +2007,11 @@ final class SpotTests: XCTestCase {
         XCTAssertEqual(workspace.sessions.first { $0.id == session }?.label, "Build session")
         XCTAssertEqual(workspace.tab?.title, "Build tab")
         XCTAssertEqual(workspace.activePane?.title, "Build pane")
+        let tab = try XCTUnwrap(workspace.tab)
+        workspace.beginTabRename(tab, inline: true)
+        XCTAssertTrue(workspace.rename?.inline == true && workspace.rename?.editsTab(tab.id) == true)
+        workspace.submitRename(restoringDefault: true)
+        waitFor { workspace.tab?.title == "zsh ~" }
         creditPaletteEffects("session.rename", "client.tab.rename", "pane.rename")
     }
 
