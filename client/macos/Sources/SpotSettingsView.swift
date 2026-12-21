@@ -1562,7 +1562,6 @@ struct SpotSettingsView: View {
                             set: { interfaceStyle = .glassStyle(tinted: $0) }
                         ))
                         .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(settingsControlTint)
-                        .disabled(!interfaceStyle.isGlass)
                     }
                 }
             }
@@ -1761,7 +1760,7 @@ struct SpotSettingsView: View {
                     toggleRow("Use Display P3 color space", value: $terminalDisplayP3, controlSize: .mini)
                     rule
                     toggleRow("Improve text contrast", value: $terminalMinimumContrast,
-                              subtitle: "Adjust unreadable text against its background.", controlSize: .mini)
+                              subtitle: "Adjust unreadable text against its background.", labelOffset: 1, controlSize: .mini)
                     rule
                     toggleRow("Force theme palette for text", value: $terminalForceThemePalette,
                               subtitle: "Map text colors to the nearest theme color.", controlSize: .mini)
@@ -2029,13 +2028,16 @@ struct SpotSettingsView: View {
             }
             section("Program Activity", subtitle: "How status from processes and agents is handled") {
                 card {
-                    toggleRow("Show activity in tabs", value: $showsInTabs, controlSize: .mini)
-                    rule
-                    toggleRow("Show system notifications", value: $activityAlerts, controlSize: .mini)
-                    rule
-                    toggleRow("Badge Dock icon", value: $notificationBadge, controlSize: .mini)
-                    rule
-                    toggleRow("Play sounds", value: $notificationSound, controlSize: .mini)
+                    VStack(spacing: 0) {
+                        toggleRow("Show activity in tabs", value: $showsInTabs, controlSize: .mini)
+                        rule
+                        toggleRow("Show system notifications", value: $activityAlerts, controlSize: .mini)
+                        rule
+                        toggleRow("Badge Dock icon", value: $notificationBadge, controlSize: .mini)
+                        rule
+                        toggleRow("Play sounds", value: $notificationSound, controlSize: .mini)
+                    }
+                    .offset(y: 1)
                     rule
                     row("Sound volume") {
                         HStack(spacing: 6) {
@@ -3322,8 +3324,9 @@ struct SpotSettingsView: View {
                     Text("Retry")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.orange)
+                        .offset(y: 1)
                         .frame(width: 42, height: 20)
-                        .background(color(dark: (52, 39, 29), light: (252, 232, 213)), in: Capsule())
+                        .background(color(dark: (52, 39, 29), light: (244, 227, 212)), in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -3394,6 +3397,7 @@ struct SpotSettingsView: View {
 
     private func row<Content: View>(_ title: String, subtitle: String? = nil, minHeight: CGFloat? = nil,
                                     prominentSubtitle: Bool = false, subtitleSpacing: CGFloat = 2,
+                                    labelOffset: CGFloat = 0,
                                     @ViewBuilder content: () -> Content) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: subtitleSpacing) {
@@ -3403,6 +3407,7 @@ struct SpotSettingsView: View {
                         .foregroundStyle(prominentSubtitle ? settingsSecondaryLabelColor : settingsFootnoteColor)
                 }
             }
+            .offset(y: labelOffset)
             Spacer(minLength: 12)
             content()
         }
@@ -3411,9 +3416,9 @@ struct SpotSettingsView: View {
     }
 
     private func toggleRow(_ title: String, value: Binding<Bool>, subtitle: String? = nil,
-                           minHeight: CGFloat? = nil,
+                           minHeight: CGFloat? = nil, labelOffset: CGFloat = 0,
                            controlSize: ControlSize = .mini, prominentSubtitle: Bool = false) -> some View {
-        row(title, subtitle: subtitle, minHeight: minHeight, prominentSubtitle: prominentSubtitle) {
+        row(title, subtitle: subtitle, minHeight: minHeight, prominentSubtitle: prominentSubtitle, labelOffset: labelOffset) {
             Toggle(title, isOn: value).labelsHidden().toggleStyle(.switch).controlSize(controlSize).tint(settingsControlTint)
         }
     }
