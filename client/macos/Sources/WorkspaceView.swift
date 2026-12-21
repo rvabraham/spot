@@ -55,7 +55,7 @@ struct WorkspaceView: View {
         .frame(minWidth: isQuickTerminal ? 180 : 640, minHeight: isQuickTerminal ? 100 : 420)
         .background {
             ZStack {
-                WorkspaceChrome(style: effectiveInterfaceStyle, workspace: workspace)
+                WorkspaceChrome(style: effectiveInterfaceStyle, workspace: workspace, windowTitle: workspace.windowTitle)
                 if customQuickTerminalStyle {
                     Color(nsColor: TerminalColors.background).opacity(1 - Double(quickTerminalTransparency) / 100)
                 } else if interfaceStyle == .glass {
@@ -1186,20 +1186,26 @@ private struct WorkspaceSidebarLayout: Layout {
 private struct WorkspaceChrome: NSViewRepresentable {
     let style: SettingsInterfaceStyle
     let workspace: Workspace
+    let windowTitle: String
 
     func makeNSView(context: Context) -> WorkspaceChromeView {
         let view = WorkspaceChromeView()
         view.workspace = workspace
+        view.windowTitle = windowTitle
         return view
     }
 
     func updateNSView(_ view: WorkspaceChromeView, context: Context) {
         view.style = style
+        view.windowTitle = windowTitle
     }
 }
 
 final class WorkspaceChromeView: NSVisualEffectView {
     weak var workspace: Workspace?
+    var windowTitle: String? {
+        didSet { updateWindowTitle() }
+    }
     var style: SettingsInterfaceStyle = .classic {
         didSet { applyStyle() }
     }
@@ -1208,6 +1214,12 @@ final class WorkspaceChromeView: NSVisualEffectView {
         super.viewDidMoveToWindow()
         workspace?.window = window
         applyStyle()
+        updateWindowTitle()
+    }
+
+    private func updateWindowTitle() {
+        guard let window, let windowTitle, window.title != windowTitle else { return }
+        window.title = windowTitle
     }
 
     private func applyStyle() {
