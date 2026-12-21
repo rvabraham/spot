@@ -2067,10 +2067,11 @@ struct SpotSettingsView: View {
                 rule
                 menu("Toolbar", $quickToolbar, [("Always show", ""), ("Show on hover", "onHover"), ("Hidden", "hidden")])
                 rule
-                toggleRow("Hide during screen sharing", value: $quickHideSharing)
-                Text("Leave the quick terminal out of screen sharing, recordings, and screenshots.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                row("Hide during screen sharing",
+                    subtitle: "Leave the quick terminal out of screen sharing, recordings, and screenshots.") {
+                    Toggle("Hide during screen sharing", isOn: $quickHideSharing)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                }
             }
         }
         section("Position") {
@@ -2089,8 +2090,14 @@ struct SpotSettingsView: View {
             card {
                 menu("Style", $quickStyle, [("Inherit", ""), ("Custom", "custom")])
                 rule
-                menu("Pane style", $quickDensity, [("Comfortable", ""), ("Compact", "compact")])
+                row("Pane style") {
+                    Picker("Pane style", selection: $quickDensity) {
+                        Label("Comfortable", systemImage: "rectangle.grid.2x2").tag("")
+                        Label("Compact", systemImage: "rectangle.split.2x2").tag("compact")
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
                     .disabled(quickStyle != "custom")
+                }
                 rule
                 percent("Transparency", Binding(get: { Double(quickTransparency) / 100 },
                                                  set: { quickTransparency = Int(($0 * 100).rounded()) }))
