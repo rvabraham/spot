@@ -1,5 +1,4 @@
 import ServiceManagement
-import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -583,6 +582,7 @@ struct SpotSettingsView: View {
     @State private var clientLabelDraft: String?
     @State private var clientLabelMessage: String?
     @State private var hostEditor: RemoteHosts.Draft?
+    @GestureState private var remoteHostDropTarget: UUID?
     @State private var showServerDetails = false
     @State private var showTailscaleSetup = false
     @State private var tailscaleCLI: TailscaleCLI?
@@ -1277,6 +1277,7 @@ struct SpotSettingsView: View {
                             settingsRemoteHostRow(host)
                         }
                     }
+                    .coordinateSpace(name: "remoteHostRows")
                     Button("Add Remote Host…") { hostEditor = .init() }
                         .buttonBorderShape(.capsule)
                 }
@@ -2842,13 +2843,12 @@ struct SpotSettingsView: View {
         }
     }
 
-    private struct RemoteHostDrag: Codable, Transferable {
-        let id: UUID
+    private static let remoteHostRowHeight: CGFloat = 51
 
-        static var transferRepresentation: some TransferRepresentation {
-            CodableRepresentation(contentType: UTType(exportedAs: "com.rvabraham.spot.remote-host-row"))
-                .visibility(.ownProcess)
-        }
+    private func remoteHostTarget(at y: CGFloat) -> UUID? {
+        guard y >= 0 else { return nil }
+        let index = Int(y / (Self.remoteHostRowHeight + 1))
+        return remoteHosts.hosts.indices.contains(index) ? remoteHosts.hosts[index].id : nil
     }
 
     private func settingsRemoteHostRow(_ host: SSHRemoteHost) -> some View {
@@ -2860,7 +2860,14 @@ struct SpotSettingsView: View {
                 .foregroundStyle(.tertiary)
                 .frame(width: 20, height: 28)
                 .contentShape(Rectangle())
-                .draggable(RemoteHostDrag(id: host.id))
+                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("remoteHostRows"))
+                    .updating($remoteHostDropTarget) { drag, target, _ in
+                        target = remoteHostTarget(at: drag.location.y)
+                    }
+                    .onEnded { drag in
+                        guard let target = remoteHostTarget(at: drag.location.y), target != host.id else { return }
+                        reorderRemoteHost(host.id, to: target)
+                    })
                 .accessibilityLabel("Reorder \(host.title)")
                 .accessibilityActions {
                     if let index, index > 0 {
@@ -2915,13 +2922,13 @@ struct SpotSettingsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(host.title)
-        .frame(height: 51)
-        .contentShape(Rectangle())
-        .dropDestination(for: RemoteHostDrag.self) { items, _ in
-            guard let item = items.first, item.id != host.id,
-                  remoteHosts.hosts.contains(where: { $0.id == item.id }) else { return false }
-            return reorderRemoteHost(item.id, to: host.id)
+        .frame(height: Self.remoteHostRowHeight)
+        .background {
+            if remoteHostDropTarget == host.id {
+                RoundedRectangle(cornerRadius: 8).fill(settingsControlTint.opacity(0.15))
+            }
         }
+        .contentShape(Rectangle())
         .contextMenu {
             Button("Move Up") { moveRemoteHost(host.id, by: -1) }
                 .disabled(index == nil || index == 0)
@@ -2933,16 +2940,11 @@ struct SpotSettingsView: View {
     private func moveRemoteHost(_ id: UUID, by offset: Int) {
         guard let index = remoteHosts.hosts.firstIndex(where: { $0.id == id }),
               remoteHosts.hosts.indices.contains(index + offset) else { return }
-        _ = reorderRemoteHost(id, to: remoteHosts.hosts[index + offset].id)
+        reorderRemoteHost(id, to: remoteHosts.hosts[index + offset].id)
     }
 
-    private func reorderRemoteHost(_ id: UUID, to target: UUID) -> Bool {
-        do {
-            try withAnimation { try remoteHosts.move(id, to: target) }
-            return true
-        } catch {
-            return false
-        }
+    private func reorderRemoteHost(_ id: UUID, to target: UUID) {
+        try? withAnimation { try remoteHosts.move(id, to: target) }
     }
 
     private var settingsFootnoteColor: Color { color(dark: (120, 125, 132), light: (140, 142, 144)) }
