@@ -9,6 +9,7 @@ struct WorkspaceView: View {
     @State private var keyboardMonitor: Any?
     @State private var tabShortcutModifiers: NSEvent.ModifierFlags = []
     @State private var hoveringToolbar = false
+    @State private var fullScreen = false
     @State private var hoveredPane: String?
     @State private var showReconnectDiagnostics = false
     @State private var draggedSession: String?
@@ -38,7 +39,7 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePreference.paneHeaderVisibility) private var paneHeaderVisibility = ""
     @AppStorage(WorkspacePreference.showsPaneHeaders) private var showsPaneHeaders = true
     @AppStorage(WorkspacePreference.tintsPanesWithProgramBackground) private var tintPaneHeader = true
-    private let sidebarWidth: CGFloat = 178
+    private let sidebarWidth: CGFloat = 232
     private var effectiveToolbarBehavior: String { isQuickTerminal ? quickTerminalToolbar : toolbarBehavior }
     private var customQuickTerminalStyle: Bool { isQuickTerminal && quickTerminalStyle == "custom" }
     private var effectiveInterfaceStyle: SettingsInterfaceStyle { customQuickTerminalStyle ? .glass : interfaceStyle }
@@ -48,11 +49,11 @@ struct WorkspaceView: View {
     }
 
     var body: some View {
-        let layout = toolbarPlacement.vertical ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-        return layout {
-            if effectiveToolbarBehavior != "onHover" && effectiveToolbarBehavior != "hidden" && toolbarPlacement.precedesContent { toolbar }
-            workspaceBody.padding(.top, toolbarPlacement == .above ? 0 : 28)
-            if effectiveToolbarBehavior != "onHover" && effectiveToolbarBehavior != "hidden" && !toolbarPlacement.precedesContent { toolbar }
+        let showsToolbar = showsToolbarWithoutHover
+        return VStack(spacing: 0) {
+            if showsToolbar && toolbarPlacement == .above { toolbar }
+            workspaceBody.padding(.top, Self.paneTopInset(placement: toolbarPlacement, fullScreen: fullScreen))
+            if showsToolbar && toolbarPlacement == .below { toolbar }
         }
         .frame(minWidth: isQuickTerminal ? 180 : 640, minHeight: isQuickTerminal ? 100 : 420)
         .navigationTitle(workspace.windowTitle)
@@ -71,12 +72,12 @@ struct WorkspaceView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: toolbarPlacement.alignment) {
-            if effectiveToolbarBehavior == "onHover" {
+            if effectiveToolbarBehavior == "onHover" && !toolbarPlacement.vertical {
                 Group {
                     if hoveringToolbar || workspace.toolbarRevealed { toolbar.background(chrome) }
                     else {
                         Rectangle().fill(.clear)
-                            .frame(width: toolbarPlacement.vertical ? 8 : nil, height: toolbarPlacement.vertical ? nil : 8)
+                            .frame(height: 8)
                             .contentShape(Rectangle())
                     }
                 }
@@ -298,7 +299,22 @@ struct WorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = notification.object as? NSWindow, window === workspace.window { tabShortcutModifiers = [] }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { notification in
+            if let window = notification.object as? NSWindow, window === workspace.window { fullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { notification in
+            if let window = notification.object as? NSWindow, window === workspace.window { fullScreen = false }
+        }
         .onChange(of: workspace.tabFilterFocus) { _, _ in sidebarFilterFocused = true }
+    }
+
+    static func paneTopInset(placement: WorkspaceToolbarPlacement, fullScreen: Bool) -> CGFloat {
+        if placement.vertical { return 8 }
+        return placement == .below && !fullScreen ? 28 : 0
+    }
+
+    private var showsToolbarWithoutHover: Bool {
+        effectiveToolbarBehavior != "onHover" && effectiveToolbarBehavior != "hidden"
     }
 
     static func tabShortcutHint(at index: Int, modifiers: NSEvent.ModifierFlags,
@@ -352,10 +368,11 @@ struct WorkspaceView: View {
     }
 
     private var workspaceBody: some View {
-        WorkspaceSidebarLayout(width: workspace.sidebar ? sidebarWidth : 0) {
+        WorkspaceSidebarLayout(width: toolbarPlacement.vertical || workspace.sidebar ? sidebarWidth : 0,
+                               trailing: toolbarPlacement == .right) {
             sidebar
-                .disabled(!workspace.sidebar)
-                .accessibilityHidden(!workspace.sidebar)
+                .disabled(!toolbarPlacement.vertical && !workspace.sidebar)
+                .accessibilityHidden(!toolbarPlacement.vertical && !workspace.sidebar)
             content.padding(.horizontal, 5).padding(.bottom, 5)
         }
         .clipped()
@@ -363,53 +380,81 @@ struct WorkspaceView: View {
     }
 
     private var toolbar: some View {
-        let layout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
-        return layout {
-            if toolbarPlacement == .above { Color.clear.frame(width: 69) }
-            chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
-            chromeButton("rectangle.stack", label: "Change Session", unread: !workspace.unreadTabs.isEmpty) {
-                workspace.showSessionPicker()
+        HStack(spacing: 9) {
+            if toolbarPlacement == .above && !fullScreen { Color.clear.frame(width: 87) }
+            Button { workspace.showSessionPicker() } label: {
+                Label(workspace.sessions.first { $0.id == workspace.currentSession }?.title ?? "Sessions",
+                      systemImage: "macwindow")
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: 180)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Change Session")
+            .accessibilityValue(workspace.unreadTabs.isEmpty ? "" : "Unread")
+            .contextMenu {
+                Button(workspace.sidebar ? "Hide Sidebar" : "Show Sidebar") { workspace.sidebar.toggle() }
             }
             if !workspace.sidebar {
-                ScrollView(toolbarPlacement.vertical ? .vertical : .horizontal) {
-                    let tabsLayout = toolbarPlacement.vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
-                    tabsLayout {
-                        ForEach(workspace.tabs) { tab in tabButton(tab, width: 175, inline: !toolbarPlacement.vertical) }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 2) {
+                        ForEach(workspace.tabs) { tab in tabButton(tab, width: 240, inline: true) }
                     }
                 }
                 .scrollIndicators(.hidden)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Tabs")
             }
-            Spacer(minLength: 2)
-            chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
+            if workspace.sidebar { Spacer(minLength: 2) }
+            workspaceControls
+        }
+        .padding(.trailing, 12)
+        .frame(height: 44)
+    }
+
+    private var workspaceControls: some View {
+        HStack(spacing: 10) {
             chromeButton("eye", label: "Activity", unread: !workspace.unreadTabs.isEmpty) {
-                if workspace.sessionPicker && workspace.sessionPickerPage == .activity {
-                    workspace.sessionPicker = false
-                } else {
-                    workspace.showSessionPicker(page: .activity)
-                }
+                if workspace.sessionPicker && workspace.sessionPickerPage == .activity { workspace.sessionPicker = false }
+                else { workspace.showSessionPicker(page: .activity) }
             }
+            chromeButton("command", label: "Command Palette") { workspace.palette.toggle() }
             chromeButton("plus", label: "New Tab") { workspace.newTab() }
         }
-        .padding(.trailing, toolbarPlacement.vertical ? 0 : 8)
-        .padding(.top, toolbarPlacement.vertical ? 30 : 0)
-        .padding(.bottom, toolbarPlacement.vertical ? 8 : 0)
-        .frame(width: toolbarPlacement.vertical ? (workspace.sidebar ? 42 : 184) : nil,
-               height: toolbarPlacement.vertical ? nil : 46)
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            TextField("Filter Tabs", text: $workspace.tabFilter)
-                .textFieldStyle(.roundedBorder)
-                .focused($sidebarFilterFocused)
-                .padding(.horizontal, 9).padding(.top, 6)
+        VStack(alignment: .leading, spacing: toolbarPlacement.vertical ? 3 : 5) {
+            if toolbarPlacement.vertical {
+                Group {
+                    if showsToolbarWithoutHover || (effectiveToolbarBehavior == "onHover" && (hoveringToolbar || workspace.toolbarRevealed)) {
+                        HStack(spacing: 10) {
+                            if toolbarPlacement == .left && !fullScreen { Color.clear.frame(width: 80) }
+                            chromeButton("sidebar.left", label: "Toggle Sidebar") { workspace.sidebar.toggle() }
+                            Spacer(minLength: 0)
+                            workspaceControls
+                        }
+                        .padding(.horizontal, 12)
+                    } else {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                }
+                .frame(height: 32)
+                .onHover { hoveringToolbar = $0 }
+            }
+            if !toolbarPlacement.vertical || workspace.sidebar {
+                TextField("Filter Tabs", text: $workspace.tabFilter)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($sidebarFilterFocused)
+                    .padding(.horizontal, 9).padding(.top, 6)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
-                    Button("Local", action: workspace.returnToLocalSession)
-                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 9).padding(.top, 6)
+                    if workspace.currentRemoteHost != nil || !toolbarPlacement.vertical {
+                        Button("Local", action: workspace.returnToLocalSession)
+                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 9).padding(.top, 6)
+                    }
                     if workspace.currentRemoteHost == nil { sidebarSessions }
                     RemoteHostRows(hosts: workspace.remoteHosts, active: workspace.currentRemoteHost,
                                    connecting: workspace.connectingHost, connect: { workspace.connectHost($0) },
@@ -464,7 +509,7 @@ struct WorkspaceView: View {
                 }
             ))
             if active {
-                ForEach(workspace.sidebarTabs) { tab in tabButton(tab, width: 168) }
+                ForEach(workspace.sidebarTabs) { tab in tabButton(tab, width: sidebarWidth - 16) }
             }
         }
     }
@@ -1279,6 +1324,7 @@ struct SessionPickerView: View {
 
 private struct WorkspaceSidebarLayout: Layout {
     var width: CGFloat
+    var trailing: Bool
 
     var animatableData: CGFloat {
         get { width }
@@ -1290,11 +1336,12 @@ private struct WorkspaceSidebarLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let edge = bounds.minX + max(0, width)
-        subviews[0].place(at: CGPoint(x: edge, y: bounds.minY), anchor: .topTrailing,
+        let width = max(0, width)
+        let edge = trailing ? bounds.maxX - width : bounds.minX + width
+        subviews[0].place(at: CGPoint(x: edge, y: bounds.minY), anchor: trailing ? .topLeading : .topTrailing,
                           proposal: ProposedViewSize(width: nil, height: bounds.height))
-        subviews[1].place(at: CGPoint(x: edge, y: bounds.minY), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: max(0, bounds.maxX - edge), height: bounds.height))
+        subviews[1].place(at: CGPoint(x: edge, y: bounds.minY), anchor: trailing ? .topTrailing : .topLeading,
+                          proposal: ProposedViewSize(width: max(0, bounds.width - width), height: bounds.height))
     }
 }
 

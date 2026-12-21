@@ -445,6 +445,9 @@ final class SpotTests: XCTestCase {
     func testToolbarPlacementSelectsAxisAndOrder() {
         XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.vertical), [.left, .right])
         XCTAssertEqual(WorkspaceToolbarPlacement.allCases.filter(\.precedesContent), [.above, .left])
+        XCTAssertEqual(WorkspaceView.paneTopInset(placement: .left, fullScreen: false), 8)
+        XCTAssertEqual(WorkspaceView.paneTopInset(placement: .right, fullScreen: false), 8)
+        XCTAssertEqual(WorkspaceView.paneTopInset(placement: .below, fullScreen: true), 0)
     }
 
     func testMetalCompositionOffsetsAndBlendsRetainedPixels() throws {
