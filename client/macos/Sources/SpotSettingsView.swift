@@ -1082,36 +1082,37 @@ struct SpotSettingsView: View {
         case .appearance:
             section("Appearance") {
                 card {
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Color scheme").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: 13) {
                                 ForEach(SpotAppearance.allCases, id: \.self, content: colorSchemeOption)
                             }
                         }
-                        Divider().frame(height: 92)
+                        Divider().frame(height: 106)
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Interface style").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: 13) {
                                 appearanceOption("Classic", selected: !interfaceStyle.isGlass) {
                                     interfaceStyle = .classic
                                 } preview: {
                                     Circle().fill(color(dark: (9, 14, 20), light: (248, 249, 251)))
-                                        .frame(width: 38, height: 38)
+                                        .frame(width: 42, height: 42)
                                 }
                                 appearanceOption("Glass", selected: interfaceStyle.isGlass) {
                                     interfaceStyle = .glass
                                 } preview: {
                                     Circle().fill(color(dark: (19, 26, 38), light: (219, 236, 250)))
                                         .overlay { Circle().strokeBorder(.white.opacity(0.12)) }
-                                        .frame(width: 38, height: 38)
+                                        .frame(width: 42, height: 42)
                                 }
                             }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 10)
-                    .padding(.bottom, 14)
+                    .padding(.leading, 5)
+                    .padding(.top, 13)
+                    .padding(.bottom, 6)
                     rule
                     row("Tint with theme") {
                         Toggle("Tint with theme", isOn: Binding(
@@ -1744,7 +1745,7 @@ struct SpotSettingsView: View {
     }
 
     private func appearanceWindow(dark: Bool) -> some View {
-        let divider = dark ? Color(white: 0.16) : Color(white: 0.86)
+        let divider = dark ? Color(white: 0.16) : Color(white: 0.90)
         let detail = dark ? Color(white: 0.09) : Color(white: 0.96)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 1.5) {
@@ -1752,13 +1753,14 @@ struct SpotSettingsView: View {
                     Circle().fill(color).frame(width: 2.5, height: 2.5)
                 }
             }
-            Rectangle().fill(divider).frame(height: 0.6)
-            HStack(spacing: 1) {
-                Rectangle().fill(detail).frame(width: 8)
-                Rectangle().fill(divider).frame(width: 0.6)
-                VStack(spacing: 2) {
-                    RoundedRectangle(cornerRadius: 1).fill(detail)
-                    RoundedRectangle(cornerRadius: 1).fill(detail)
+            VStack(spacing: 2) {
+                RoundedRectangle(cornerRadius: 2).fill(detail)
+                    .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(divider, lineWidth: 0.7) }
+                HStack(spacing: 2) {
+                    ForEach(0..<2) { _ in
+                        RoundedRectangle(cornerRadius: 2).fill(detail)
+                            .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(divider, lineWidth: 0.7) }
+                    }
                 }
             }
         }
