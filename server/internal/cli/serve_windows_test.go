@@ -43,6 +43,10 @@ func TestWindowsNamedPipeServer(t *testing.T) {
 		t.Fatalf("unexpected status: %s (%v)", &status, err)
 	}
 	status.Reset()
+	if err := app.Run(ctx, "spot", []string{"server", "start", "--state-dir", root, "--json"}); err != nil || !bytes.Contains(status.Bytes(), []byte(`"started":false`)) {
+		t.Fatalf("unexpected start result: %s (%v)", &status, err)
+	}
+	status.Reset()
 	if err := app.Run(ctx, "spot", []string{"-S", report.Listeners[0].Endpoint, "api", "call", "server.whoami"}); err != nil || !bytes.Contains(status.Bytes(), []byte(`"kind":"windows_peer"`)) {
 		t.Fatalf("unexpected principal: %s (%v)", &status, err)
 	}

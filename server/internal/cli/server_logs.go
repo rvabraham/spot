@@ -9,9 +9,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/rvabraham/spot/server/internal/localendpoint"
 	"github.com/spf13/cobra"
 )
 
@@ -35,20 +35,25 @@ func (t *endpoint) newServerLogsCommand() *cobra.Command {
 	return cmd
 }
 
-// ? The fixture only resolves the log for an explicit Unix endpoint and state directory.
 func (t *endpoint) serverLogs(ctx context.Context, out io.Writer, stateDir string, lines int, follow bool) error {
 	endpoint := t.server
 	if endpoint == "" {
 		endpoint = os.Getenv("SPOT_SERVER")
 	}
-	socket, ok := strings.CutPrefix(endpoint, "unix://")
-	if !ok || !filepath.IsAbs(socket) {
+	local, err := resolveLocalEndpoint(endpoint)
+	if err != nil || local.Network == "unix" && !filepath.IsAbs(local.Address) {
 		return errors.New("server logs requires an explicit local unix:// socket")
+	}
+	if local.Network == "npipe" {
+		stateDir, err = windowsServerState(local, stateDir)
+		if err != nil {
+			return err
+		}
 	}
 	if !filepath.IsAbs(stateDir) {
 		return errors.New("server logs requires an explicit absolute --state-dir")
 	}
-	logPath := serverLogPath(stateDir, socket)
+	logPath := endpointLogPath(stateDir, local)
 	f, err := openServerLog(logPath)
 	if err != nil {
 		return err
@@ -79,7 +84,7 @@ func (t *endpoint) serverLogs(ctx context.Context, out io.Writer, stateDir strin
 		}
 		next, err := os.Stat(logPath)
 		if errors.Is(err, os.ErrNotExist) {
-			if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
+			if logServerStopped(ctx, local) {
 				return nil
 			}
 			continue
@@ -112,10 +117,32 @@ func (t *endpoint) serverLogs(ctx context.Context, out io.Writer, stateDir strin
 		}
 		end += n
 		info = next
-		if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
+		if logServerStopped(ctx, local) {
 			return nil
 		}
 	}
+}
+
+func logServerStopped(ctx context.Context, local localendpoint.Endpoint) bool {
+	if local.Network == "unix" {
+		_, err := os.Lstat(local.Address)
+		return errors.Is(err, os.ErrNotExist)
+	}
+	probe, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	conn, err := local.Dial(probe)
+	if err == nil {
+		_ = conn.Close()
+	}
+	return missingServerSocket(err)
+}
+
+func endpointLogPath(stateDir string, local localendpoint.Endpoint) string {
+	if local.Network == "unix" {
+		return serverLogPath(stateDir, local.Address)
+	}
+	hash := sha256.Sum256([]byte(local.String()))
+	return filepath.Join(stateDir, "servers", fmt.Sprintf("%x.log", hash))
 }
 
 func serverLogPath(stateDir, socket string) string {
